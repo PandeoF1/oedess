@@ -29,6 +29,8 @@ public static class Win {
         IntPtr r, h = FindWindowEx(IntPtr.Zero, IntPtr.Zero, "oedess.controller", null);
         return h != IntPtr.Zero && SendMessageTimeout(h, 0, IntPtr.Zero, IntPtr.Zero, 2, 2000, out r) != IntPtr.Zero;
     }
+    [DllImport("kernel32.dll")] static extern bool QueryProcessCycleTime(IntPtr p, out ulong c);
+    public static ulong Cycles(IntPtr p) { ulong c; QueryProcessCycleTime(p, out c); return c; }
     public struct RECT { public int L, T, R, B; }
     // Visibility of the taskbar that belongs to Explorer, not to us.
     public static bool Taskbar(uint notPid) {
@@ -75,10 +77,11 @@ function Find($window, $name) {
 }
 function Middle($e) { $r = $e.Current.BoundingRectangle; [int]($r.X + $r.Width / 2), [int]($r.Y + $r.Height / 2) }
 function Measure-Idle($label, $seconds) {
-    $script:p.Refresh(); $c0 = $script:p.TotalProcessorTime
+    # Processor time is only accounted in steps of 15.6 ms, more than a whole second of idling costs. Cycles are exact.
+    $watch = [Diagnostics.Stopwatch]::StartNew(); $c0 = [Win]::Cycles($script:p.Handle)
     Start-Sleep $seconds
+    $cpu = ([Win]::Cycles($script:p.Handle) - $c0) / ($watch.Elapsed.TotalSeconds * $mhz * 1e6) * 100
     $script:p.Refresh()
-    $cpu = ($script:p.TotalProcessorTime - $c0).TotalMilliseconds / ($seconds * 10)
     $private = (Get-CimInstance Win32_PerfFormattedData_PerfProc_Process -Filter "IDProcess=$($script:p.Id)").WorkingSetPrivate / 1MB
     Write-Host ("{0}: cpu {1:N3} % of one core, private working set {2:N1} MB, commit {3:N1} MB, threads {4}, handles {5}" -f `
         $label, $cpu, $private, ($script:p.PrivateMemorySize64 / 1MB), $script:p.Threads.Count, $script:p.HandleCount)
@@ -100,6 +103,8 @@ function Start-Oedess {
 
 try { Set-DisplayResolution -Width 1920 -Height 1080 -Force } catch { Write-Host "resolution unchanged: $_" }
 Start-Sleep 2
+$mhz = (Get-CimInstance Win32_Processor | Select-Object -First 1).MaxClockSpeed
+Write-Host "processor: $((Get-CimInstance Win32_Processor | Select-Object -First 1).Name), $mhz MHz"
 Get-CimInstance Win32_VideoController | ForEach-Object { Write-Host "display: $($_.Name) $($_.CurrentHorizontalResolution)x$($_.CurrentVerticalResolution)" }
 
 # Pictures of every style, drawn without the desktop ------------------------------------------------------------------
@@ -124,6 +129,7 @@ Check 'the Windows taskbar is hidden' (-not [Win]::Taskbar($p.Id))
 Write-Host "work area: $before -> $([Win]::WorkArea())"
 Check 'space is reserved for the bar and the dock' ([Win]::WorkArea() -ne $before)
 
+Start-Sleep 6 # icons, shaders and the first trim are start-up work
 $cpu = Measure-Idle 'idle' 20
 Check 'idle costs less than 0.5 % of one core' ($cpu -lt 0.5)
 

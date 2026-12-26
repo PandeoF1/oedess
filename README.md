@@ -56,7 +56,7 @@ Mesuré par `tools/smoke.ps1` en CI : Windows Server 2025, 2 cœurs virtuels EPY
 | Au repos, au lancement | 0,08 à 0,31 % | 17 Mo |
 | Au repos, après avoir ouvert panneaux, menus et réglages | 0,08 à 0,39 % | 20 Mo |
 | Mode `live`, bureau immobile | 0,31 % | 21 Mo |
-| Gardien de la barre des tâches | 0 % | 1,3 Mo |
+| Gardien de la barre des tâches | en attente | 1,3 Mo |
 
 Cette machine n'a pas de carte graphique : le processeur y dessine tout. Avec un vrai GPU, le processeur travaille moins,
 mais le pilote graphique ajoute sa propre mémoire au processus. La charge GPU n'a pas été mesurée.
