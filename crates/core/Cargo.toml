@@ -1,0 +1,10 @@
+[package]
+name = "oedess-core"
+description = "Platform-free logic of the oedess shell: configuration, motion, layout, parsers."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+toml_edit = { version = "0.23", default-features = false, features = ["parse", "display", "serde"] }

@@ -1,0 +1,257 @@
+//! The draw list. Views describe a frame in device-independent pixels; this turns it into instances and submits them.
+
+use oedess_core::color::Color;
+use oedess_core::geom::Rect;
+use oedess_core::style::Optics;
+use windows::Win32::Graphics::Direct3D11::ID3D11RenderTargetView;
+use windows::core::Result;
+
+use super::atlas::{Atlas, TextStyle};
+use super::device::{Gfx, Pass};
+use super::glyphs::Glyph;
+use super::icons::{IconId, Icons};
+use super::Backdrop;
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct Inst {
+    rect: [f32; 4],
+    aux: [f32; 4],
+    c0: [f32; 4],
+    c1: [f32; 4],
+    p: [f32; 4],
+    q: [f32; 4],
+}
+
+const FILL: f32 = 0.0;
+const STROKE: f32 = 1.0;
+const SHADOW: f32 = 2.0;
+const TEXT: f32 = 3.0;
+const ICON: f32 = 4.0;
+const GLASS: f32 = 5.0;
+
+pub struct Target<'a> {
+    pub rtv: &'a ID3D11RenderTargetView,
+    /// Viewport size, pixels.
+    pub size: (f32, f32),
+    /// Viewport position inside the texture (only non-zero when several surfaces share one picture).
+    pub origin: (f32, f32),
+    pub scale: f32,
+    pub clear: bool,
+    /// uv = pixel * zw + xy
+    pub backdrop: [f32; 4],
+}
+
+/// One pane of glass, possibly made of two bodies that melt together.
+#[derive(Clone, Copy)]
+pub struct GlassSpec {
+    pub rect: Rect,
+    pub second: Option<Rect>,
+    pub radius: f32,
+    /// Distance at which the two bodies start to join.
+    pub reach: f32,
+    pub optics: Optics,
+    /// How much of the refracted picture to draw; the rest lets the system's own blur show through.
+    pub picture: f32,
+    /// Pulls the background towards the tint, for panels that carry small text.
+    pub calm: f32,
+    pub shadow: f32,
+    pub opacity: f32,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Align {
+    Left,
+    Center,
+    Right,
+}
+
+pub struct IconDraw {
+    pub id: IconId,
+    pub rect: Rect,
+    /// 0 keeps the icon's own outline.
+    pub radius: f32,
+    /// 0 = original colours, 1 = only the glyph, painted with `ink`.
+    pub glyph: f32,
+    pub ink: Color,
+    pub opacity: f32,
+}
+
+pub struct Draw<'a> {
+    pub gfx: &'a Gfx,
+    pub atlas: &'a mut Atlas,
+    pub icons: &'a Icons,
+    pub scale: f32,
+    insts: Vec<Inst>,
+    runs: Vec<(Pass, u32)>,
+    /// Multiplies the opacity of everything that follows.
+    pub opacity: f32,
+    pub offset: (f32, f32),
+}
+
+impl<'a> Draw<'a> {
+    pub fn new(gfx: &'a Gfx, atlas: &'a mut Atlas, icons: &'a Icons, scale: f32) -> Self {
+        Self { gfx, atlas, icons, scale, insts: Vec::with_capacity(128), runs: Vec::new(), opacity: 1.0, offset: (0.0, 0.0) }
+    }
+
+    fn px(&self, r: Rect) -> [f32; 4] {
+        let r = r.translate(self.offset.0, self.offset.1).scale(self.scale);
+        [r.x, r.y, r.w, r.h]
+    }
+
+    /// Snapped to whole pixels: straight edges stay sharp.
+    fn snapped(&self, r: Rect) -> [f32; 4] {
+        let [x, y, w, h] = self.px(r);
+        let (l, t) = (x.round(), y.round());
+        [l, t, (x + w).round() - l, (y + h).round() - t]
+    }
+
+    fn push(&mut self, pass: Pass, i: Inst) {
+        self.insts.push(i);
+        match self.runs.last_mut() {
+            Some((p, n)) if *p == pass => *n += 1,
+            _ => self.runs.push((pass, 1)),
+        }
+    }
+
+    pub fn fill(&mut self, r: Rect, radius: f32, c: Color) {
+        self.gradient(r, radius, c, c);
+    }
+
+    pub fn gradient(&mut self, r: Rect, radius: f32, top: Color, bottom: Color) {
+        let i = Inst {
+            rect: self.px(r),
+            c0: top.fade(self.opacity).array(),
+            c1: bottom.fade(self.opacity).array(),
+            p: [radius * self.scale, 0.0, 0.0, 0.0],
+            q: [0.0, 0.0, 0.0, FILL],
+            ..Default::default()
+        };
+        self.push(Pass::Ui, i);
+    }
+
+    pub fn stroke(&mut self, r: Rect, radius: f32, width: f32, c: Color) {
+        let i = Inst {
+            rect: self.px(r),
+            c0: c.fade(self.opacity).array(),
+            p: [radius * self.scale, width * self.scale, 0.0, 0.0],
+            q: [0.0, 0.0, 0.0, STROKE],
+            ..Default::default()
+        };
+        self.push(Pass::Ui, i);
+    }
+
+    /// Horizontal or vertical hairline, exactly one physical pixel thick.
+    pub fn hairline(&mut self, r: Rect, c: Color) {
+        let mut rect = self.snapped(r);
+        rect[2] = rect[2].max(1.0);
+        rect[3] = rect[3].max(1.0);
+        let c = c.fade(self.opacity).array();
+        self.push(Pass::Ui, Inst { rect, c0: c, c1: c, q: [0.0, 0.0, 0.0, FILL], ..Default::default() });
+    }
+
+    pub fn shadow(&mut self, r: Rect, second: Option<Rect>, radius: f32, blur: f32, dy: f32, reach: f32, c: Color) {
+        let s = self.scale;
+        let i = Inst {
+            rect: self.px(r),
+            aux: second.map_or([0.0; 4], |b| self.px(b)),
+            c0: c.fade(self.opacity).array(),
+            p: [radius * s, blur * s, dy * s, reach * s],
+            q: [0.0, 0.0, 0.0, SHADOW],
+            ..Default::default()
+        };
+        self.push(Pass::Ui, i);
+    }
+
+    pub fn glass(&mut self, g: GlassSpec) {
+        let s = self.scale;
+        if g.shadow > 0.0 {
+            self.shadow(g.rect, g.second, g.radius, 18.0, 6.0, g.reach, Color::BLACK.alpha(g.shadow * g.opacity));
+            // A tight contact line keeps the edge readable on a background of the same colour.
+            self.shadow(g.rect, g.second, g.radius, 1.2, 0.0, g.reach, Color::BLACK.alpha(g.shadow * 0.55 * g.opacity));
+        }
+        let o = g.optics;
+        let i = Inst {
+            rect: self.px(g.rect),
+            aux: g.second.map_or([0.0; 4], |b| self.px(b)),
+            c0: o.tint.array(),
+            c1: [g.picture, g.calm, g.opacity * self.opacity, 0.0],
+            p: [g.radius * s, o.bezel * s, o.refraction, o.dispersion],
+            q: [o.rim, o.saturation, g.reach * s, GLASS],
+        };
+        self.push(Pass::Glass, i);
+    }
+
+    pub fn icon(&mut self, d: IconDraw) {
+        let Some(info) = self.icons.info(d.id) else { return };
+        let e = info.edge;
+        let i = Inst {
+            rect: self.px(d.rect),
+            aux: info.uv,
+            c0: d.ink.alpha(d.opacity * self.opacity).array(),
+            c1: [e.r, e.g, e.b, if info.full_bleed { 1.0 } else { 0.0 }],
+            p: [d.radius * self.scale, d.glyph, 0.0, 0.0],
+            q: [d.id.0 as f32, 0.0, 0.0, ICON],
+        };
+        self.push(Pass::Ui, i);
+    }
+
+    pub fn measure(&mut self, text: &str, style: TextStyle, max: f32) -> f32 {
+        if text.is_empty() {
+            return 0.0;
+        }
+        self.atlas.text(self.gfx, text, style, self.scale, max).map_or(0.0, |e| e.advance)
+    }
+
+    /// Draws one line, vertically centred in `r` and cut with an ellipsis when it does not fit. Returns its width.
+    pub fn text(&mut self, text: &str, style: TextStyle, r: Rect, align: Align, c: Color) -> f32 {
+        if text.is_empty() || r.w < 1.0 {
+            return 0.0;
+        }
+        let Some(e) = self.atlas.text(self.gfx, text, style, self.scale, r.w) else { return 0.0 };
+        let x = match align {
+            Align::Left => r.x,
+            Align::Center => r.x + (r.w - e.advance) * 0.5,
+            Align::Right => r.right() - e.advance,
+        };
+        self.sprite(e, x, r.y + (r.h - e.height) * 0.5, c);
+        e.advance
+    }
+
+    /// Multi-line text, top aligned. Returns its height.
+    pub fn paragraph(&mut self, text: &str, style: TextStyle, x: f32, y: f32, width: f32, c: Color) -> f32 {
+        let Some(e) = self.atlas.paragraph(self.gfx, text, style, self.scale, width) else { return 0.0 };
+        self.sprite(e, x, y, c);
+        e.height
+    }
+
+    pub fn glyph(&mut self, g: Glyph, r: Rect, c: Color) {
+        let size = r.w.min(r.h);
+        let Some(e) = self.atlas.glyph(self.gfx, g, size, self.scale) else { return };
+        let (cx, cy) = r.center();
+        self.sprite(e, cx - size * 0.5, cy - size * 0.5, c);
+    }
+
+    fn sprite(&mut self, e: super::atlas::Entry, x: f32, y: f32, c: Color) {
+        let (x, y) = ((x + self.offset.0) * self.scale, (y + self.offset.1) * self.scale);
+        // Glyph bitmaps only look right on whole pixels.
+        let i = Inst {
+            rect: [x.round() - e.pad, y.round() - e.pad, e.px_w, e.px_h],
+            aux: e.uv,
+            c0: c.fade(self.opacity).array(),
+            q: [0.0, 0.0, 0.0, TEXT],
+            ..Default::default()
+        };
+        self.push(Pass::Ui, i);
+    }
+
+    pub fn finish(self, target: &Target, backdrop: Option<&Backdrop>) -> Result<()> {
+        let views = [
+            backdrop.map(|b| b.sharp.srv.clone()),
+            backdrop.map(|b| b.soft.srv.clone()),
+            Some(self.atlas.srv()),
+            self.icons.srv(),
+        ];
+        self.gfx.submit(target, &self.insts, &self.runs, views)
+    }
+}

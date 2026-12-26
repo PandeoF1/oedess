@@ -1,0 +1,282 @@
+//! User configuration (`config.toml`).
+//!
+//! Every field has a default, unknown keys are ignored and out-of-range numbers are clamped, so a typo never prevents the
+//! shell from starting. `None` means "whatever the chosen style says".
+
+use serde::Deserialize;
+use toml_edit::{DocumentMut, Item, Table, Value};
+
+macro_rules! choice {
+    ($(#[$m:meta])* $name:ident { $(#[$fm:meta])* $first:ident = $fs:literal $(, $(#[$vm:meta])* $v:ident = $s:literal)* $(,)? }) => {
+        $(#[$m])*
+        #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+        pub enum $name { $(#[$fm])* #[default] #[serde(rename = $fs)] $first $(, $(#[$vm])* #[serde(rename = $s)] $v)* }
+        impl $name {
+            pub const ALL: &[Self] = &[Self::$first $(, Self::$v)*];
+            pub fn key(self) -> &'static str { match self { Self::$first => $fs $(, Self::$v => $s)* } }
+        }
+    };
+}
+
+choice!(
+    /// Overall look.
+    Style { Onde = "onde", Cupertino = "cupertino", Ilots = "ilots" }
+);
+choice!(Appearance { Auto = "auto", Dark = "dark", Light = "light" });
+choice!(
+    /// What the glass shows.
+    GlassMode {
+        /// Refracted wallpaper (computed once), plus the system's own live blur when a window is behind.
+        Hybrid = "hybrid",
+        /// Refracts everything behind, windows and videos included, by capturing the screen.
+        Live = "live",
+        /// Plain translucent colour.
+        Solid = "solid",
+    }
+);
+choice!(IconLook { Tile = "tile", Natural = "natural", Mono = "mono", Tinted = "tinted" });
+choice!(Visibility { Always = "always", Overlay = "overlay", AutoHide = "auto-hide" });
+choice!(Motion { Auto = "auto", Full = "full", Reduced = "reduced" });
+choice!(
+    /// Pieces of the menu bar.
+    Module {
+        Logo = "logo", App = "app", Menus = "menus", Tray = "tray", Cpu = "cpu", Memory = "memory", Volume = "volume",
+        Network = "network", Battery = "battery", Input = "input", Search = "search", Control = "control", Clock = "clock",
+    }
+);
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Config {
+    pub style: Style,
+    pub appearance: Appearance,
+    /// `"auto"` follows the Windows accent colour, otherwise `"#rrggbb"`.
+    pub accent: String,
+    /// `"auto"`, `"fr"` or `"en"`.
+    pub language: String,
+    pub font: String,
+    pub glass: Glass,
+    pub motion: MotionCfg,
+    pub dock: Dock,
+    pub bar: Bar,
+    pub monitor: Monitor,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Glass {
+    pub mode: GlassMode,
+    pub refraction: Option<f32>,
+    pub blur: Option<f32>,
+    pub tint: Option<f32>,
+    pub dispersion: Option<f32>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct MotionCfg {
+    pub mode: Motion,
+    pub speed: f32,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Dock {
+    pub enabled: bool,
+    pub icon_size: Option<f32>,
+    pub magnification: Option<f32>,
+    pub icons: Option<IconLook>,
+    pub visibility: Visibility,
+    pub labels: bool,
+    pub trash: bool,
+    /// Executables, shortcuts or `shell:AppsFolder\...` ids. Empty = import the Windows taskbar pins.
+    pub pinned: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Bar {
+    pub enabled: bool,
+    pub hide_taskbar: bool,
+    pub height: Option<f32>,
+    /// Windows date pattern, for example `ddd d MMM`. Empty hides the date.
+    pub date: String,
+    /// Windows time pattern, for example `HH:mm`.
+    pub time: String,
+    pub left: Vec<Module>,
+    pub center: Vec<Module>,
+    pub right: Vec<Module>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Monitor {
+    /// Seconds between two samples while no panel is open.
+    pub interval: f32,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            style: Style::default(),
+            appearance: Appearance::default(),
+            accent: "auto".into(),
+            language: "auto".into(),
+            font: "Segoe UI Variable Text".into(),
+            glass: Glass::default(),
+            motion: MotionCfg::default(),
+            dock: Dock::default(),
+            bar: Bar::default(),
+            monitor: Monitor::default(),
+        }
+    }
+}
+
+impl Default for Glass {
+    fn default() -> Self {
+        Self { mode: GlassMode::Hybrid, refraction: None, blur: None, tint: None, dispersion: None }
+    }
+}
+
+impl Default for MotionCfg {
+    fn default() -> Self {
+        Self { mode: Motion::Auto, speed: 1.0 }
+    }
+}
+
+impl Default for Dock {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            icon_size: None,
+            magnification: None,
+            icons: None,
+            visibility: Visibility::Always,
+            labels: true,
+            trash: true,
+            pinned: Vec::new(),
+        }
+    }
+}
+
+impl Default for Bar {
+    fn default() -> Self {
+        use Module::*;
+        Self {
+            enabled: true,
+            hide_taskbar: true,
+            height: None,
+            date: "ddd d MMM".into(),
+            time: "HH:mm".into(),
+            left: vec![Logo, App, Menus],
+            center: vec![],
+            right: vec![Tray, Memory, Cpu, Volume, Network, Battery, Input, Search, Control, Clock],
+        }
+    }
+}
+
+impl Default for Monitor {
+    fn default() -> Self {
+        Self { interval: 3.0 }
+    }
+}
+
+fn clamp(v: &mut Option<f32>, lo: f32, hi: f32) {
+    *v = v.filter(|x| x.is_finite()).map(|x| x.clamp(lo, hi));
+}
+
+impl Config {
+    /// Reads a configuration; the error is meant to be shown to the user.
+    pub fn parse(src: &str) -> Result<Self, String> {
+        let mut c: Self = toml_edit::de::from_str(src).map_err(|e| e.to_string())?;
+        clamp(&mut c.glass.refraction, 0.0, 1.0);
+        clamp(&mut c.glass.blur, 0.0, 1.0);
+        clamp(&mut c.glass.tint, 0.0, 1.0);
+        clamp(&mut c.glass.dispersion, 0.0, 1.0);
+        clamp(&mut c.dock.icon_size, 24.0, 96.0);
+        clamp(&mut c.dock.magnification, 1.0, 2.2);
+        clamp(&mut c.bar.height, 22.0, 48.0);
+        c.motion.speed = if c.motion.speed.is_finite() { c.motion.speed.clamp(0.25, 4.0) } else { 1.0 };
+        c.monitor.interval = if c.monitor.interval.is_finite() { c.monitor.interval.clamp(0.5, 60.0) } else { 3.0 };
+        Ok(c)
+    }
+}
+
+/// Sets `path` (`"dock.icon_size"`) in a TOML document, keeping the user's comments and formatting. `None` removes the key.
+pub fn edit(src: &str, path: &str, value: Option<Value>) -> Result<String, String> {
+    let mut doc: DocumentMut = src.parse().map_err(|e: toml_edit::TomlError| e.to_string())?;
+    let (parents, key) = match path.rsplit_once('.') {
+        Some((p, k)) => (Some(p), k),
+        None => (None, path),
+    };
+    let mut table: &mut Table = doc.as_table_mut();
+    for p in parents.into_iter().flat_map(|p| p.split('.')) {
+        table = table
+            .entry(p)
+            .or_insert_with(|| Item::Table(Table::new()))
+            .as_table_mut()
+            .ok_or_else(|| format!("`{p}` is not a table"))?;
+    }
+    match (value, table.get_mut(key)) {
+        (Some(v), Some(Item::Value(old))) => {
+            let decor = old.decor().clone();
+            *old = v;
+            *old.decor_mut() = decor;
+        }
+        (Some(v), _) => {
+            table.insert(key, Item::Value(v));
+        }
+        (None, _) => {
+            table.remove(key);
+        }
+    }
+    Ok(doc.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_file_is_the_default() {
+        assert_eq!(Config::parse("").unwrap(), Config::default());
+    }
+
+    #[test]
+    fn numbers_are_clamped_and_unknown_keys_ignored() {
+        let c = Config::parse("future = 1\n[dock]\nicon_size = 9000\n[glass]\nblur = -4\n[motion]\nspeed = nan").unwrap();
+        assert_eq!((c.dock.icon_size, c.glass.blur, c.motion.speed), (Some(96.0), Some(0.0), 1.0));
+    }
+
+    #[test]
+    fn a_bad_choice_is_an_error_not_a_crash() {
+        assert!(Config::parse("style = \"vista\"").unwrap_err().contains("vista"));
+    }
+
+    #[test]
+    fn every_choice_round_trips_through_its_key() {
+        for s in Style::ALL {
+            assert_eq!(Config::parse(&format!("style = \"{}\"", s.key())).unwrap().style, *s);
+        }
+        for m in GlassMode::ALL {
+            assert_eq!(Config::parse(&format!("[glass]\nmode = \"{}\"", m.key())).unwrap().glass.mode, *m);
+        }
+    }
+
+    #[test]
+    fn edits_keep_comments() {
+        let src = "# mine\nstyle = \"onde\" # nice\n\n[dock]\nicon_size = 50.0\n";
+        let out = edit(src, "style", Some("ilots".into())).unwrap();
+        assert!(out.contains("# mine") && out.contains("style = \"ilots\" # nice"), "{out}");
+        let out = edit(&out, "glass.blur", Some(0.5.into())).unwrap();
+        assert_eq!(Config::parse(&out).unwrap().glass.blur, Some(0.5));
+        let out = edit(&out, "dock.icon_size", None).unwrap();
+        assert_eq!(Config::parse(&out).unwrap().dock.icon_size, None);
+    }
+
+    #[test]
+    fn the_shipped_example_parses_and_equals_the_defaults() {
+        let c = Config::parse(include_str!("../../../config.example.toml")).unwrap();
+        assert_eq!(c, Config::default());
+    }
+}

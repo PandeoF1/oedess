@@ -1,0 +1,232 @@
+// Everything oedess draws goes through this file: one instanced quad per shape, two pixel shaders.
+//
+//   ps_ui     flat things: rounded shapes, outlines, shadows, text and icons.
+//   ps_glass  the lens: it reads the picture behind the window and bends it.
+//   ps_blur   prepares that picture, once per wallpaper (or once per changed frame in live mode).
+
+cbuffer Frame : register(b0)
+{
+    float4 g_view;      // xy: 2 / size of the target, z: seconds, w: device pixels per DIP
+    float4 g_backdrop;  // uv = pixel * zw + xy
+};
+
+Texture2D<float4> t_sharp : register(t0);
+Texture2D<float4> t_blur : register(t1);
+Texture2D<float4> t_atlas : register(t2);
+Texture2DArray<float4> t_icons : register(t3);
+SamplerState s_linear : register(s0);
+
+static const float KIND_FILL = 0, KIND_STROKE = 1, KIND_SHADOW = 2, KIND_TEXT = 3, KIND_ICON = 4;
+
+struct Inst
+{
+    float4 rect : RECT;   // x, y, w, h in pixels
+    float4 aux : AUX;     // atlas or icon uv; second body for glass and shadows
+    float4 c0 : COLORA;
+    float4 c1 : COLORB;
+    float4 p : PARAMA;    // corner radius, then per kind
+    float4 q : PARAMB;    // per kind, w = kind
+};
+
+struct Varying
+{
+    float4 pos : SV_Position;
+    float2 px : PIXEL;
+    nointerpolation float4 rect : RECT;
+    nointerpolation float4 aux : AUX;
+    nointerpolation float4 c0 : COLORA;
+    nointerpolation float4 c1 : COLORB;
+    nointerpolation float4 p : PARAMA;
+    nointerpolation float4 q : PARAMB;
+};
+
+Varying vs_main(Inst i, uint id : SV_VertexID)
+{
+    float2 corner = float2(id & 1, id >> 1);
+    float4 r = float4(i.rect.xy, i.rect.xy + i.rect.zw);
+    float grow = 1;
+    if (i.q.w == KIND_SHADOW || i.q.w > KIND_ICON)
+    {
+        if (i.aux.z > 0)
+            r = float4(min(r.xy, i.aux.xy), max(r.zw, i.aux.xy + i.aux.zw));
+        grow = i.q.w == KIND_SHADOW ? i.p.y * 2 + abs(i.p.z) : 1;
+    }
+    float2 px = lerp(r.xy - grow, r.zw + grow, corner);
+    Varying o;
+    o.pos = float4(px.x * g_view.x - 1, 1 - px.y * g_view.y, 0, 1);
+    o.px = px;
+    o.rect = i.rect;
+    o.aux = i.aux;
+    o.c0 = i.c0;
+    o.c1 = i.c1;
+    o.p = i.p;
+    o.q = i.q;
+    return o;
+}
+
+// Signed distance to a rounded rectangle with continuous corners, and its outward normal.
+// Small radii use a cubic norm, which eases the curvature in like a superellipse; capsules fall back to true circles.
+float body(float2 px, float4 rect, float radius, out float2 n)
+{
+    float2 h = rect.zw * 0.5;
+    float2 p = px - rect.xy - h;
+    float2 s = float2(p.x < 0 ? -1 : 1, p.y < 0 ? -1 : 1);
+    float m = min(h.x, h.y);
+    float k = 2 + saturate((1 - radius / max(m, 0.001)) * 2.5);
+    float r = min(m, radius * (1 + 0.25 * (k - 2)));
+    float2 q = abs(p) - h + r;
+    if (q.x > 0 && q.y > 0)
+    {
+        float l = pow(pow(q.x, k) + pow(q.y, k), 1 / k);
+        float2 g = pow(q / l, k - 1);
+        float gl = length(g);
+        n = g / gl * s;
+        return (l - r) / gl;
+    }
+    n = q.x > q.y ? float2(s.x, 0) : float2(0, s.y);
+    return max(q.x, q.y) - r;
+}
+
+// One or two bodies melted together: `reach` is how close they must be before a neck forms.
+float bodies(float2 px, float4 a, float4 b, float radius, float reach, out float2 n)
+{
+    float d = body(px, a, radius, n);
+    if (b.z <= 0)
+        return d;
+    float2 nb;
+    float e = body(px, b, radius, nb);
+    float h = saturate(0.5 + 0.5 * (e - d) / max(reach, 0.001));
+    float2 mixed = lerp(nb, n, h);
+    n = mixed / max(length(mixed), 0.001);
+    return lerp(e, d, h) - reach * h * (1 - h);
+}
+
+float luma(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722)); }
+
+float noise(float2 p) { return frac(52.9829189 * frac(dot(floor(p), float2(0.06711056, 0.00583715)))); }
+
+float4 premul(float4 c, float k) { return float4(c.rgb, 1) * (c.a * k); }
+
+float4 ps_ui(Varying i) : SV_Target
+{
+    float2 n;
+    float kind = i.q.w;
+    if (kind == KIND_TEXT)
+    {
+        float2 uv = i.aux.xy + (i.px - i.rect.xy) / i.rect.zw * i.aux.zw;
+        // The quad is one pixel larger than the glyphs; the atlas keeps a gutter of the same size.
+        return premul(i.c0, t_atlas.SampleLevel(s_linear, uv, 0).a);
+    }
+    if (kind == KIND_SHADOW)
+    {
+        // p: radius, blur, vertical offset, reach of the neck
+        float outside = bodies(i.px, i.rect, i.aux, i.p.x, i.p.w, n);
+        float d = bodies(i.px - float2(0, i.p.z), i.rect, i.aux, i.p.x, i.p.w, n);
+        float f = saturate(0.5 - d / (2 * i.p.y));
+        return premul(i.c0, f * f * saturate(outside + 0.5));
+    }
+    float d = body(i.px, i.rect, i.p.x, n);
+    float cover = saturate(0.5 - d);
+    if (kind == KIND_STROKE)
+        return premul(i.c0, saturate(cover - saturate(0.5 - d - i.p.y)));
+    if (kind == KIND_ICON)
+    {
+        // p: radius (0 = keep the icon's own outline), glyph amount; q: slice, 1 / slice scale; c1: colour of the icon's own tile
+        float2 t = (i.px - i.rect.xy) / i.rect.zw;
+        float4 c = t_icons.Sample(s_linear, float3(i.aux.xy + t * i.aux.zw, i.q.x));
+        c *= all(t >= 0) && all(t <= 1);
+        if (i.p.y > 0)
+        {
+            // Keep only what stands out from the icon's own background, as light on glass.
+            float3 flat = c.rgb / max(c.a, 0.001);
+            float glyph = i.c1.a > 0 ? smoothstep(0.10, 0.42, distance(flat, i.c1.rgb)) : 0.55 + 0.45 * smoothstep(0.1, 0.9, luma(flat));
+            float4 light = float4(i.c0.rgb, 1) * (c.a * glyph);
+            c = lerp(c, light, i.p.y);
+        }
+        return c * (i.c0.a * (i.p.x > 0 ? cover : 1));
+    }
+    float v = saturate((i.px.y - i.rect.y) / i.rect.w);
+    return premul(lerp(i.c0, i.c1, v), cover);
+}
+
+// p: radius, bezel, refraction, dispersion
+// q: rim, saturation, reach of the neck, kind. c0: tint. c1: how much of the picture to draw, contrast squeeze, opacity
+float4 ps_glass(Varying i) : SV_Target
+{
+    float2 n;
+    float d = bodies(i.px, i.rect, i.aux, i.p.x, i.q.z, n);
+    float cover = saturate(0.5 - d) * i.c1.z;
+    if (cover <= 0)
+        discard;
+
+    // The edge is a quarter of a circle in cross-section: flat in the middle, vertical at the rim. A ray entering it is
+    // pulled towards the centre, more and more as the surface steepens.
+    float bezel = max(min(i.p.y, min(i.rect.z, i.rect.w) * 0.5), 0.5);
+    float t = saturate(1 + d / bezel);
+    float bend = 1 - sqrt(saturate(1 - t * t));
+    float2 pull = -n * bend * bezel * i.p.z * 1.9;
+
+    float3 c = 0;
+    if (i.c1.x > 0)
+    {
+        float3 spread = 1 + float3(-0.16, 0, 0.16) * i.p.w;
+        float3 sharp, soft;
+        [unroll] for (int k = 0; k < 3; k++)
+        {
+            float2 uv = (i.px + pull * spread[k]) * g_backdrop.zw + g_backdrop.xy;
+            sharp[k] = t_sharp.SampleLevel(s_linear, uv, 0)[k];
+            soft[k] = t_blur.SampleLevel(s_linear, uv, 0)[k];
+        }
+        // The rim is thin glass: less frosted than the body.
+        c = lerp(soft, sharp, 0.8 * bend);
+        c = saturate(lerp(luma(c), c, i.q.y));
+        c = lerp(c, i.c0.rgb, i.c1.y);
+        c = lerp(c, i.c0.rgb, i.c0.a);
+    }
+    float veil = 1 - (1 - i.c0.a) * (1 - i.c1.y);
+    float4 glass = lerp(float4(i.c0.rgb, 1) * veil, float4(c, 1), i.c1.x);
+
+    // Light from the upper left: a hairline that fades where the rim turns away, caught again on the opposite side.
+    float facing = dot(n, normalize(float2(-0.55, -0.85)));
+    float line_ = saturate(1 - abs(d + 0.9 * g_view.w) / (0.9 * g_view.w));
+    float glow = pow(t, 3) * 0.10;
+    float light = (line_ * (0.16 + 0.70 * pow(abs(facing), 2)) + glow * (0.4 + 0.6 * facing)) * i.q.x;
+    glass = light >= 0 ? glass + (1 - glass) * light : float4(glass.rgb * (1 + light), glass.a);
+    glass.rgb += (noise(i.pos.xy) - 0.5) / 255 * glass.a;
+    return glass * cover;
+}
+
+// p of the blur pass: xy = step between taps in uv, z = sigma in taps
+cbuffer Blur : register(b1)
+{
+    float4 g_blur;
+};
+
+struct Screen
+{
+    float4 pos : SV_Position;
+    float2 uv : UV;
+};
+
+Screen vs_screen(uint id : SV_VertexID)
+{
+    Screen o;
+    o.uv = float2((id << 1) & 2, id & 2);
+    o.pos = float4(o.uv * float2(2, -2) + float2(-1, 1), 0, 1);
+    return o;
+}
+
+float4 ps_blur(Screen i) : SV_Target
+{
+    float3 sum = t_sharp.SampleLevel(s_linear, i.uv, 0).rgb;
+    float weight = 1;
+    [loop] for (int k = 1; k <= 16; k++)
+    {
+        float w = exp(-0.5 * k * k / max(g_blur.z * g_blur.z, 0.0001));
+        if (w < 0.004)
+            break;
+        sum += w * (t_sharp.SampleLevel(s_linear, i.uv + g_blur.xy * k, 0).rgb + t_sharp.SampleLevel(s_linear, i.uv - g_blur.xy * k, 0).rgb);
+        weight += 2 * w;
+    }
+    return float4(sum / weight, 1);
+}

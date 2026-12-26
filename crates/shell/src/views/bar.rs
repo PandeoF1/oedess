@@ -1,0 +1,294 @@
+use oedess_core::color::Color;
+use oedess_core::config::Module;
+use oedess_core::geom::Rect;
+use oedess_core::style::BarShape;
+use oedess_core::text::{S, percent};
+
+use crate::gfx::GlassSpec;
+use crate::gfx::atlas::{TextStyle, Weight};
+use crate::gfx::draw::Align;
+use crate::gfx::glyphs::Glyph;
+use crate::model::{Action, Link, MenuKind, Model, PanelKind, SystemOp};
+use crate::ui::{BODY, BODY_MEDIUM, STRONG, Ui, id};
+
+const PAD: f32 = 8.0;
+const GLYPH: f32 = 17.0;
+const TINY: TextStyle = TextStyle::new(10.0, Weight::Semibold);
+
+pub struct BarView<'a> {
+    pub left: &'a [Module],
+    pub center: &'a [Module],
+    pub right: &'a [Module],
+    pub height: f32,
+    pub margin: f32,
+    /// Mean luminance of the wallpaper under the bar.
+    pub backdrop: f32,
+    /// Popup currently open, kept highlighted.
+    pub open: Option<Action>,
+}
+
+/// One clickable piece of the bar, measured before anything is drawn.
+struct Piece {
+    what: What,
+    width: f32,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum What {
+    Module(Module),
+    Menu(MenuKind, S),
+}
+
+const MENUS: [(MenuKind, S); 4] =
+    [(MenuKind::File, S::File), (MenuKind::Edit, S::Edit), (MenuKind::View, S::View), (MenuKind::Window, S::Window)];
+
+impl BarView<'_> {
+    /// Text is white or near-black, whichever reads better on what lies underneath.
+    pub fn ink(&self, ui: &Ui) -> Color {
+        match ui.t.bar_shape {
+            BarShape::Islands => ui.t.text,
+            BarShape::Clear if self.backdrop > 0.36 => Color::hex(0x101216),
+            BarShape::Clear => Color::WHITE,
+        }
+    }
+
+    pub fn draw(&self, ui: &mut Ui, w: f32, m: &Model) {
+        let ink = self.ink(ui);
+        let y = self.margin;
+        let clear = ui.t.bar_shape == BarShape::Clear;
+        if clear {
+            if ui.t.high_contrast || ui.t.bar.tint.a >= 1.0 {
+                ui.d.fill(Rect::new(0.0, 0.0, w, self.height), 0.0, ui.t.bar.tint.alpha(1.0));
+            } else {
+                // No glass here: just enough of a veil for the text to pass over a busy wallpaper.
+                let veil = if ink.r > 0.5 { Color::BLACK.alpha(0.16 + self.backdrop * 0.55) } else { Color::WHITE.alpha(0.40) };
+                ui.d.gradient(Rect::new(0.0, 0.0, w, self.height + 10.0), 0.0, veil, veil.alpha(0.0));
+            }
+        }
+        let edge = if clear { 10.0 } else { self.margin };
+        for (modules, side) in [(self.left, 0), (self.center, 1), (self.right, 2)] {
+            let mut pieces: Vec<Piece> = modules.iter().flat_map(|&k| self.measure(ui, k, m)).collect();
+            let mut total: f32 = pieces.iter().map(|p| p.width).sum();
+            // On a narrow screen the menus go first: they are shortcuts, not information.
+            while side == 0 && total > w * 0.5 && pieces.len() > 1 {
+                total -= pieces.pop().map_or(0.0, |p| p.width);
+            }
+            if pieces.is_empty() {
+                continue;
+            }
+            let inner = if clear { 0.0 } else { 5.0 };
+            let total = total + 2.0 * inner;
+            let x = match side {
+                0 => edge,
+                1 => (w - total) * 0.5,
+                _ => w - edge - total,
+            }
+            .round();
+            if !clear {
+                let r = Rect::new(x, y, total, self.height);
+                let t = ui.t;
+                ui.d.glass(GlassSpec {
+                    rect: r,
+                    second: None,
+                    radius: self.height * 0.5,
+                    reach: 0.0,
+                    optics: t.bar,
+                    picture: ui.picture,
+                    calm: 0.30,
+                    shadow: t.shadow * 0.55,
+                    opacity: 1.0,
+                });
+                if t.high_contrast {
+                    ui.d.stroke(r, self.height * 0.5, 2.0, t.text);
+                }
+            }
+            let mut x = x + inner;
+            for p in pieces {
+                self.piece(ui, p.what, Rect::new(x, y, p.width, self.height), m, ink);
+                x += p.width;
+            }
+        }
+    }
+
+    fn measure(&self, ui: &mut Ui, k: Module, m: &Model) -> Vec<Piece> {
+        let mut one = |width: f32| vec![Piece { what: What::Module(k), width: width + 2.0 * PAD }];
+        match k {
+            Module::Logo => one(18.0),
+            Module::App => one(ui.d.measure(&m.bar.app, STRONG, 220.0).ceil()),
+            Module::Menus if !m.bar.has_window => vec![],
+            Module::Menus => MENUS
+                .iter()
+                .map(|&(kind, s)| Piece {
+                    what: What::Menu(kind, s),
+                    width: ui.d.measure(s.get(ui.lang), BODY, 200.0).ceil() + 2.0 * PAD,
+                })
+                .collect(),
+            Module::Tray => one(GLYPH - 2.0),
+            Module::Cpu | Module::Memory => one(GLYPH + 5.0 + SPARK_W),
+            Module::Volume if m.bar.sound.is_none() => vec![],
+            Module::Volume | Module::Network | Module::Search | Module::Control => one(GLYPH),
+            Module::Battery if m.bar.battery.is_none() => vec![],
+            Module::Battery => one(26.0),
+            Module::Input if m.bar.input.is_empty() => vec![],
+            Module::Input => one(22.0),
+            Module::Clock => {
+                let d = ui.d.measure(&m.bar.date, BODY_MEDIUM, 300.0).ceil();
+                let t = ui.d.measure(&m.bar.time, BODY_MEDIUM, 200.0).ceil();
+                one(if d > 0.0 { d + 9.0 + t } else { t })
+            }
+        }
+    }
+
+    fn piece(&self, ui: &mut Ui, what: What, r: Rect, m: &Model, ink: Color) {
+        let (key, label, action) = match what {
+            What::Menu(k, s) => (id(("menu", k as u8)), ui.tr(s).to_owned(), Action::Menu(k)),
+            What::Module(k) => (id(("module", k.key())), describe(ui, k, m), act(k)),
+        };
+        let touch = ui.button(key, r, &label, action.clone());
+        let pill = r.inset_xy(1.0, (r.h - 24.0).max(6.0) * 0.5);
+        if self.open == Some(action) {
+            ui.d.fill(pill, 7.0, ink.alpha(0.20));
+        } else {
+            ui.wash(pill, 7.0, touch, ink);
+        }
+        let inner = r.inset_xy(PAD, 0.0);
+        let square = Rect::new(inner.x, r.y + (r.h - GLYPH) * 0.5, GLYPH, GLYPH);
+        match what {
+            What::Menu(_, s) => {
+                let s = ui.tr(s);
+                ui.d.text(s, BODY, inner, Align::Left, ink);
+            }
+            What::Module(k) => match k {
+                Module::Logo => ui.d.glyph(Glyph::Mark, Rect::new(inner.x, r.y + (r.h - 18.0) * 0.5, 18.0, 18.0), ink),
+                Module::App => {
+                    ui.d.text(&m.bar.app, STRONG, inner, Align::Left, ink);
+                }
+                Module::Menus => {}
+                Module::Tray => ui.d.glyph(Glyph::Chevrons, square.inset(1.0).translate(-1.0, 0.0), ink),
+                Module::Cpu => gauge(ui, square, Glyph::Processor, m.stats.cpu.iter(), ink),
+                Module::Memory => gauge(ui, square, Glyph::Memory, m.stats.mem.iter(), ink),
+                Module::Volume => ui.d.glyph(speaker(m), square, ink),
+                Module::Network => ui.d.glyph(link(m.bar.link), square, ink),
+                Module::Battery => battery(ui, inner, m, ink),
+                Module::Input => {
+                    let b = Rect::new(inner.x, r.y + (r.h - 16.0) * 0.5, 22.0, 16.0);
+                    ui.d.stroke(b, 4.5, 1.3, ink.alpha(0.75));
+                    ui.d.text(&m.bar.input, TINY, b, Align::Center, ink);
+                }
+                Module::Search => ui.d.glyph(Glyph::Search, square, ink),
+                Module::Control => ui.d.glyph(Glyph::Control, square, ink),
+                Module::Clock => {
+                    if !m.bar.date.is_empty() {
+                        ui.d.text(&m.bar.date, BODY_MEDIUM, inner, Align::Left, ink);
+                    }
+                    ui.d.text(&m.bar.time, BODY_MEDIUM, inner, Align::Right, ink);
+                }
+            },
+        }
+        ui.focus_ring(key, pill, 7.0);
+    }
+}
+
+fn act(k: Module) -> Action {
+    match k {
+        Module::Logo => Action::Menu(MenuKind::System),
+        Module::App | Module::Menus => Action::Menu(MenuKind::Window),
+        Module::Tray => Action::Panel(PanelKind::Tray),
+        Module::Cpu => Action::Panel(PanelKind::Cpu),
+        Module::Memory => Action::Panel(PanelKind::Memory),
+        Module::Volume => Action::Panel(PanelKind::Volume),
+        Module::Network => Action::System(SystemOp::NetworkSettings),
+        Module::Battery => Action::System(SystemOp::PowerSettings),
+        Module::Input => Action::System(SystemOp::NextInput),
+        Module::Search => Action::System(SystemOp::Search),
+        Module::Control => Action::System(SystemOp::QuickSettings),
+        Module::Clock => Action::System(SystemOp::Calendar),
+    }
+}
+
+/// What a screen reader says.
+fn describe(ui: &Ui, k: Module, m: &Model) -> String {
+    let l = ui.lang;
+    match k {
+        Module::Logo => "oedess".into(),
+        Module::App | Module::Menus => m.bar.app.clone(),
+        Module::Tray => S::HiddenIcons.get(l).into(),
+        Module::Cpu => format!("{} {}", S::Processor.get(l), percent(m.stats.cpu.last(), l)),
+        Module::Memory => format!("{} {}", S::Memory.get(l), percent(m.stats.mem.last(), l)),
+        Module::Volume => match m.bar.sound {
+            Some(s) if s.muted => format!("{}, {}", S::Volume.get(l), S::Muted.get(l)),
+            Some(s) => format!("{} {}", S::Volume.get(l), percent(s.level, l)),
+            None => S::Volume.get(l).into(),
+        },
+        Module::Network => {
+            let s = match m.bar.link {
+                Link::Offline => S::Offline,
+                Link::Ethernet => S::Ethernet,
+                Link::Wifi(_) => S::Wifi,
+            };
+            format!("{}, {}", S::Network.get(l), s.get(l))
+        }
+        Module::Battery => m.bar.battery.map_or(String::new(), |b| {
+            let state = if b.charging { format!(", {}", S::Charging.get(l)) } else { String::new() };
+            format!("{} {}{state}", S::Battery.get(l), percent(b.level, l))
+        }),
+        Module::Input => format!("{}, {}", S::InputLanguage.get(l), m.bar.input),
+        Module::Search => S::Search.get(l).into(),
+        Module::Control => S::ControlCenter.get(l).into(),
+        Module::Clock => format!("{} {}", m.bar.date, m.bar.time),
+    }
+}
+
+pub fn speaker(m: &Model) -> Glyph {
+    match m.bar.sound {
+        Some(s) if s.muted || s.level < 0.005 => Glyph::Muted,
+        Some(s) if s.level < 0.5 => Glyph::Speaker1,
+        _ => Glyph::Speaker3,
+    }
+}
+
+fn link(l: Link) -> Glyph {
+    match l {
+        Link::Offline => Glyph::Offline,
+        Link::Ethernet => Glyph::Ethernet,
+        Link::Wifi(3..) => Glyph::Wifi3,
+        Link::Wifi(2) => Glyph::Wifi2,
+        Link::Wifi(_) => Glyph::Wifi1,
+    }
+}
+
+const BARS: usize = 7;
+const SPARK_W: f32 = BARS as f32 * 3.0 - 1.0;
+
+/// A glyph followed by the last few samples: the trend says more than a bare percentage.
+fn gauge(ui: &mut Ui, r: Rect, g: Glyph, samples: impl Iterator<Item = f32>, ink: Color) {
+    ui.d.glyph(g, r, ink);
+    let all: Vec<f32> = samples.collect();
+    let (top, h) = (r.y + 2.0, r.h - 4.0);
+    for (i, v) in all[all.len() - BARS..].iter().enumerate() {
+        let x = r.right() + 5.0 + i as f32 * 3.0;
+        // The bars grow from a dotted baseline, brightest on the right: the last one is the present.
+        let bh = (h * v.clamp(0.0, 1.0)).max(2.0);
+        let c = ink.alpha(0.40 + 0.60 * i as f32 / (BARS - 1) as f32);
+        ui.d.fill(Rect::new(x, top + h - bh, 2.0, bh), 1.0, c);
+    }
+}
+
+fn battery(ui: &mut Ui, r: Rect, m: &Model, ink: Color) {
+    let Some(b) = m.bar.battery else { return };
+    let body = Rect::new(r.x, r.y + (r.h - 12.0) * 0.5, 23.0, 12.0);
+    ui.d.stroke(body, 4.0, 1.2, ink.alpha(0.55));
+    ui.d.fill(Rect::new(body.right() + 1.0, body.y + 4.0, 1.8, 4.0), 0.9, ink.alpha(0.55));
+    let c = if b.charging {
+        Color::hex(0x35c759)
+    } else if b.level <= 0.2 {
+        Color::hex(0xff5147)
+    } else {
+        ink
+    };
+    let inner = body.inset(2.2);
+    ui.d.fill(Rect { w: (inner.w * b.level.clamp(0.0, 1.0)).max(2.5), ..inner }, 2.2, c);
+    if b.charging {
+        ui.d.glyph(Glyph::Bolt, Rect::new(body.x + 6.0, body.y + 0.5, 11.0, 11.0), Color::WHITE);
+    }
+}

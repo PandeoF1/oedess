@@ -1,0 +1,422 @@
+//! The one Direct3D device, its pipeline, and the compiled shaders.
+
+use std::path::PathBuf;
+
+use windows::Win32::Foundation::HMODULE;
+use windows::Win32::Graphics::Direct2D::{
+    D2D1_DEVICE_CONTEXT_OPTIONS_NONE, D2D1CreateFactory, D2D1_FACTORY_TYPE_SINGLE_THREADED, ID2D1DeviceContext, ID2D1Factory1,
+};
+use windows::Win32::Graphics::Direct3D::Fxc::{D3DCOMPILE_OPTIMIZATION_LEVEL3, D3DCOMPILE_PACK_MATRIX_ROW_MAJOR};
+use windows::Win32::Graphics::Direct3D::*;
+use windows::Win32::Graphics::Direct3D11::*;
+use windows::Win32::Graphics::DirectWrite::{DWRITE_FACTORY_TYPE_SHARED, DWriteCreateFactory, IDWriteFactory};
+use windows::Win32::Graphics::Dxgi::Common::*;
+use windows::Win32::Graphics::Dxgi::*;
+use windows::core::{Interface, PCSTR, Result, s};
+
+use super::draw::Inst;
+
+const SOURCE: &str = include_str!("shader.hlsl");
+const MAX_INSTANCES: usize = 512;
+
+pub struct Gfx {
+    pub device: ID3D11Device,
+    pub ctx: ID3D11DeviceContext,
+    pub d2d: ID2D1DeviceContext,
+    pub d2d_factory: ID2D1Factory1,
+    pub dwrite: IDWriteFactory,
+    vs: ID3D11VertexShader,
+    ps_ui: ID3D11PixelShader,
+    ps_glass: ID3D11PixelShader,
+    layout: ID3D11InputLayout,
+    vs_screen: ID3D11VertexShader,
+    ps_blur: ID3D11PixelShader,
+    instances: ID3D11Buffer,
+    frame_cb: ID3D11Buffer,
+    blur_cb: ID3D11Buffer,
+    blend: ID3D11BlendState,
+    raster: ID3D11RasterizerState,
+    raster_scissor: ID3D11RasterizerState,
+    sampler: ID3D11SamplerState,
+}
+
+/// A texture that shaders can read, and optionally draw into.
+#[derive(Clone)]
+pub struct Texture {
+    pub tex: ID3D11Texture2D,
+    pub srv: ID3D11ShaderResourceView,
+    pub rtv: Option<ID3D11RenderTargetView>,
+    pub w: u32,
+    pub h: u32,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Pass {
+    Ui,
+    Glass,
+}
+
+impl Gfx {
+    pub fn new() -> Result<Self> {
+        unsafe {
+            let (device, ctx) = create_device()?;
+            let dxgi: IDXGIDevice1 = device.cast()?;
+            // One frame of latency: the dock must follow the pointer, not trail behind it.
+            let _ = dxgi.SetMaximumFrameLatency(1);
+
+            let d2d_factory: ID2D1Factory1 = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
+            let d2d = d2d_factory.CreateDevice(&dxgi)?.CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?;
+            let dwrite: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
+
+            let code = Bytecode::load()?;
+            let (mut vs, mut vs_screen) = (None, None);
+            let (mut ps_ui, mut ps_glass, mut ps_blur) = (None, None, None);
+            device.CreateVertexShader(&code.0[0], None, Some(&mut vs))?;
+            device.CreatePixelShader(&code.0[1], None, Some(&mut ps_ui))?;
+            device.CreatePixelShader(&code.0[2], None, Some(&mut ps_glass))?;
+            device.CreateVertexShader(&code.0[3], None, Some(&mut vs_screen))?;
+            device.CreatePixelShader(&code.0[4], None, Some(&mut ps_blur))?;
+
+            let names = [s!("RECT"), s!("AUX"), s!("COLORA"), s!("COLORB"), s!("PARAMA"), s!("PARAMB")];
+            let elements = names.map(|SemanticName| D3D11_INPUT_ELEMENT_DESC {
+                SemanticName,
+                Format: DXGI_FORMAT_R32G32B32A32_FLOAT,
+                AlignedByteOffset: D3D11_APPEND_ALIGNED_ELEMENT,
+                InputSlotClass: D3D11_INPUT_PER_INSTANCE_DATA,
+                InstanceDataStepRate: 1,
+                ..Default::default()
+            });
+            let mut layout = None;
+            device.CreateInputLayout(&elements, &code.0[0], Some(&mut layout))?;
+
+            let mut blend = None;
+            let mut desc = D3D11_BLEND_DESC::default();
+            desc.RenderTarget[0] = D3D11_RENDER_TARGET_BLEND_DESC {
+                BlendEnable: true.into(),
+                SrcBlend: D3D11_BLEND_ONE,
+                DestBlend: D3D11_BLEND_INV_SRC_ALPHA,
+                BlendOp: D3D11_BLEND_OP_ADD,
+                SrcBlendAlpha: D3D11_BLEND_ONE,
+                DestBlendAlpha: D3D11_BLEND_INV_SRC_ALPHA,
+                BlendOpAlpha: D3D11_BLEND_OP_ADD,
+                RenderTargetWriteMask: D3D11_COLOR_WRITE_ENABLE_ALL.0 as u8,
+            };
+            device.CreateBlendState(&desc, Some(&mut blend))?;
+
+            let (mut raster, mut raster_scissor) = (None, None);
+            let mut desc = D3D11_RASTERIZER_DESC {
+                FillMode: D3D11_FILL_SOLID,
+                CullMode: D3D11_CULL_NONE,
+                DepthClipEnable: true.into(),
+                ..Default::default()
+            };
+            device.CreateRasterizerState(&desc, Some(&mut raster))?;
+            desc.ScissorEnable = true.into();
+            device.CreateRasterizerState(&desc, Some(&mut raster_scissor))?;
+
+            let mut sampler = None;
+            device.CreateSamplerState(
+                &D3D11_SAMPLER_DESC {
+                    Filter: D3D11_FILTER_MIN_MAG_MIP_LINEAR,
+                    AddressU: D3D11_TEXTURE_ADDRESS_CLAMP,
+                    AddressV: D3D11_TEXTURE_ADDRESS_CLAMP,
+                    AddressW: D3D11_TEXTURE_ADDRESS_CLAMP,
+                    // Icons are minified; a slight bias keeps them crisp.
+                    MipLODBias: -0.6,
+                    MaxLOD: D3D11_FLOAT32_MAX,
+                    ..Default::default()
+                },
+                Some(&mut sampler),
+            )?;
+
+            Ok(Self {
+                instances: dynamic_buffer(&device, MAX_INSTANCES * size_of::<Inst>(), D3D11_BIND_VERTEX_BUFFER)?,
+                frame_cb: dynamic_buffer(&device, 32, D3D11_BIND_CONSTANT_BUFFER)?,
+                blur_cb: dynamic_buffer(&device, 16, D3D11_BIND_CONSTANT_BUFFER)?,
+                vs: vs.unwrap(),
+                ps_ui: ps_ui.unwrap(),
+                ps_glass: ps_glass.unwrap(),
+                layout: layout.unwrap(),
+                vs_screen: vs_screen.unwrap(),
+                ps_blur: ps_blur.unwrap(),
+                blend: blend.unwrap(),
+                raster: raster.unwrap(),
+                raster_scissor: raster_scissor.unwrap(),
+                sampler: sampler.unwrap(),
+                device,
+                ctx,
+                d2d,
+                d2d_factory,
+                dwrite,
+            })
+        }
+    }
+
+    /// A BGRA texture; `pixels` is premultiplied and tightly packed.
+    pub fn texture(&self, w: u32, h: u32, pixels: Option<&[u8]>, target: bool) -> Result<Texture> {
+        let desc = D3D11_TEXTURE2D_DESC {
+            Width: w,
+            Height: h,
+            MipLevels: 1,
+            ArraySize: 1,
+            Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            Usage: D3D11_USAGE_DEFAULT,
+            BindFlags: (D3D11_BIND_SHADER_RESOURCE.0 | if target { D3D11_BIND_RENDER_TARGET.0 } else { 0 }) as u32,
+            ..Default::default()
+        };
+        let init = pixels.map(|p| {
+            assert_eq!(p.len(), (w * h * 4) as usize);
+            D3D11_SUBRESOURCE_DATA { pSysMem: p.as_ptr().cast(), SysMemPitch: w * 4, SysMemSlicePitch: 0 }
+        });
+        unsafe {
+            let (mut tex, mut srv, mut rtv) = (None, None, None);
+            self.device.CreateTexture2D(&desc, init.as_ref().map(|i| i as *const _), Some(&mut tex))?;
+            let tex: ID3D11Texture2D = tex.unwrap();
+            self.device.CreateShaderResourceView(&tex, None, Some(&mut srv))?;
+            if target {
+                self.device.CreateRenderTargetView(&tex, None, Some(&mut rtv))?;
+            }
+            Ok(Texture { tex, srv: srv.unwrap(), rtv, w, h })
+        }
+    }
+
+    /// Draws `runs` of instances into `rtv`.
+    pub(super) fn submit(&self, target: &super::draw::Target, insts: &[Inst], runs: &[(Pass, u32)], views: [Option<ID3D11ShaderResourceView>; 4]) -> Result<()> {
+        unsafe {
+            let c = &self.ctx;
+            let (w, h) = target.size;
+            let frame: [f32; 8] = [
+                2.0 / w, 2.0 / h, 0.0, target.scale,
+                target.backdrop[0], target.backdrop[1], target.backdrop[2], target.backdrop[3],
+            ];
+            self.write(&self.frame_cb, &frame)?;
+
+            c.OMSetRenderTargets(Some(&[Some(target.rtv.clone())]), None);
+            if target.clear {
+                c.ClearRenderTargetView(target.rtv, &[0.0; 4]);
+            }
+            let (x, y) = target.origin;
+            c.RSSetViewports(Some(&[D3D11_VIEWPORT { TopLeftX: x, TopLeftY: y, Width: w, Height: h, MinDepth: 0.0, MaxDepth: 1.0 }]));
+            c.RSSetState(&self.raster);
+            c.OMSetBlendState(&self.blend, None, u32::MAX);
+            c.IASetInputLayout(&self.layout);
+            c.IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+            c.VSSetShader(&self.vs, None);
+            c.VSSetConstantBuffers(0, Some(&[Some(self.frame_cb.clone())]));
+            c.PSSetConstantBuffers(0, Some(&[Some(self.frame_cb.clone())]));
+            c.PSSetSamplers(0, Some(&[Some(self.sampler.clone())]));
+            c.PSSetShaderResources(0, Some(&views));
+
+            let mut start = 0usize;
+            for &(pass, count) in runs {
+                c.PSSetShader(if pass == Pass::Ui { &self.ps_ui } else { &self.ps_glass }, None);
+                for chunk in insts[start..start + count as usize].chunks(MAX_INSTANCES) {
+                    self.write(&self.instances, chunk)?;
+                    let (stride, offset) = (size_of::<Inst>() as u32, 0);
+                    c.IASetVertexBuffers(0, 1, Some(&Some(self.instances.clone())), Some(&stride), Some(&offset));
+                    c.DrawInstanced(4, chunk.len() as u32, 0, 0);
+                }
+                start += count as usize;
+            }
+            c.OMSetRenderTargets(None, None);
+            c.PSSetShaderResources(0, Some(&[None, None, None, None]));
+            Ok(())
+        }
+    }
+
+    /// One direction of a Gaussian blur from `src` into `dst`, limited to `area` (in uv).
+    pub(super) fn blur(&self, src: &Texture, dst: &Texture, step: [f32; 2], sigma: f32, area: oedess_core::geom::Rect) -> Result<()> {
+        use windows::Win32::Foundation::RECT;
+        unsafe {
+            let c = &self.ctx;
+            self.write(&self.blur_cb, &[step[0], step[1], sigma, 0.0])?;
+            let (w, h) = (dst.w as f32, dst.h as f32);
+            c.PSSetShaderResources(0, Some(&[None]));
+            c.OMSetRenderTargets(Some(std::slice::from_ref(&dst.rtv)), None);
+            c.RSSetViewports(Some(&[D3D11_VIEWPORT { TopLeftX: 0.0, TopLeftY: 0.0, Width: w, Height: h, MinDepth: 0.0, MaxDepth: 1.0 }]));
+            c.RSSetState(&self.raster_scissor);
+            c.RSSetScissorRects(Some(&[RECT {
+                left: (area.x * w).floor().max(0.0) as i32,
+                top: (area.y * h).floor().max(0.0) as i32,
+                right: (area.right() * w).ceil().min(w) as i32,
+                bottom: (area.bottom() * h).ceil().min(h) as i32,
+            }]));
+            c.OMSetBlendState(None, None, u32::MAX);
+            c.IASetInputLayout(None);
+            c.IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            c.VSSetShader(&self.vs_screen, None);
+            c.PSSetShader(&self.ps_blur, None);
+            c.PSSetConstantBuffers(1, Some(&[Some(self.blur_cb.clone())]));
+            c.PSSetSamplers(0, Some(&[Some(self.sampler.clone())]));
+            c.PSSetShaderResources(0, Some(&[Some(src.srv.clone())]));
+            c.Draw(3, 0);
+            c.OMSetRenderTargets(None, None);
+            c.PSSetShaderResources(0, Some(&[None]));
+            Ok(())
+        }
+    }
+
+    unsafe fn write<T: Copy>(&self, buffer: &ID3D11Buffer, data: &[T]) -> Result<()> {
+        unsafe {
+            let mut map = D3D11_MAPPED_SUBRESOURCE::default();
+            self.ctx.Map(buffer, 0, D3D11_MAP_WRITE_DISCARD, 0, Some(&mut map))?;
+            std::ptr::copy_nonoverlapping(data.as_ptr(), map.pData.cast(), data.len());
+            self.ctx.Unmap(buffer, 0);
+            Ok(())
+        }
+    }
+
+    /// Lets the driver drop what it keeps for a busy application. Called when the shell goes idle.
+    pub fn trim(&self) {
+        unsafe {
+            self.ctx.ClearState();
+            self.ctx.Flush();
+            if let Ok(d) = self.device.cast::<IDXGIDevice3>() {
+                d.Trim();
+            }
+        }
+    }
+}
+
+unsafe fn create_device() -> Result<(ID3D11Device, ID3D11DeviceContext)> {
+    unsafe {
+        // On laptops with two GPUs, stay on the one that drives the display and never wake the big one up.
+        let adapter = CreateDXGIFactory1::<IDXGIFactory6>()
+            .and_then(|f| f.EnumAdapterByGpuPreference::<IDXGIAdapter>(0, DXGI_GPU_PREFERENCE_MINIMUM_POWER))
+            .ok();
+        let attempts = [
+            (adapter, D3D_DRIVER_TYPE_UNKNOWN),
+            (None, D3D_DRIVER_TYPE_HARDWARE),
+            (None, D3D_DRIVER_TYPE_WARP),
+        ];
+        let mut last = windows::core::Error::from_hresult(DXGI_ERROR_UNSUPPORTED);
+        for (adapter, kind) in attempts {
+            if kind == D3D_DRIVER_TYPE_UNKNOWN && adapter.is_none() {
+                continue;
+            }
+            let (mut device, mut ctx) = (None, None);
+            match D3D11CreateDevice(
+                adapter.as_ref(),
+                kind,
+                HMODULE::default(),
+                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                Some(&[D3D_FEATURE_LEVEL_11_0]),
+                D3D11_SDK_VERSION,
+                Some(&mut device),
+                None,
+                Some(&mut ctx),
+            ) {
+                Ok(()) => return Ok((device.unwrap(), ctx.unwrap())),
+                Err(e) => last = e,
+            }
+        }
+        Err(last)
+    }
+}
+
+unsafe fn dynamic_buffer(device: &ID3D11Device, size: usize, bind: D3D11_BIND_FLAG) -> Result<ID3D11Buffer> {
+    unsafe {
+        let mut b = None;
+        device.CreateBuffer(
+            &D3D11_BUFFER_DESC {
+                ByteWidth: size as u32,
+                Usage: D3D11_USAGE_DYNAMIC,
+                BindFlags: bind.0 as u32,
+                CPUAccessFlags: D3D11_CPU_ACCESS_WRITE.0 as u32,
+                ..Default::default()
+            },
+            None,
+            Some(&mut b),
+        )?;
+        Ok(b.unwrap())
+    }
+}
+
+/// Compiled shaders, cached on disk so that the HLSL compiler (several MB of DLL) is loaded once per version, not per start.
+struct Bytecode([Vec<u8>; 5]);
+
+impl Bytecode {
+    const ENTRIES: [(PCSTR, PCSTR); 5] = [
+        (s!("vs_main"), s!("vs_5_0")),
+        (s!("ps_ui"), s!("ps_5_0")),
+        (s!("ps_glass"), s!("ps_5_0")),
+        (s!("vs_screen"), s!("vs_5_0")),
+        (s!("ps_blur"), s!("ps_5_0")),
+    ];
+
+    fn path() -> Option<PathBuf> {
+        // FNV-1a of the source: a new shader gets a new file.
+        let hash = SOURCE.bytes().fold(0xcbf29ce484222325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3));
+        Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("oedess").join(format!("shaders-{hash:016x}.bin")))
+    }
+
+    fn load() -> Result<Self> {
+        let path = Self::path();
+        if let Some(b) = path.as_ref().and_then(|p| std::fs::read(p).ok()).and_then(|b| Self::decode(&b)) {
+            return Ok(b);
+        }
+        let mut out: [Vec<u8>; 5] = Default::default();
+        for (o, (entry, model)) in out.iter_mut().zip(Self::ENTRIES) {
+            *o = compile(entry, model)?;
+        }
+        let me = Self(out);
+        if let Some(p) = path {
+            // Best effort: without a cache the shaders are simply compiled again next time.
+            let _ = std::fs::create_dir_all(p.parent().unwrap()).and_then(|_| std::fs::write(&p, me.encode()));
+        }
+        Ok(me)
+    }
+
+    fn encode(&self) -> Vec<u8> {
+        self.0.iter().flat_map(|c| (c.len() as u32).to_le_bytes().into_iter().chain(c.iter().copied())).collect()
+    }
+
+    fn decode(mut b: &[u8]) -> Option<Self> {
+        let mut out: [Vec<u8>; 5] = Default::default();
+        for o in &mut out {
+            let (len, rest) = b.split_first_chunk::<4>()?;
+            let (code, rest) = rest.split_at_checked(u32::from_le_bytes(*len) as usize)?;
+            if !code.starts_with(b"DXBC") {
+                return None;
+            }
+            *o = code.to_vec();
+            b = rest;
+        }
+        b.is_empty().then_some(Self(out))
+    }
+}
+
+type D3DCompileFn = unsafe extern "system" fn(
+    *const core::ffi::c_void, usize, PCSTR, *const core::ffi::c_void, *const core::ffi::c_void, PCSTR, PCSTR, u32, u32,
+    *mut *mut core::ffi::c_void, *mut *mut core::ffi::c_void,
+) -> windows::core::HRESULT;
+
+fn compile(entry: PCSTR, model: PCSTR) -> Result<Vec<u8>> {
+    use windows::Win32::Foundation::FreeLibrary;
+    use windows::Win32::System::LibraryLoader::{GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW};
+    unsafe {
+        // Loaded by hand so that it can be unloaded right after.
+        let dll = LoadLibraryExW(windows::core::w!("d3dcompiler_47.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32)?;
+        let f = GetProcAddress(dll, s!("D3DCompile")).ok_or_else(windows::core::Error::from_thread)?;
+        let f: D3DCompileFn = std::mem::transmute(f);
+        let (mut code, mut errors) = (std::ptr::null_mut(), std::ptr::null_mut());
+        let hr = f(
+            SOURCE.as_ptr().cast(), SOURCE.len(), PCSTR::null(), std::ptr::null(), std::ptr::null(), entry, model,
+            D3DCOMPILE_OPTIMIZATION_LEVEL3 | D3DCOMPILE_PACK_MATRIX_ROW_MAJOR, 0, &mut code, &mut errors,
+        );
+        let take = |p: *mut core::ffi::c_void| {
+            (!p.is_null()).then(|| {
+                let b = ID3DBlob::from_raw(p);
+                std::slice::from_raw_parts(b.GetBufferPointer().cast::<u8>(), b.GetBufferSize()).to_vec()
+            })
+        };
+        let (code, errors) = (take(code), take(errors));
+        let _ = FreeLibrary(dll);
+        hr.ok().map_err(|e| {
+            let text = errors.map(|e| String::from_utf8_lossy(&e).into_owned()).unwrap_or_default();
+            windows::core::Error::new(e.code(), format!("shader {}: {text}", entry.display()))
+        })?;
+        Ok(code.unwrap_or_default())
+    }
+}

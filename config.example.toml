@@ -1,0 +1,48 @@
+# oedess configuration.
+#
+# Lives in %APPDATA%\oedess\config.toml and is applied as soon as you save it.
+# Everything is optional: this file lists the defaults. Commented keys follow the chosen style.
+
+style = "onde"              # onde | cupertino | ilots
+appearance = "auto"         # auto | dark | light
+accent = "auto"             # auto (Windows accent) or "#rrggbb"
+language = "auto"           # auto | fr | en
+font = "Segoe UI Variable Text"
+
+[glass]
+# hybrid: refracts the wallpaper once, windows behind are blurred by the system. No cost at rest.
+# live:   refracts everything behind. Uses the GPU while something moves, and hides oedess from screenshots.
+# solid:  no transparency.
+mode = "hybrid"
+# refraction = 0.85         # 0..1
+# blur = 0.42               # 0..1
+# tint = 0.30               # 0..1
+# dispersion = 0.35         # 0..1
+
+[motion]
+mode = "auto"               # auto (follows Windows) | full | reduced
+speed = 1.0                 # 0.25..4
+
+[dock]
+enabled = true
+# icon_size = 50            # 24..96
+# magnification = 1.55      # 1 (off)..2.2
+# icons = "tile"            # tile | natural | mono | tinted
+visibility = "always"       # always (keeps its space) | overlay | auto-hide
+labels = true
+trash = true
+# Executables, shortcuts or shell:AppsFolder ids. Empty = your Windows taskbar pins.
+pinned = []
+
+[bar]
+enabled = true
+hide_taskbar = true         # put back as soon as oedess exits, even after a crash
+# height = 30               # 22..48
+date = "ddd d MMM"          # Windows date pattern, empty to hide
+time = "HH:mm"
+left = ["logo", "app", "menus"]
+center = []
+right = ["tray", "memory", "cpu", "volume", "network", "battery", "input", "search", "control", "clock"]
+
+[monitor]
+interval = 3.0              # seconds between samples while no panel is open

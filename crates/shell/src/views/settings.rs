@@ -1,0 +1,329 @@
+use std::collections::HashMap;
+
+use oedess_core::color::Color;
+use oedess_core::config::{Appearance, Config, GlassMode, IconLook, Motion, Style, Visibility};
+use oedess_core::geom::Rect;
+use oedess_core::motion::Spring;
+use oedess_core::style::Theme;
+use oedess_core::text::S;
+
+use super::{MARGIN, Reveal};
+use crate::gfx::draw::Align;
+use crate::gfx::glyphs::Glyph;
+use crate::model::{Action, Model, Setting, Tab};
+use crate::ui::{BODY, BODY_MEDIUM, CAPTION, Node, Range, Role, TITLE, Ui, id};
+
+pub const WIDTH: f32 = 720.0;
+pub const HEIGHT: f32 = 500.0;
+const SIDE: f32 = 176.0;
+const ROW: f32 = 46.0;
+/// Height of the strip that moves the window.
+pub const GRIP: f32 = 56.0;
+
+#[derive(Default)]
+pub struct SettingsView {
+    pub reveal: Reveal,
+    pub tab: Tab,
+    pub thumbs: HashMap<&'static str, Spring>,
+}
+
+pub fn size() -> (f32, f32) {
+    (WIDTH + 2.0 * MARGIN, HEIGHT + 2.0 * MARGIN)
+}
+
+const TABS: [(Tab, Glyph, S); 5] = [
+    (Tab::Appearance, Glyph::Palette, S::Appearance),
+    (Tab::Glass, Glyph::Drop, S::Glass),
+    (Tab::Dock, Glyph::DockShape, S::Dock),
+    (Tab::Bar, Glyph::BarShape, S::MenuBar),
+    (Tab::General, Glyph::Gear, S::General),
+];
+
+const ACCENTS: [(&str, u32); 8] = [
+    ("#3d8bff", 0x3d8bff), ("#7a6cff", 0x7a6cff), ("#d65cc6", 0xd65cc6), ("#ff5a5f", 0xff5a5f),
+    ("#ff8f3d", 0xff8f3d), ("#e8b931", 0xe8b931), ("#34b56a", 0x34b56a), ("#8a93a3", 0x8a93a3),
+];
+
+fn text(path: &'static str, v: &str) -> Action {
+    Action::Set(path, Setting::Text(v.into()))
+}
+
+impl SettingsView {
+    pub fn draw(&mut self, ui: &mut Ui, c: &Config, m: &Model) {
+        let pane = Rect::new(MARGIN, MARGIN, WIDTH, HEIGHT);
+        self.reveal.pane(ui, pane);
+        let t = ui.t;
+
+        // Sidebar
+        ui.d.glyph(Glyph::Mark, Rect::new(pane.x + 20.0, pane.y + 18.0, 26.0, 26.0), t.text);
+        ui.d.text("oedess", TITLE, Rect::new(pane.x + 54.0, pane.y + 15.0, 110.0, 30.0), Align::Left, t.text);
+        for (i, (tab, glyph, name)) in TABS.into_iter().enumerate() {
+            let r = Rect::new(pane.x + 12.0, pane.y + 66.0 + i as f32 * 38.0, SIDE - 12.0, 34.0);
+            let on = self.tab == tab;
+            let label = ui.tr(name);
+            let nid = id(("tab", i));
+            let touch = ui.node(Node {
+                id: nid, rect: r, role: Role::Choice, label: label.into(), action: Some(Action::Tab(tab)), alt: None,
+                checked: Some(on), range: None,
+            });
+            if on {
+                ui.d.fill(r, 11.0, t.press);
+            } else {
+                ui.wash(r, 11.0, touch, t.text);
+            }
+            let ink = if on { t.text } else { t.text_dim };
+            ui.d.glyph(glyph, Rect::new(r.x + 10.0, r.y + 8.0, 18.0, 18.0), ink);
+            ui.d.text(label, if on { BODY_MEDIUM } else { BODY }, Rect::new(r.x + 38.0, r.y, r.w - 44.0, r.h), Align::Left, ink);
+            ui.focus_ring(nid, r, 11.0);
+        }
+
+        // Page
+        let area = Rect::new(pane.x + SIDE + 18.0, pane.y, WIDTH - SIDE - 38.0, HEIGHT);
+        let title = ui.tr(TABS.iter().find(|x| x.0 == self.tab).unwrap().2);
+        ui.d.text(title, TITLE, Rect::new(area.x + 2.0, area.y + 15.0, 300.0, 30.0), Align::Left, t.text);
+        let close = ui.tr(S::Close);
+        ui.icon_button(id("close"), Rect::new(area.right() - 30.0, area.y + 15.0, 30.0, 30.0), Glyph::Close, 16.0, close, Action::CloseSettings);
+        let mut p = Page { a: area, y: area.y + GRIP + 10.0, thumbs: &mut self.thumbs };
+        match self.tab {
+            Tab::Appearance => appearance(ui, &mut p, c),
+            Tab::Glass => glass(ui, &mut p, c),
+            Tab::Dock => dock(ui, &mut p, c),
+            Tab::Bar => bar(ui, &mut p, c),
+            Tab::General => general(ui, &mut p, c, m),
+        }
+    }
+}
+
+struct Page<'a> {
+    a: Rect,
+    y: f32,
+    thumbs: &'a mut HashMap<&'static str, Spring>,
+}
+
+impl Page<'_> {
+    /// Opens a card of `rows` rows and returns its rectangle.
+    fn group(&mut self, ui: &mut Ui, rows: usize) -> Rect {
+        let r = Rect::new(self.a.x, self.y, self.a.w, rows as f32 * ROW);
+        ui.d.fill(r, 14.0, ui.t.card);
+        for i in 1..rows {
+            let y = r.y + i as f32 * ROW;
+            ui.d.hairline(Rect::new(r.x + 14.0, y, r.w - 28.0, 0.0), ui.t.hairline);
+        }
+        self.y += r.h + 12.0;
+        r
+    }
+
+    /// Label on the left; returns the space left for the control.
+    fn row(&self, ui: &mut Ui, g: Rect, i: usize, label: S, control: f32) -> (Rect, &'static str) {
+        let r = Rect::new(g.x + 14.0, g.y + i as f32 * ROW, g.w - 28.0, ROW);
+        let s = ui.tr(label);
+        ui.d.text(s, BODY, Rect::new(r.x, r.y, r.w - control - 12.0, r.h), Align::Left, ui.t.text);
+        (Rect::new(r.right() - control, r.y, control, r.h), s)
+    }
+
+    fn choice(&mut self, ui: &mut Ui, g: Rect, i: usize, label: S, key: &'static str, w: f32, options: Vec<(S, bool, Action)>) {
+        let (r, _) = self.row(ui, g, i, label, w);
+        let o: Vec<(&str, bool, Action)> = options.into_iter().map(|(s, on, a)| (s.get(ui.lang), on, a)).collect();
+        ui.segmented(key, r.inset_xy(0.0, 8.0), &o, self.thumbs);
+    }
+
+    fn switch(&self, ui: &mut Ui, g: Rect, i: usize, label: S, on: bool, action: Action) {
+        let (r, s) = self.row(ui, g, i, label, 42.0);
+        ui.toggle(id(("switch", s)), Rect::new(r.x, r.y + (ROW - 24.0) * 0.5, 42.0, 24.0), s, on, action);
+    }
+
+    fn slide(&self, ui: &mut Ui, g: Rect, i: usize, label: S, range: Range, shown: String, on: crate::ui::OnSlide) {
+        let (r, s) = self.row(ui, g, i, label, 300.0);
+        ui.d.text(&shown, BODY, Rect::new(r.x, r.y, 52.0, r.h), Align::Right, ui.t.text_dim);
+        ui.slider(id(("slide", s)), Rect::new(r.x + 66.0, r.y, r.w - 70.0, r.h), s, range, on);
+    }
+
+    fn link(&mut self, ui: &mut Ui, label: S, action: Action) {
+        let s = ui.tr(label);
+        let w = ui.d.measure(s, BODY_MEDIUM, 400.0) + 28.0;
+        let r = Rect::new(self.a.x, self.y, w, 32.0);
+        let nid = id(("link", s));
+        let touch = ui.button(nid, r, s, action);
+        ui.d.fill(r, 16.0, ui.t.card);
+        ui.wash(r, 16.0, touch, ui.t.text);
+        ui.d.text(s, BODY_MEDIUM, r, Align::Center, ui.t.text);
+        ui.focus_ring(nid, r, 16.0);
+        self.y += 42.0;
+    }
+}
+
+fn appearance(ui: &mut Ui, p: &mut Page, c: &Config) {
+    // Style cards: a miniature of each desktop, drawn with the real tokens of that style.
+    let w = (p.a.w - 24.0) / 3.0;
+    for (i, &style) in Style::ALL.iter().enumerate() {
+        let r = Rect::new(p.a.x + i as f32 * (w + 12.0), p.y, w, 128.0);
+        let on = c.style == style;
+        let name = match style {
+            Style::Onde => "Onde",
+            Style::Cupertino => "Cupertino",
+            Style::Ilots => "Îlots",
+        };
+        let nid = id(("style", i));
+        let touch = ui.node(Node {
+            id: nid, rect: r, role: Role::Choice, label: name.into(), action: Some(text("style", style.key())), alt: None,
+            checked: Some(on), range: None,
+        });
+        ui.d.fill(r, 14.0, ui.t.card);
+        ui.wash(r, 14.0, touch, ui.t.text);
+        miniature(ui, Rect::new(r.x + 10.0, r.y + 10.0, r.w - 20.0, 82.0), style, c);
+        ui.d.text(name, BODY_MEDIUM, Rect::new(r.x, r.y + 97.0, r.w, 26.0), Align::Center, if on { ui.t.text } else { ui.t.text_dim });
+        if on {
+            ui.d.stroke(r, 14.0, 2.0, ui.t.accent);
+        }
+        ui.focus_ring(nid, r, 14.0);
+    }
+    p.y += 140.0;
+    let g = p.group(ui, 3);
+    let theme = |s, v: Appearance| (s, c.appearance == v, text("appearance", v.key()));
+    p.choice(ui, g, 0, S::Theme, "theme", 270.0, vec![
+        theme(S::Auto, Appearance::Auto), theme(S::Light, Appearance::Light), theme(S::Dark, Appearance::Dark),
+    ]);
+    let (r, _) = p.row(ui, g, 1, S::Accent, 9.0 * 28.0);
+    let auto = ui.t.accent;
+    for (i, (key, color)) in std::iter::once(("auto", None)).chain(ACCENTS.map(|(k, v)| (k, Some(Color::hex(v))))).enumerate() {
+        let b = Rect::new(r.x + i as f32 * 28.0 + 4.0, r.y + (ROW - 20.0) * 0.5, 20.0, 20.0);
+        let on = c.accent.eq_ignore_ascii_case(key);
+        let nid = id(("accent", i));
+        let label = if key == "auto" { ui.tr(S::Auto) } else { key };
+        ui.node(Node {
+            id: nid, rect: b.inset(-4.0), role: Role::Choice, label: label.into(), action: Some(text("accent", key)), alt: None,
+            checked: Some(on), range: None,
+        });
+        match color {
+            Some(c) => ui.d.fill(b, 10.0, c),
+            None => {
+                ui.d.stroke(b, 10.0, 2.0, auto);
+                ui.d.text("A", crate::ui::CAPTION_BOLD, b, Align::Center, ui.t.text);
+            }
+        }
+        if on {
+            ui.d.stroke(b.inset(-3.5), 13.5, 2.0, ui.t.text);
+        }
+        ui.focus_ring(nid, b.inset(-1.5), 11.5);
+    }
+    let motion = |s, v: Motion| (s, c.motion.mode == v, text("motion.mode", v.key()));
+    p.choice(ui, g, 2, S::Animations, "motion", 270.0, vec![
+        motion(S::Auto, Motion::Auto), motion(S::Full, Motion::Full), motion(S::Reduced, Motion::Reduced),
+    ]);
+}
+
+fn miniature(ui: &mut Ui, r: Rect, style: Style, c: &Config) {
+    let mine = Theme::resolve(&Config { style, ..c.clone() }, &Default::default());
+    ui.d.gradient(r, 8.0, Color::hex(0x2d6f94), Color::hex(0x0c2433));
+    let glass = Color::WHITE.alpha(0.26);
+    let ink = Color::WHITE.alpha(0.85);
+    let islands = style == Style::Ilots;
+    if islands {
+        for (x, w) in [(5.0, 30.0), (r.w * 0.5 - 10.0, 20.0), (r.w - 41.0, 36.0)] {
+            ui.d.fill(Rect::new(r.x + x, r.y + 5.0, w, 8.0), 4.0, glass);
+        }
+    } else {
+        for (x, w) in [(6.0, 4.0), (13.0, 14.0), (30.0, 9.0), (r.w - 38.0, 5.0), (r.w - 30.0, 5.0), (r.w - 22.0, 16.0)] {
+            ui.d.fill(Rect::new(r.x + x, r.y + 5.0, w, 3.0), 1.5, ink);
+        }
+    }
+    let icon = if islands { 9.0 } else { 12.0 };
+    let (n, gap) = (5, 3.0);
+    let dw = n as f32 * (icon + gap) - gap + 6.0;
+    let y = r.bottom() - icon - 11.0;
+    let drop = icon + 6.0;
+    let x = r.x + (r.w - dw - if mine.split_dock { drop + 3.0 } else { 0.0 }) * 0.5;
+    ui.d.fill(Rect::new(x, y, dw, icon + 6.0), icon * mine.icon_radius + 3.0, glass);
+    if mine.split_dock {
+        ui.d.fill(Rect::new(x + dw + 3.0, y, drop, drop), icon * mine.icon_radius + 3.0, glass);
+        ui.d.fill(Rect::new(x + dw + 6.0, y + 3.0, icon, icon), icon * mine.icon_radius, ink.alpha(0.5));
+    }
+    for i in 0..n {
+        let tone = if islands { ink.alpha(0.55) } else { [ink, mine.accent, ink.alpha(0.7), Color::hex(0x34b56a), ink][i] };
+        ui.d.fill(Rect::new(x + 3.0 + i as f32 * (icon + gap), y + 3.0, icon, icon), icon * mine.icon_radius, tone);
+    }
+}
+
+fn pct(v: f32) -> String {
+    format!("{:.0}", v * 100.0)
+}
+
+fn unit(v: f32) -> Range {
+    Range { value: v, min: 0.0, max: 1.0 }
+}
+
+fn glass(ui: &mut Ui, p: &mut Page, c: &Config) {
+    let g = p.group(ui, 1);
+    let mode = |s, v: GlassMode| (s, c.glass.mode == v, text("glass.mode", v.key()));
+    p.choice(ui, g, 0, S::Background, "glass", 300.0, vec![
+        mode(S::Hybrid, GlassMode::Hybrid), mode(S::Live, GlassMode::Live), mode(S::Solid, GlassMode::Solid),
+    ]);
+    let hint = ui.tr(match c.glass.mode {
+        GlassMode::Hybrid => S::HybridHint,
+        GlassMode::Live => S::LiveHint,
+        GlassMode::Solid => S::SolidHint,
+    });
+    let h = ui.d.paragraph(hint, CAPTION, p.a.x + 14.0, p.y - 4.0, p.a.w - 28.0, ui.t.text_dim);
+    ui.label(id("glass-hint"), Rect::new(p.a.x, p.y, p.a.w, h), hint.into());
+    p.y += h + 10.0;
+    let o = ui.t.dock;
+    let g = p.group(ui, 4);
+    p.slide(ui, g, 0, S::Refraction, unit(o.refraction), pct(o.refraction), |v| Action::Set("glass.refraction", Setting::Number(v)));
+    p.slide(ui, g, 1, S::Frost, unit(o.frost), pct(o.frost), |v| Action::Set("glass.blur", Setting::Number(v)));
+    p.slide(ui, g, 2, S::Tint, unit(o.tint.a), pct(o.tint.a), |v| Action::Set("glass.tint", Setting::Number(v)));
+    p.slide(ui, g, 3, S::Dispersion, unit(o.dispersion), pct(o.dispersion), |v| Action::Set("glass.dispersion", Setting::Number(v)));
+    p.link(ui, S::Reset, Action::ResetGlass);
+}
+
+fn dock(ui: &mut Ui, p: &mut Page, c: &Config) {
+    let t = ui.t;
+    let (size, mag, look) = (t.icon_size, t.magnification, t.icon_look);
+    let g = p.group(ui, 2);
+    p.slide(ui, g, 0, S::IconSize, Range { value: size, min: 24.0, max: 96.0 }, format!("{size:.0}"), |v| {
+        Action::Set("dock.icon_size", Setting::Number(v.round()))
+    });
+    p.slide(ui, g, 1, S::Magnification, Range { value: mag, min: 1.0, max: 2.2 }, format!("{:.0} %", mag * 100.0), |v| {
+        Action::Set("dock.magnification", Setting::Number((v * 20.0).round() / 20.0))
+    });
+    let g = p.group(ui, 2);
+    let icons = |s, v: IconLook| (s, look == v, text("dock.icons", v.key()));
+    p.choice(ui, g, 0, S::Icons, "icons", 350.0, vec![
+        icons(S::IconTile, IconLook::Tile), icons(S::IconNatural, IconLook::Natural), icons(S::IconMono, IconLook::Mono),
+        icons(S::IconTinted, IconLook::Tinted),
+    ]);
+    let vis = |s, v: Visibility| (s, c.dock.visibility == v, text("dock.visibility", v.key()));
+    p.choice(ui, g, 1, S::Visibility, "visibility", 350.0, vec![
+        vis(S::Always, Visibility::Always), vis(S::Overlay, Visibility::Overlay), vis(S::AutoHide, Visibility::AutoHide),
+    ]);
+    let g = p.group(ui, 3);
+    p.switch(ui, g, 0, S::ShowDock, c.dock.enabled, Action::Set("dock.enabled", Setting::Flag(!c.dock.enabled)));
+    p.switch(ui, g, 1, S::Labels, c.dock.labels, Action::Set("dock.labels", Setting::Flag(!c.dock.labels)));
+    p.switch(ui, g, 2, S::ShowTrash, c.dock.trash, Action::Set("dock.trash", Setting::Flag(!c.dock.trash)));
+}
+
+fn bar(ui: &mut Ui, p: &mut Page, c: &Config) {
+    let g = p.group(ui, 3);
+    p.switch(ui, g, 0, S::ShowBar, c.bar.enabled, Action::Set("bar.enabled", Setting::Flag(!c.bar.enabled)));
+    p.switch(ui, g, 1, S::HideTaskbar, c.bar.hide_taskbar, Action::Set("bar.hide_taskbar", Setting::Flag(!c.bar.hide_taskbar)));
+    let h = ui.t.bar_height;
+    p.slide(ui, g, 2, S::BarHeight, Range { value: h, min: 22.0, max: 48.0 }, format!("{h:.0}"), |v| {
+        Action::Set("bar.height", Setting::Number(v.round()))
+    });
+}
+
+fn general(ui: &mut Ui, p: &mut Page, c: &Config, m: &Model) {
+    let g = p.group(ui, 2);
+    p.switch(ui, g, 0, S::StartWithWindows, m.autostart, Action::Autostart(!m.autostart));
+    let (r, _) = p.row(ui, g, 1, S::Language, 270.0);
+    let o = [("auto", "Auto"), ("fr", "Français"), ("en", "English")].map(|(k, s)| (s, c.language == k, text("language", k)));
+    ui.segmented("language", r.inset_xy(0.0, 8.0), &o, p.thumbs);
+    if let Some(e) = &m.config_error {
+        let title = ui.tr(S::ConfigError);
+        ui.d.text(title, BODY_MEDIUM, Rect::new(p.a.x + 2.0, p.y, p.a.w, 22.0), Align::Left, Color::hex(0xff6a4d));
+        let h = ui.d.paragraph(e, CAPTION, p.a.x + 2.0, p.y + 24.0, p.a.w - 4.0, ui.t.text_dim);
+        ui.label(id("config-error"), Rect::new(p.a.x, p.y, p.a.w, 24.0 + h), format!("{title}: {e}"));
+        p.y += 34.0 + h;
+    }
+    p.link(ui, S::OpenConfig, Action::OpenConfig);
+    p.link(ui, S::Quit, Action::Quit);
+}

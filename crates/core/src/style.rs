@@ -1,0 +1,208 @@
+//! Turns the configuration into concrete numbers and colours for the views.
+
+use crate::color::Color;
+use crate::config::{Appearance, Config, GlassMode, IconLook, Style};
+
+/// Optical recipe of the glass. Lengths are in device-independent pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Optics {
+    /// Width of the curved edge that bends light.
+    pub bezel: f32,
+    /// How far the edge pulls the background, relative to the bezel.
+    pub refraction: f32,
+    /// Colour fringing at the edge, 0..=1.
+    pub dispersion: f32,
+    /// Blur of the flat part, 0..=1.
+    pub frost: f32,
+    pub saturation: f32,
+    pub tint: Color,
+    /// Brightness of the light caught by the rim.
+    pub rim: f32,
+}
+
+/// How the menu bar sits on the screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BarShape {
+    /// Edge to edge, straight on the wallpaper.
+    Clear,
+    /// Separate floating pills.
+    Islands,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Theme {
+    pub dark: bool,
+    pub high_contrast: bool,
+    pub text: Color,
+    pub text_dim: Color,
+    pub accent: Color,
+    /// Text drawn on top of the accent colour.
+    pub on_accent: Color,
+    pub hover: Color,
+    pub press: Color,
+    pub card: Color,
+    pub track: Color,
+    pub hairline: Color,
+    pub shadow: f32,
+    pub panel: Optics,
+    pub dock: Optics,
+    pub bar: Optics,
+
+    pub bar_shape: BarShape,
+    pub bar_height: f32,
+    pub bar_margin: f32,
+
+    pub icon_size: f32,
+    pub magnification: f32,
+    pub icon_look: IconLook,
+    pub icon_gap: f32,
+    pub dock_pad: f32,
+    pub dock_margin: f32,
+    pub dock_radius: f32,
+    /// Corner radius of an icon, as a fraction of its size.
+    pub icon_radius: f32,
+    /// Keep the trash in its own drop of glass, fused to the dock when they get close.
+    pub split_dock: bool,
+    /// Width of the running indicator (a dot when equal to its 4 px height).
+    pub indicator: f32,
+    pub panel_radius: f32,
+}
+
+/// What the system tells us, read once and refreshed on change.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct System {
+    pub dark: bool,
+    pub accent: Color,
+    pub transparency: bool,
+    pub high_contrast: bool,
+    pub animations: bool,
+}
+
+impl Default for System {
+    fn default() -> Self {
+        Self { dark: true, accent: Color::hex(0x3d8bff), transparency: true, high_contrast: false, animations: true }
+    }
+}
+
+impl Theme {
+    pub fn resolve(c: &Config, sys: &System) -> Self {
+        let dark = match c.appearance {
+            Appearance::Auto => sys.dark,
+            Appearance::Dark => true,
+            Appearance::Light => false,
+        };
+        let solid = c.glass.mode == GlassMode::Solid || !sys.transparency || sys.high_contrast;
+        let accent = Color::parse(&c.accent).unwrap_or(sys.accent).alpha(1.0);
+        let ink = if dark { Color::WHITE } else { Color::hex(0x101216) };
+        let base = if dark { Color::hex(0x15181d) } else { Color::hex(0xf4f6f9) };
+
+        // (bezel, refraction, dispersion, frost, tint amount, rim)
+        let (bezel, refraction, dispersion, frost, tint, rim) = match c.style {
+            Style::Onde => (18.0, 0.85, 0.35, 0.42, 0.30, 0.85),
+            Style::Cupertino => (13.0, 0.55, 0.12, 0.62, 0.36, 0.60),
+            Style::Ilots => (9.0, 0.35, 0.0, 0.85, 0.58, 0.30),
+        };
+        let optics = |k_tint: f32, k_bezel: f32| {
+            let t = c.glass.tint.unwrap_or(tint);
+            Optics {
+                bezel: bezel * k_bezel,
+                refraction: c.glass.refraction.unwrap_or(refraction),
+                dispersion: c.glass.dispersion.unwrap_or(dispersion),
+                frost: c.glass.blur.unwrap_or(frost),
+                saturation: 1.35,
+                tint: base.alpha(if solid { 1.0 } else { (t * k_tint).min(1.0) }),
+                rim: if sys.high_contrast { 0.0 } else { rim },
+            }
+        };
+
+        let (icon, mag, look, gap, pad, margin) = match c.style {
+            Style::Onde => (50.0, 1.55, IconLook::Tile, 10.0, 9.0, 8.0),
+            Style::Cupertino => (52.0, 1.5, IconLook::Tile, 8.0, 8.0, 6.0),
+            Style::Ilots => (36.0, 1.0, IconLook::Mono, 8.0, 7.0, 8.0),
+        };
+        let icon_size = c.dock.icon_size.unwrap_or(icon);
+        let icon_radius = if c.style == Style::Onde { 0.30 } else { 0.25 };
+
+        Self {
+            dark,
+            high_contrast: sys.high_contrast,
+            text: ink.alpha(if sys.high_contrast { 1.0 } else { 0.96 }),
+            text_dim: ink.alpha(if sys.high_contrast { 1.0 } else if dark { 0.68 } else { 0.70 }),
+            accent,
+            on_accent: if accent.contrast(Color::WHITE) >= 3.0 { Color::WHITE } else { Color::hex(0x101216) },
+            hover: ink.alpha(if dark { 0.12 } else { 0.08 }),
+            press: ink.alpha(if dark { 0.20 } else { 0.14 }),
+            card: if dark { Color::WHITE.alpha(0.055) } else { Color::WHITE.alpha(0.42) },
+            track: ink.alpha(if dark { 0.16 } else { 0.13 }),
+            hairline: ink.alpha(if sys.high_contrast { 1.0 } else if dark { 0.13 } else { 0.10 }),
+            shadow: if dark { 0.42 } else { 0.24 },
+            panel: optics(1.9, 0.9),
+            dock: optics(1.0, 1.0),
+            bar: optics(1.15, 0.6),
+
+            bar_shape: if c.style == Style::Ilots { BarShape::Islands } else { BarShape::Clear },
+            bar_height: c.bar.height.unwrap_or(if c.style == Style::Ilots { 34.0 } else { 30.0 }),
+            bar_margin: if c.style == Style::Ilots { 8.0 } else { 0.0 },
+
+            icon_size,
+            magnification: c.dock.magnification.unwrap_or(mag),
+            icon_look: c.dock.icons.unwrap_or(look),
+            icon_gap: gap,
+            dock_pad: pad,
+            dock_margin: margin,
+            // Concentric with the icons: outer radius = inner radius + padding.
+            dock_radius: icon_size * icon_radius + pad + 2.0,
+            icon_radius,
+            split_dock: c.style == Style::Onde,
+            indicator: if c.style == Style::Cupertino { 4.0 } else { 12.0 },
+            panel_radius: if c.style == Style::Ilots { 14.0 } else { 20.0 },
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn all() -> impl Iterator<Item = (Config, System)> {
+        Style::ALL.iter().flat_map(|&style| {
+            [true, false].into_iter().map(move |dark| {
+                (Config { style, ..Config::default() }, System { dark, ..System::default() })
+            })
+        })
+    }
+
+    #[test]
+    fn panel_text_stays_readable_over_the_worst_background() {
+        for (c, s) in all() {
+            let t = Theme::resolve(&c, &s);
+            let worst = if t.dark { Color::WHITE } else { Color::BLACK };
+            // The shader compresses the background towards the tint before tinting; see `glass.hlsl`.
+            let bg = worst.mix(t.panel.tint.alpha(1.0), 0.45).mix(t.panel.tint.alpha(1.0), t.panel.tint.a);
+            let ratio = bg.mix(t.text.alpha(1.0), t.text.a).contrast(bg);
+            assert!(ratio >= 4.5, "{:?} dark={}: {ratio}", c.style, s.dark);
+        }
+    }
+
+    #[test]
+    fn turning_off_transparency_makes_everything_opaque() {
+        let t = Theme::resolve(&Config::default(), &System { transparency: false, ..System::default() });
+        assert_eq!((t.panel.tint.a, t.dock.tint.a), (1.0, 1.0));
+    }
+
+    #[test]
+    fn text_on_the_accent_is_readable_for_any_accent() {
+        for hex in ["#ffee00", "#0a0a0a", "#3d8bff", "#ffffff", "#888888"] {
+            let t = Theme::resolve(&Config { accent: hex.into(), ..Config::default() }, &System::default());
+            assert!(t.on_accent.contrast(t.accent) >= 3.0, "{hex}");
+        }
+    }
+
+    #[test]
+    fn the_user_wins_over_the_style() {
+        let mut c = Config::default();
+        (c.dock.icon_size, c.dock.icons, c.glass.tint) = (Some(64.0), Some(IconLook::Natural), Some(0.0));
+        let t = Theme::resolve(&c, &System::default());
+        assert_eq!((t.icon_size, t.icon_look, t.dock.tint.a), (64.0, IconLook::Natural, 0.0));
+    }
+}

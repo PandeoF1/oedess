@@ -1,0 +1,322 @@
+//! Text runs and vector glyphs, rasterised once and kept in a single texture.
+
+use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
+
+use oedess_core::path::{self, Seg};
+use windows::Win32::Graphics::Direct2D::Common::*;
+use windows::Win32::Graphics::Direct2D::*;
+use windows::Win32::Graphics::Direct3D11::ID3D11ShaderResourceView;
+use windows::Win32::Graphics::DirectWrite::*;
+use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
+use windows::Win32::Graphics::Dxgi::IDXGISurface;
+use windows::core::{HSTRING, Interface, Result, w};
+use windows_numerics::{Matrix3x2, Vector2};
+
+use super::device::{Gfx, Texture};
+use super::glyphs::{Glyph, Ink};
+
+const WIDTH: u32 = 1024;
+const HEIGHT: u32 = 768;
+/// Empty border around every entry, so that neighbours never bleed into each other.
+const PAD: f32 = 2.0;
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Weight {
+    Regular = 400,
+    Medium = 500,
+    Semibold = 600,
+    Bold = 700,
+}
+
+/// Size in quarter pixels, to stay hashable.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub struct TextStyle {
+    quarter: u16,
+    pub weight: Weight,
+}
+
+impl TextStyle {
+    pub const fn new(size: f32, weight: Weight) -> Self {
+        Self { quarter: (size * 4.0) as u16, weight }
+    }
+
+    pub fn size(self) -> f32 {
+        self.quarter as f32 / 4.0
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Entry {
+    pub uv: [f32; 4],
+    pub px_w: f32,
+    pub px_h: f32,
+    pub pad: f32,
+    /// Layout size in device-independent pixels.
+    pub advance: f32,
+    pub height: f32,
+}
+
+pub struct Atlas {
+    tex: Texture,
+    target: ID2D1Bitmap1,
+    brush: ID2D1SolidColorBrush,
+    entries: HashMap<u64, Entry>,
+    formats: HashMap<TextStyle, IDWriteTextFormat>,
+    tabular: IDWriteTypography,
+    font: HSTRING,
+    text_scale: f32,
+    // Shelf packing.
+    x: f32,
+    y: f32,
+    shelf: f32,
+    /// Bumped when the texture is wiped: frames built before that must be built again.
+    pub generation: u32,
+}
+
+impl Atlas {
+    pub fn new(gfx: &Gfx, font: &str, text_scale: f32) -> Result<Self> {
+        let tex = gfx.texture(WIDTH, HEIGHT, None, true)?;
+        unsafe {
+            let surface: IDXGISurface = tex.tex.cast()?;
+            let props = D2D1_BITMAP_PROPERTIES1 {
+                pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
+                dpiX: 96.0,
+                dpiY: 96.0,
+                bitmapOptions: D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
+                ..Default::default()
+            };
+            let target = gfx.d2d.CreateBitmapFromDxgiSurface(&surface, Some(&props))?;
+            let white = D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: 1.0 };
+            let brush = gfx.d2d.CreateSolidColorBrush(&white, None)?;
+            let tabular = gfx.dwrite.CreateTypography()?;
+            tabular.AddFontFeature(DWRITE_FONT_FEATURE { nameTag: DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES, parameter: 1 })?;
+            let mut me = Self {
+                tex,
+                target,
+                brush,
+                entries: HashMap::new(),
+                formats: HashMap::new(),
+                tabular,
+                font: HSTRING::from(font),
+                text_scale,
+                x: 0.0,
+                y: 0.0,
+                shelf: 0.0,
+                generation: 0,
+            };
+            me.wipe(gfx);
+            Ok(me)
+        }
+    }
+
+    pub fn srv(&self) -> ID3D11ShaderResourceView {
+        self.tex.srv.clone()
+    }
+
+    /// Called when the font or the scale changed, or when the texture is full.
+    pub fn wipe(&mut self, gfx: &Gfx) {
+        self.entries.clear();
+        (self.x, self.y, self.shelf) = (0.0, 0.0, 0.0);
+        self.generation = self.generation.wrapping_add(1);
+        unsafe {
+            gfx.d2d.SetTarget(&self.target);
+            gfx.d2d.BeginDraw();
+            gfx.d2d.Clear(None);
+            let _ = gfx.d2d.EndDraw(None, None);
+            gfx.d2d.SetTarget(None);
+        }
+    }
+
+    fn reserve(&mut self, gfx: &Gfx, w: f32, h: f32) -> Option<(f32, f32)> {
+        if w > WIDTH as f32 || h > HEIGHT as f32 {
+            return None;
+        }
+        if self.x + w > WIDTH as f32 {
+            (self.x, self.y, self.shelf) = (0.0, self.y + self.shelf, 0.0);
+        }
+        if self.y + h > HEIGHT as f32 {
+            self.wipe(gfx);
+        }
+        let at = (self.x, self.y);
+        self.x += w;
+        self.shelf = self.shelf.max(h);
+        Some(at)
+    }
+
+    fn format(&mut self, gfx: &Gfx, style: TextStyle) -> Result<IDWriteTextFormat> {
+        if let Some(f) = self.formats.get(&style) {
+            return Ok(f.clone());
+        }
+        unsafe {
+            let f = gfx.dwrite.CreateTextFormat(
+                &self.font,
+                None,
+                DWRITE_FONT_WEIGHT(style.weight as i32),
+                DWRITE_FONT_STYLE_NORMAL,
+                DWRITE_FONT_STRETCH_NORMAL,
+                style.size() * self.text_scale,
+                w!(""),
+            )?;
+            f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+            let sign = gfx.dwrite.CreateEllipsisTrimmingSign(&f)?;
+            f.SetTrimming(&DWRITE_TRIMMING { granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER, delimiter: 0, delimiterCount: 0 }, &sign)?;
+            self.formats.insert(style, f.clone());
+            Ok(f)
+        }
+    }
+
+    pub fn text(&mut self, gfx: &Gfx, text: &str, style: TextStyle, scale: f32, max: f32) -> Option<Entry> {
+        self.run(gfx, text, style, scale, max, false)
+    }
+
+    pub fn paragraph(&mut self, gfx: &Gfx, text: &str, style: TextStyle, scale: f32, width: f32) -> Option<Entry> {
+        self.run(gfx, text, style, scale, width, true)
+    }
+
+    fn run(&mut self, gfx: &Gfx, text: &str, style: TextStyle, scale: f32, max: f32, wrap: bool) -> Option<Entry> {
+        // Cached without the width first: most text fits, and its look does not depend on the space it was offered.
+        let key = |w: u32| hash(&(text, style, scale.to_bits(), wrap, w));
+        if !wrap && let Some(e) = self.entries.get(&key(0)) && e.advance <= max + 0.5 {
+            return Some(*e);
+        }
+        if let Some(e) = self.entries.get(&key(max.to_bits())) {
+            return Some(*e);
+        }
+        unsafe {
+            let format = self.format(gfx, style).ok()?;
+            let wide: Vec<u16> = text.encode_utf16().collect();
+            let layout = gfx.dwrite.CreateTextLayout(&wide, &format, if wrap { max } else { 4096.0 }, 4096.0).ok()?;
+            if wrap {
+                layout.SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP).ok()?;
+            }
+            layout.SetTypography(&self.tabular, DWRITE_TEXT_RANGE { startPosition: 0, length: wide.len() as u32 }).ok()?;
+            let mut m = DWRITE_TEXT_METRICS::default();
+            layout.GetMetrics(&mut m).ok()?;
+            let cut = !wrap && m.widthIncludingTrailingWhitespace > max + 0.5;
+            if cut {
+                layout.SetMaxWidth(max.max(1.0)).ok()?;
+                layout.GetMetrics(&mut m).ok()?;
+            }
+            let advance = m.widthIncludingTrailingWhitespace;
+            let (w, h) = ((advance * scale).ceil() + 2.0 * PAD, (m.height * scale).ceil() + 2.0 * PAD);
+            let (x, y) = self.reserve(gfx, w, h)?;
+            self.paint(gfx, x, y, w, h, |d, brush| {
+                d.SetTransform(&Matrix3x2 { M11: scale, M12: 0.0, M21: 0.0, M22: scale, M31: x + PAD, M32: y + PAD });
+                d.DrawTextLayout(Vector2 { X: 0.0, Y: 0.0 }, &layout, brush, D2D1_DRAW_TEXT_OPTIONS_NONE);
+            })
+            .ok()?;
+            let e = entry(x, y, w, h, advance, m.height);
+            self.entries.insert(key(if cut || wrap { max.to_bits() } else { 0 }), e);
+            Some(e)
+        }
+    }
+
+    pub fn glyph(&mut self, gfx: &Gfx, g: Glyph, size: f32, scale: f32) -> Option<Entry> {
+        let px = (size * scale).round().max(1.0);
+        let key = hash(&(g, px.to_bits()));
+        if let Some(e) = self.entries.get(&key) {
+            return Some(*e);
+        }
+        let side = px + 2.0 * PAD;
+        let (x, y) = self.reserve(gfx, side, side)?;
+        let parts: Vec<(ID2D1PathGeometry1, Ink)> =
+            g.parts().iter().filter_map(|(d, ink)| Some((geometry(&gfx.d2d_factory, d)?, *ink))).collect();
+        self.paint(gfx, x, y, side, side, |d, brush| unsafe {
+            let k = px / 24.0;
+            d.SetTransform(&Matrix3x2 { M11: k, M12: 0.0, M21: 0.0, M22: k, M31: x + PAD, M32: y + PAD });
+            for (geo, ink) in &parts {
+                match *ink {
+                    Ink::Fill(o) => {
+                        brush.SetOpacity(o);
+                        d.FillGeometry(geo, brush, None);
+                    }
+                    Ink::Line(w, o) => {
+                        brush.SetOpacity(o);
+                        let round = D2D1_STROKE_STYLE_PROPERTIES {
+                            startCap: D2D1_CAP_STYLE_ROUND,
+                            endCap: D2D1_CAP_STYLE_ROUND,
+                            dashCap: D2D1_CAP_STYLE_ROUND,
+                            lineJoin: D2D1_LINE_JOIN_ROUND,
+                            miterLimit: 4.0,
+                            ..Default::default()
+                        };
+                        let f: Result<ID2D1Factory> = gfx.d2d_factory.cast();
+                        let style = f.and_then(|f| f.CreateStrokeStyle(&round, None)).ok();
+                        d.DrawGeometry(geo, brush, w, style.as_ref());
+                    }
+                }
+            }
+            brush.SetOpacity(1.0);
+        })
+        .ok()?;
+        let e = entry(x, y, side, side, size, size);
+        self.entries.insert(key, e);
+        Some(e)
+    }
+
+    fn paint(&self, gfx: &Gfx, x: f32, y: f32, w: f32, h: f32, f: impl FnOnce(&ID2D1DeviceContext, &ID2D1SolidColorBrush)) -> Result<()> {
+        unsafe {
+            let d = &gfx.d2d;
+            d.SetTarget(&self.target);
+            d.BeginDraw();
+            d.SetTransform(&Matrix3x2::identity());
+            d.PushAxisAlignedClip(&D2D_RECT_F { left: x, top: y, right: x + w, bottom: y + h }, D2D1_ANTIALIAS_MODE_ALIASED);
+            // Subpixel rendering needs an opaque background; ours is glass.
+            d.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+            f(d, &self.brush);
+            d.SetTransform(&Matrix3x2::identity());
+            d.PopAxisAlignedClip();
+            let r = d.EndDraw(None, None);
+            d.SetTarget(None);
+            r
+        }
+    }
+}
+
+fn entry(x: f32, y: f32, w: f32, h: f32, advance: f32, height: f32) -> Entry {
+    let (aw, ah) = (WIDTH as f32, HEIGHT as f32);
+    Entry { uv: [x / aw, y / ah, w / aw, h / ah], px_w: w, px_h: h, pad: PAD, advance, height }
+}
+
+fn hash(v: &impl Hash) -> u64 {
+    let mut h = DefaultHasher::new();
+    v.hash(&mut h);
+    h.finish()
+}
+
+fn geometry(factory: &ID2D1Factory1, d: &str) -> Option<ID2D1PathGeometry1> {
+    let segs = path::parse(d)?;
+    let v = |x, y| Vector2 { X: x, Y: y };
+    unsafe {
+        let geo = factory.CreatePathGeometry().ok()?;
+        let sink = geo.Open().ok()?;
+        sink.SetFillMode(D2D1_FILL_MODE_ALTERNATE);
+        let mut open = false;
+        for s in segs {
+            match s {
+                Seg::Move(x, y) => {
+                    if open {
+                        sink.EndFigure(D2D1_FIGURE_END_OPEN);
+                    }
+                    sink.BeginFigure(v(x, y), D2D1_FIGURE_BEGIN_FILLED);
+                    open = true;
+                }
+                Seg::Line(x, y) => sink.AddLine(v(x, y)),
+                Seg::Cubic(p) => {
+                    sink.AddBezier(&D2D1_BEZIER_SEGMENT { point1: v(p[0], p[1]), point2: v(p[2], p[3]), point3: v(p[4], p[5]) })
+                }
+                Seg::Quad(p) => sink.AddQuadraticBezier(&D2D1_QUADRATIC_BEZIER_SEGMENT { point1: v(p[0], p[1]), point2: v(p[2], p[3]) }),
+                Seg::Close => {
+                    sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+                    open = false;
+                }
+            }
+        }
+        if open {
+            sink.EndFigure(D2D1_FIGURE_END_OPEN);
+        }
+        sink.Close().ok()?;
+        Some(geo)
+    }
+}

@@ -1,0 +1,70 @@
+//! Pure drawing code: every view turns a model and a theme into a frame. None of them talks to Windows.
+
+pub mod bar;
+pub mod dock;
+pub mod menu;
+pub mod panel;
+pub mod settings;
+
+use oedess_core::geom::Rect;
+use oedess_core::motion::Spring;
+
+use crate::gfx::GlassSpec;
+use crate::ui::Ui;
+
+/// Room around a floating pane for its shadow.
+pub const MARGIN: f32 = 32.0;
+
+/// The opening motion shared by every popup: it drops a few pixels into place while fading in.
+pub struct Reveal(Spring);
+
+impl Default for Reveal {
+    fn default() -> Self {
+        let mut s = Spring::new(0.0, 0.26, 0.86);
+        s.target = 1.0;
+        Self(s)
+    }
+}
+
+impl Reveal {
+    /// Skips the motion.
+    pub fn done() -> Self {
+        Self(Spring::new(1.0, 0.26, 0.86))
+    }
+
+    pub fn close(&mut self) {
+        self.0.target = 0.0;
+        self.0.response = 0.16;
+        self.0.damping = 1.0;
+    }
+
+    pub fn closed(&self) -> bool {
+        self.0.target == 0.0 && self.0.value < 0.02
+    }
+
+    /// Draws the pane and leaves `ui` offset so that the content moves with it.
+    pub fn pane(&mut self, ui: &mut Ui, r: Rect) {
+        if ui.still {
+            self.0.jump(self.0.target);
+        }
+        ui.moving |= self.0.step(ui.dt);
+        let k = self.0.value;
+        ui.d.opacity = (k * 1.4).clamp(0.0, 1.0);
+        ui.d.offset = (0.0, (k - 1.0) * 12.0);
+        let t = ui.t;
+        ui.d.glass(GlassSpec {
+            rect: r,
+            second: None,
+            radius: t.panel_radius,
+            reach: 0.0,
+            optics: t.panel,
+            picture: ui.picture,
+            calm: 0.45,
+            shadow: t.shadow,
+            opacity: 1.0,
+        });
+        if t.high_contrast {
+            ui.d.stroke(r, t.panel_radius, 2.0, t.text);
+        }
+    }
+}
