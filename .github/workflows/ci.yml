@@ -2,19 +2,23 @@ name: ci
 
 on:
   push:
+    branches: ['**']
   pull_request:
+  workflow_call: # by release.yml
 
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.workflow == 'ci' }}
 
 permissions:
   contents: read
 
 jobs:
   windows:
+    # A branch of this repository was already tested when it was pushed.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork
     runs-on: windows-2025
-    timeout-minutes: 30
+    timeout-minutes: 40
     env:
       CARGO_TERM_COLOR: never
     steps:
@@ -29,6 +33,7 @@ jobs:
         run: |
           rustup update stable --no-self-update
           rustup default stable
+          cargo fmt --all --check
       - name: Test
         run: cargo test --workspace --locked
       - name: Build
@@ -42,12 +47,28 @@ jobs:
           name: shots
           path: shots
           if-no-files-found: ignore
+      - name: Installer
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup --version 6.7.1 --yes --no-progress
+          }
+          ./tools/installer.ps1 -Exe target/release/oedess.exe
+      - name: Package
+        shell: pwsh
+        run: |
+          $setup = Get-Item target/installer/oedess-*-setup.exe
+          $version = $setup.Name -replace '^oedess-(.+)-setup\.exe$', '$1'
+          New-Item -ItemType Directory dist | Out-Null
+          Copy-Item $setup dist
+          Compress-Archive target/release/oedess.exe, config.example.toml "dist/oedess-$version-portable.zip"
+          $sums = Get-ChildItem dist | Get-FileHash | ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path -Leaf $_.Path)" }
+          [IO.File]::WriteAllText("$PWD/dist/SHA256SUMS", ($sums -join "`n") + "`n")
+          $sums
       - uses: actions/upload-artifact@v4
         with:
           name: oedess
-          path: |
-            target/release/oedess.exe
-            config.example.toml
+          path: dist
       - name: Lint
         if: always()
         run: cargo clippy --workspace --all-targets --locked -- -D warnings

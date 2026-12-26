@@ -106,6 +106,8 @@ pub fn controller() -> Result<HWND> {
                 lpfnWndProc: Some(proc),
                 hInstance: instance,
                 hCursor: LoadCursorW(None, IDC_ARROW)?,
+                // The logo, placed in the executable by build.rs.
+                hIcon: LoadIconW(Some(instance), windows::core::PCWSTR(1 as _)).unwrap_or_default(),
                 lpszClassName: name,
                 ..Default::default()
             };

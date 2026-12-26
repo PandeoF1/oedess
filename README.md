@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/logo.png" width="128" alt=""></p>
+
 # oedess
 
 Un dock et une barre de menus en verre liquide pour Windows 11. Un seul exécutable en Rust, sans WebView, sans WinUI,
@@ -38,9 +40,21 @@ masque rien sur l'autre. `bar.screens` et `dock.screens` limitent chacun à l'é
 Au-delà de 2:1, le menu Fenêtre propose des tiers et une largeur centrée, et `bar.ultrawide = "center"` rassemble la
 barre au-dessus du milieu de l'écran plutôt que dans des coins à un mètre l'un de l'autre.
 
+## Installer
+
+Les fichiers sont dans les [versions publiées](https://github.com/PandeoF1/oedess/releases) :
+
+- `oedess-x.y.z-setup.exe` installe pour l'utilisateur courant, sans droits d'administrateur, en français ou en anglais.
+  Le relancer met à jour, même si oedess tourne. `/VERYSILENT` pour un déploiement ; `/TASKS=autostart` pour le lancer
+  avec Windows.
+- `oedess-x.y.z-portable.zip` ne contient que l'exécutable.
+- `SHA256SUMS` pour vérifier les deux.
+
+La désinstallation rend la barre des tâches et laisse la configuration dans `%APPDATA%\oedess`.
+
 ## Démarrer
 
-Lancer `oedess.exe`. Le relancer ouvre les réglages. La barre des tâches de Windows est masquée tant qu'oedess tourne et
+Lancer oedess. Le relancer ouvre les réglages. La barre des tâches de Windows est masquée tant qu'oedess tourne et
 revient à sa fermeture, même après un plantage : un second processus minuscule ne sert qu'à ça.
 
 ```
@@ -109,3 +123,17 @@ pwsh tools/smoke.ps1      # masque la barre des tâches, clique partout, mesure 
 
 `crates/core` contient la logique pure (géométrie, ressorts, configuration, couleurs) et se teste sur n'importe quel
 système. `crates/shell` contient Windows : fenêtres, Direct3D 11, composition.
+
+Le logo est dessiné dans `assets/logo.svg` ; `node tools/logo.mjs` en refait l'icône.
+
+## Publier
+
+À chaque push, la CI teste, construit, utilise oedess sur un vrai bureau Windows, puis installe, met à jour et désinstalle
+le paquet qu'elle vient de produire. Pour publier une version, changer `version` dans `Cargo.toml`, puis :
+
+```
+git tag v0.1.0 && git push origin v0.1.0
+```
+
+Le même parcours est refait, et la version n'est publiée que s'il réussit. L'onglet Actions permet aussi de lancer
+`release` à la main : le tag est alors créé tout seul. Un tag qui ne correspond pas à `Cargo.toml` est refusé.

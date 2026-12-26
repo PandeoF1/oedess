@@ -1,6 +1,8 @@
 use embed_manifest::manifest::{ActiveCodePage, DpiAwareness, SupportedOS};
 use embed_manifest::{embed_manifest, new_manifest};
 
+const ICON: &str = "../../assets/oedess.ico";
+
 fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         embed_manifest(
@@ -10,6 +12,45 @@ fn main() {
                 .dpi_awareness(DpiAwareness::PerMonitorV2),
         )
         .expect("embedding the manifest");
+        resources();
     }
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed={ICON}");
+}
+
+/// The logo, and what the properties of the file say.
+fn resources() {
+    let var = |n: &str| std::env::var(n).unwrap();
+    let version = var("CARGO_PKG_VERSION");
+    let numbers = format!("{},{},{},0", var("CARGO_PKG_VERSION_MAJOR"), var("CARGO_PKG_VERSION_MINOR"), var("CARGO_PKG_VERSION_PATCH"));
+    let icon = std::path::Path::new(&var("CARGO_MANIFEST_DIR")).join(ICON).display().to_string().replace('\\', "/");
+    let rc = format!(
+        r#"1 ICON "{icon}"
+1 VERSIONINFO
+FILEVERSION {numbers}
+PRODUCTVERSION {numbers}
+FILEOS 0x40004
+FILETYPE 1
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904b0"
+    BEGIN
+      VALUE "FileDescription", "oedess"
+      VALUE "ProductName", "oedess"
+      VALUE "OriginalFilename", "oedess.exe"
+      VALUE "FileVersion", "{version}"
+      VALUE "ProductVersion", "{version}"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END
+"#
+    );
+    let path = std::path::Path::new(&var("OUT_DIR")).join("oedess.rc");
+    std::fs::write(&path, rc).expect("writing the resources");
+    embed_resource::compile(&path, embed_resource::NONE).manifest_required().expect("compiling the resources");
 }
