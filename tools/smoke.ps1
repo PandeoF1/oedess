@@ -194,9 +194,11 @@ $area = [Win]::WorkArea()
 Stop-Process -Name explorer -Force
 Start-Sleep 6
 if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer; Start-Sleep 6 }
-Check 'Explorer restarting does not bring the taskbar back' (-not [Win]::Taskbar($p.Id))
-for ($i = 0; $i -lt 10 -and [Win]::WorkArea() -ne $area; $i++) { Start-Sleep 1 }
-Write-Host "work area: $area -> $([Win]::WorkArea()) after $i s"
+# It shows its taskbar at some point while starting; what counts is that it goes away and stays away.
+for ($i = 0; $i -lt 10 -and ([Win]::WorkArea() -ne $area -or [Win]::Taskbar($p.Id)); $i++) { Start-Sleep 1 }
+Write-Host "work area: $area -> $([Win]::WorkArea()), settled after $i s"
+$seen = 0; foreach ($n in 1..30) { $seen += [int][Win]::Taskbar($p.Id); Start-Sleep -Milliseconds 100 }
+Check 'Explorer restarting does not bring the taskbar back' ($seen -eq 0)
 Check 'the reserved space survives Explorer restarting' ([Win]::WorkArea() -eq $area)
 Shot 'explorer-restarted'
 

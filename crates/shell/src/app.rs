@@ -400,6 +400,9 @@ impl App {
         }
         if due(self.strips_at) {
             self.strips_at = None;
+            if self.taskbar_state.is_some() {
+                taskbar::rehide();
+            }
             if self.strips_tries > 0 && !self.space_is_right() {
                 self.strips_tries -= 1;
                 self.renew_strips()?;
