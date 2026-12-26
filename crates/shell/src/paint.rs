@@ -14,10 +14,11 @@ pub struct Painter {
     pub gfx: Gfx,
     pub atlas: Atlas,
     pub icons: Icons,
-    pub backdrop: Option<Backdrop>,
 }
 
 pub struct Env<'a> {
+    /// What the glass bends: the picture of the monitor being drawn on.
+    pub backdrop: Option<&'a Backdrop>,
     pub theme: &'a Theme,
     pub lang: Lang,
     pub input: &'a Input,
@@ -40,26 +41,26 @@ impl Painter {
     pub fn new(font: &str, text_scale: f32) -> Result<Self> {
         let gfx = Gfx::new()?;
         let atlas = Atlas::new(&gfx, font, text_scale)?;
-        Ok(Self { gfx, atlas, icons: Icons::default(), backdrop: None })
+        Ok(Self { gfx, atlas, icons: Icons::default() })
     }
 
     /// Runs `view` and draws the result.
     pub fn paint(&mut self, target: &Target, env: Env, mut view: impl FnMut(&mut Ui)) -> Result<Frame> {
-        let Env { theme, lang, input, fades, mut dt, still, picture } = env;
+        let Env { backdrop, theme, lang, input, fades, mut dt, still, picture } = env;
         let mut moving = false;
         // The atlas may fill up halfway through a frame; what was laid out before that points to erased glyphs. Start over
         // once: a single frame never needs more than a fraction of the atlas.
         for attempt in 0..2 {
             let generation = self.atlas.generation;
             let draw = Draw::new(&self.gfx, &mut self.atlas, &self.icons, target.scale);
-            let picture = if self.backdrop.is_some() { picture } else { 0.0 };
+            let picture = if backdrop.is_some() { picture } else { 0.0 };
             let mut ui = Ui { d: draw, t: theme, lang, input, fades, nodes: Vec::new(), dt, still, moving: false, picture };
             view(&mut ui);
             moving |= ui.moving;
             let Ui { mut d, nodes, .. } = ui;
             if d.atlas.generation == generation || attempt == 1 {
                 let panes = std::mem::take(&mut d.panes);
-                d.finish(target, self.backdrop.as_ref())?;
+                d.finish(target, backdrop)?;
                 return Ok(Frame { nodes, panes, moving });
             }
             dt = 0.0;

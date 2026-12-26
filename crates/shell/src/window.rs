@@ -29,8 +29,8 @@ use windows::core::{BOOL, HSTRING, Interface, Result, w};
 use windows_numerics::{Vector2, Vector3};
 
 use crate::access;
-use crate::gfx::Gfx;
 use crate::gfx::draw::{Pane, Target};
+use crate::gfx::{Backdrop, Gfx};
 use crate::paint::{Env, Painter};
 use crate::ui::{Fades, Input, Node, Ui};
 
@@ -42,6 +42,7 @@ pub const WM_NETWORK: u32 = WM_APP + 5;
 pub const WM_TRAY: u32 = WM_APP + 6;
 pub const WM_LIVE: u32 = WM_APP + 7;
 pub const WM_WINEVENT: u32 = WM_APP + 8;
+pub const WM_HELPER: u32 = WM_APP + 9;
 
 pub enum Event {
     /// Pointer position in pixels, relative to the window.
@@ -51,6 +52,8 @@ pub enum Event {
     Up(isize, bool),
     Wheel(isize, f32),
     Key(isize, u16),
+    /// A character typed, accents and dead keys already combined.
+    Char(isize, char),
     Blur(isize),
     Access(isize, access::Request),
     Dpi,
@@ -177,6 +180,11 @@ unsafe extern "system" fn surface_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             }
             WM_MOUSEWHEEL => push(Event::Wheel(id, (wp.0 >> 16) as i16 as f32 / 120.0)),
             WM_KEYDOWN | WM_SYSKEYDOWN if wp.0 != 0x12 && wp.0 != 0x73 => push(Event::Key(id, wp.0 as u16)),
+            WM_CHAR => {
+                if let Some(c) = char::from_u32(wp.0 as u32) {
+                    push(Event::Char(id, c));
+                }
+            }
             WM_MOUSEACTIVATE if GetWindowLongPtrW(h, GWL_EXSTYLE) as u32 & WS_EX_NOACTIVATE.0 != 0 => {
                 return LRESULT(MA_NOACTIVATE as isize);
             }
@@ -218,6 +226,8 @@ pub enum Level {
     Popup,
     /// An ordinary window.
     Window,
+    /// On the desktop, below every window.
+    Desktop,
 }
 
 struct Blur {
@@ -259,6 +269,7 @@ impl Surface {
                     Level::Fixture => WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
                     Level::Popup => WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
                     Level::Window => WS_EX_APPWINDOW,
+                    Level::Desktop => WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
                 };
             let [x, y, w, h] = at;
             let (w, h) = (w.max(1), h.max(1));
@@ -350,6 +361,12 @@ impl Surface {
         }
     }
 
+    /// Puts a desktop surface under every window, or above everything while the desktop itself is being shown.
+    pub fn raise(&self, on: bool) {
+        let after = if on { HWND_TOPMOST } else { HWND_BOTTOM };
+        let _ = unsafe { SetWindowPos(self.hwnd, Some(after), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) };
+    }
+
     pub fn show(&mut self, activate: bool) {
         self.shown = true;
         unsafe {
@@ -406,6 +423,7 @@ impl Surface {
             backdrop: [(self.pos.0 - screen.left) as f32 / sw, (self.pos.1 - screen.top) as f32 / sh, 1.0 / sw, 1.0 / sh],
         };
         let e = Env {
+            backdrop: env.backdrop,
             theme: env.theme,
             lang: env.lang,
             input: &self.input,
@@ -462,6 +480,7 @@ impl Surface {
 }
 
 pub struct SurfaceEnv<'a> {
+    pub backdrop: Option<&'a Backdrop>,
     pub theme: &'a oedess_core::style::Theme,
     pub lang: oedess_core::text::Lang,
     pub dt: f32,

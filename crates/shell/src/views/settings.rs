@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use oedess_core::color::Color;
-use oedess_core::config::{Appearance, Config, GlassMode, IconLook, Motion, Style, Visibility};
+use oedess_core::config::{Appearance, Config, Edge, GlassMode, IconLook, Motion, Screens, Style, Visibility, Wide, Widget};
 use oedess_core::geom::Rect;
 use oedess_core::motion::Spring;
 use oedess_core::style::Theme;
@@ -14,7 +14,7 @@ use crate::model::{Action, Model, Setting, Tab};
 use crate::ui::{BODY, BODY_MEDIUM, CAPTION, Node, Range, Role, TITLE, Ui, id};
 
 pub const WIDTH: f32 = 720.0;
-pub const HEIGHT: f32 = 500.0;
+pub const HEIGHT: f32 = 590.0;
 const SIDE: f32 = 176.0;
 const ROW: f32 = 46.0;
 /// Height of the strip that moves the window.
@@ -31,11 +31,12 @@ pub fn size() -> (f32, f32) {
     (WIDTH + 2.0 * MARGIN, HEIGHT + 2.0 * MARGIN)
 }
 
-const TABS: [(Tab, Glyph, S); 5] = [
+const TABS: [(Tab, Glyph, S); 6] = [
     (Tab::Appearance, Glyph::Palette, S::Appearance),
     (Tab::Glass, Glyph::Drop, S::Glass),
     (Tab::Dock, Glyph::DockShape, S::Dock),
     (Tab::Bar, Glyph::BarShape, S::MenuBar),
+    (Tab::Widgets, Glyph::Grid, S::WidgetsLabel),
     (Tab::General, Glyph::Gear, S::General),
 ];
 
@@ -108,6 +109,7 @@ impl SettingsView {
             Tab::Glass => glass(ui, &mut p, c),
             Tab::Dock => dock(ui, &mut p, c),
             Tab::Bar => bar(ui, &mut p, c),
+            Tab::Widgets => widgets(ui, &mut p, c),
             Tab::General => general(ui, &mut p, c, m),
         }
     }
@@ -360,10 +362,34 @@ fn dock(ui: &mut Ui, p: &mut Page, c: &Config) {
         350.0,
         vec![vis(S::Always, Visibility::Always), vis(S::Overlay, Visibility::Overlay), vis(S::AutoHide, Visibility::AutoHide)],
     );
-    let g = p.group(ui, 3);
+    let g = p.group(ui, 2);
+    let edge = |s, v: Edge| (s, c.dock.position == v, text("dock.position", v.key()));
+    let edges = vec![edge(S::EdgeBottom, Edge::Bottom), edge(S::EdgeLeft, Edge::Left), edge(S::EdgeRight, Edge::Right)];
+    p.choice(ui, g, 0, S::Position, "position", 270.0, edges);
+    p.choice(ui, g, 1, S::ScreensLabel, "dock-screens", 200.0, screens("dock.screens", c.dock.screens));
+    let g = p.group(ui, 4);
+    p.switch(ui, g, 3, S::ShowLauncher, c.dock.launcher, Action::Set("dock.launcher", Setting::Flag(!c.dock.launcher)));
     p.switch(ui, g, 0, S::ShowDock, c.dock.enabled, Action::Set("dock.enabled", Setting::Flag(!c.dock.enabled)));
     p.switch(ui, g, 1, S::Labels, c.dock.labels, Action::Set("dock.labels", Setting::Flag(!c.dock.labels)));
     p.switch(ui, g, 2, S::ShowTrash, c.dock.trash, Action::Set("dock.trash", Setting::Flag(!c.dock.trash)));
+}
+
+fn screens(path: &'static str, now: Screens) -> Vec<(S, bool, Action)> {
+    [(S::ScreenAll, Screens::All), (S::ScreenPrimary, Screens::Primary)].map(|(s, v)| (s, now == v, text(path, v.key()))).to_vec()
+}
+
+fn widgets(ui: &mut Ui, p: &mut Page, c: &Config) {
+    let g = p.group(ui, 1);
+    p.switch(ui, g, 0, S::ShowWidgets, c.widgets.enabled, Action::Set("widgets.enabled", Setting::Flag(!c.widgets.enabled)));
+    let g = p.group(ui, Widget::ALL.len());
+    for (i, &w) in Widget::ALL.iter().enumerate() {
+        let s = match w {
+            Widget::Clock => S::WidgetClock,
+            Widget::Calendar => S::WidgetCalendar,
+            Widget::System => S::WidgetSystem,
+        };
+        p.switch(ui, g, i, s, c.widgets.items.contains(&w), Action::Widget(w));
+    }
 }
 
 fn bar(ui: &mut Ui, p: &mut Page, c: &Config) {
@@ -374,6 +400,11 @@ fn bar(ui: &mut Ui, p: &mut Page, c: &Config) {
     p.slide(ui, g, 2, S::BarHeight, Range { value: h, min: 22.0, max: 48.0 }, format!("{h:.0}"), |v| {
         Action::Set("bar.height", Setting::Number(v.round()))
     });
+    let g = p.group(ui, 3);
+    p.choice(ui, g, 0, S::ScreensLabel, "bar-screens", 200.0, screens("bar.screens", c.bar.screens));
+    let wide = |s, v: Wide| (s, c.bar.ultrawide == v, text("bar.ultrawide", v.key()));
+    p.choice(ui, g, 1, S::Ultrawide, "ultrawide", 230.0, vec![wide(S::WideEdges, Wide::Edges), wide(S::WideCenter, Wide::Center)]);
+    p.switch(ui, g, 2, S::AppMenus, c.bar.app_menus, Action::Set("bar.app_menus", Setting::Flag(!c.bar.app_menus)));
 }
 
 fn general(ui: &mut Ui, p: &mut Page, c: &Config, m: &Model) {

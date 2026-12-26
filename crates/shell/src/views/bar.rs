@@ -8,7 +8,7 @@ use crate::gfx::GlassSpec;
 use crate::gfx::atlas::{TextStyle, Weight};
 use crate::gfx::draw::Align;
 use crate::gfx::glyphs::Glyph;
-use crate::model::{Action, Link, MenuKind, Model, PanelKind, SystemOp};
+use crate::model::{Action, Link, MenuKind, Model, PanelKind};
 use crate::ui::{BODY, BODY_MEDIUM, STRONG, Ui, id};
 
 const PAD: f32 = 8.0;
@@ -21,6 +21,8 @@ pub struct BarView<'a> {
     pub right: &'a [Module],
     pub height: f32,
     pub margin: f32,
+    /// Left and right ends of the part of the screen the bar spreads over.
+    pub zone: (f32, f32),
     /// Mean luminance of the wallpaper under the bar.
     pub backdrop: f32,
     /// Popup currently open, kept highlighted.
@@ -33,10 +35,9 @@ struct Piece {
     width: f32,
 }
 
-#[derive(Clone, Copy, PartialEq)]
 enum What {
     Module(Module),
-    Menu(MenuKind, S),
+    Menu(MenuKind, String),
 }
 
 const MENUS: [(MenuKind, S); 4] =
@@ -66,11 +67,12 @@ impl BarView<'_> {
             }
         }
         let edge = if clear { 10.0 } else { self.margin };
+        let (from, to) = self.zone;
         for (modules, side) in [(self.left, 0), (self.center, 1), (self.right, 2)] {
             let mut pieces: Vec<Piece> = modules.iter().flat_map(|&k| self.measure(ui, k, m)).collect();
             let mut total: f32 = pieces.iter().map(|p| p.width).sum();
             // On a narrow screen the menus go first: they are shortcuts, not information.
-            while side == 0 && total > w * 0.5 && pieces.len() > 1 {
+            while side == 0 && total > (to - from) * 0.5 && pieces.len() > 1 {
                 total -= pieces.pop().map_or(0.0, |p| p.width);
             }
             if pieces.is_empty() {
@@ -79,9 +81,9 @@ impl BarView<'_> {
             let inner = if clear { 0.0 } else { 5.0 };
             let total = total + 2.0 * inner;
             let x = match side {
-                0 => edge,
-                1 => (w - total) * 0.5,
-                _ => w - edge - total,
+                0 => from + edge,
+                1 => (from + to - total) * 0.5,
+                _ => to - edge - total,
             }
             .round();
             if !clear {
@@ -116,10 +118,16 @@ impl BarView<'_> {
             Module::Logo => one(18.0),
             Module::App => one(ui.d.measure(&m.bar.app, STRONG, 220.0).ceil()),
             Module::Menus if !m.bar.has_window => vec![],
-            Module::Menus => MENUS
-                .iter()
-                .map(|&(kind, s)| Piece { what: What::Menu(kind, s), width: ui.d.measure(s.get(ui.lang), BODY, 200.0).ceil() + 2.0 * PAD })
-                .collect(),
+            Module::Menus => {
+                let own = m.bar.menus.iter().enumerate().filter(|(_, t)| !t.is_empty()).map(|(i, t)| (MenuKind::App(i), t.clone()));
+                let mut all: Vec<_> = own.collect();
+                if all.is_empty() {
+                    all.extend(MENUS.map(|(kind, s)| (kind, s.get(ui.lang).to_owned())));
+                }
+                all.into_iter()
+                    .map(|(kind, s)| Piece { width: ui.d.measure(&s, BODY, 200.0).ceil() + 2.0 * PAD, what: What::Menu(kind, s) })
+                    .collect()
+            }
             Module::Tray => one(GLYPH - 2.0),
             Module::Cpu | Module::Memory => one(GLYPH + 5.0 + SPARK_W),
             Module::Volume if m.bar.sound.is_none() => vec![],
@@ -137,9 +145,9 @@ impl BarView<'_> {
     }
 
     fn piece(&self, ui: &mut Ui, what: What, r: Rect, m: &Model, ink: Color) {
-        let (key, label, action) = match what {
-            What::Menu(k, s) => (id(("menu", k as u8)), ui.tr(s).to_owned(), Action::Menu(k)),
-            What::Module(k) => (id(("module", k.key())), describe(ui, k, m), act(k)),
+        let (key, label, action) = match &what {
+            What::Menu(k, s) => (id(("menu", k)), s.clone(), Action::Menu(*k)),
+            &What::Module(k) => (id(("module", k.key())), describe(ui, k, m), act(k)),
         };
         let touch = ui.button(key, r, &label, action.clone());
         let pill = r.inset_xy(1.0, (r.h - 24.0).max(6.0) * 0.5);
@@ -152,8 +160,7 @@ impl BarView<'_> {
         let square = Rect::new(inner.x, r.y + (r.h - GLYPH) * 0.5, GLYPH, GLYPH);
         match what {
             What::Menu(_, s) => {
-                let s = ui.tr(s);
-                ui.d.text(s, BODY, inner, Align::Left, ink);
+                ui.d.text(&s, BODY, inner, Align::Left, ink);
             }
             What::Module(k) => match k {
                 Module::Logo => ui.d.glyph(Glyph::Mark, Rect::new(inner.x, r.y + (r.h - 18.0) * 0.5, 18.0, 18.0), ink),
@@ -189,17 +196,17 @@ impl BarView<'_> {
 fn act(k: Module) -> Action {
     match k {
         Module::Logo => Action::Menu(MenuKind::System),
-        Module::App | Module::Menus => Action::Menu(MenuKind::Window),
+        Module::App | Module::Menus => Action::Menu(MenuKind::Front),
         Module::Tray => Action::Panel(PanelKind::Tray),
         Module::Cpu => Action::Panel(PanelKind::Cpu),
         Module::Memory => Action::Panel(PanelKind::Memory),
         Module::Volume => Action::Panel(PanelKind::Volume),
-        Module::Network => Action::System(SystemOp::NetworkSettings),
-        Module::Battery => Action::System(SystemOp::PowerSettings),
-        Module::Input => Action::System(SystemOp::NextInput),
-        Module::Search => Action::System(SystemOp::Search),
-        Module::Control => Action::System(SystemOp::QuickSettings),
-        Module::Clock => Action::System(SystemOp::Calendar),
+        Module::Network => Action::Panel(PanelKind::Network),
+        Module::Battery => Action::Panel(PanelKind::Battery),
+        Module::Input => Action::Menu(MenuKind::Input),
+        Module::Search => Action::Panel(PanelKind::Launcher),
+        Module::Control => Action::Panel(PanelKind::Control),
+        Module::Clock => Action::Panel(PanelKind::Calendar),
     }
 }
 
@@ -244,7 +251,7 @@ pub fn speaker(m: &Model) -> Glyph {
     }
 }
 
-fn link(l: Link) -> Glyph {
+pub fn link(l: Link) -> Glyph {
     match l {
         Link::Offline => Glyph::Offline,
         Link::Ethernet => Glyph::Ethernet,

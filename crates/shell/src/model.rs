@@ -1,7 +1,10 @@
 //! What the views show. Filled by `sys` on a real desktop and by `preview` when rendering pictures.
 
+use oedess_core::calendar::Date;
+use oedess_core::config::Widget;
 use oedess_core::history::History;
 use oedess_core::smbios::MemoryModule;
+use oedess_core::tiling::Tile;
 
 use crate::gfx::icons::IconId;
 
@@ -22,14 +25,35 @@ pub enum Action {
     EmptyTrash,
     Menu(MenuKind),
     Panel(PanelKind),
+    /// One of the menus of the application in front: native handles, from its menu bar down to the submenu to show.
+    AppMenu(Vec<isize>),
+    /// A command of that application.
+    Command(Command),
+    /// Switch the application in front to this keyboard layout.
+    Layout(isize),
     /// Keystroke sent to the application in front.
     Keys(&'static [u16]),
     Window(WindowOp),
     System(SystemOp),
     Volume(f32),
     ToggleMute,
+    Brightness(f32),
+    Radio(RadioKind, bool),
+    DarkMode(bool),
+    Media(MediaOp),
+    /// Calendar pages forward or back; 0 returns to today.
+    Month(i32),
+    /// Join a network Windows has a password for.
+    Connect(String),
+    /// Launcher pages forward or back.
+    Page(i32),
+    /// Start something from the launcher.
+    Open(String),
+    /// Look for the typed text among the files.
+    SearchFiles,
     TrayClick(usize, bool),
     Set(&'static str, Setting),
+    Widget(Widget),
     /// Forget every glass slider and follow the style again.
     ResetGlass,
     Tab(Tab),
@@ -47,13 +71,27 @@ pub enum Setting {
     Flag(bool),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum MenuKind {
     System,
     File,
     Edit,
     View,
     Window,
+    /// The application in front: its windows, and what the dock offers for it.
+    Front,
+    /// Keyboard layouts.
+    Input,
+    /// Menu of the application itself, by position in its menu bar.
+    App(usize),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Command {
+    pub window: isize,
+    pub menu: isize,
+    pub position: u32,
+    pub id: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,14 +100,33 @@ pub enum PanelKind {
     Memory,
     Volume,
     Tray,
+    Control,
+    Calendar,
+    Network,
+    Battery,
+    Launcher,
+    About,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RadioKind {
+    Wifi,
+    Bluetooth,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MediaOp {
+    Previous,
+    Toggle,
+    Next,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WindowOp {
     Minimize,
     Maximize,
-    Left,
-    Right,
+    Tile(Tile),
+    NextScreen,
     OnTop,
     Close,
     ShowDesktop,
@@ -79,13 +136,17 @@ pub enum WindowOp {
 pub enum SystemOp {
     Settings,
     TaskManager,
-    Search,
     QuickSettings,
-    Calendar,
-    NextInput,
+    Notifications,
+    Screenshot,
+    Displays,
     SoundSettings,
     NetworkSettings,
+    WifiSettings,
+    LocationSettings,
     PowerSettings,
+    LanguageSettings,
+    About,
     Lock,
     Sleep,
     Restart,
@@ -99,11 +160,13 @@ pub enum Tab {
     Glass,
     Dock,
     Bar,
+    Widgets,
     General,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ItemKind {
+    Launcher,
     App,
     Trash,
 }
@@ -134,6 +197,10 @@ pub enum Link {
 pub struct Battery {
     pub level: f32,
     pub charging: bool,
+    pub plugged: bool,
+    /// Minutes left on battery, when Windows has an opinion.
+    pub left: Option<u32>,
+    pub saver: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -152,6 +219,8 @@ pub struct TrayIcon {
 pub struct Bar {
     pub app: String,
     pub has_window: bool,
+    /// Titles of the application's own menus; empty when it has none that can be read.
+    pub menus: Vec<String>,
     pub date: String,
     pub time: String,
     pub link: Link,
@@ -183,11 +252,109 @@ pub struct Stats {
     pub modules: Vec<MemoryModule>,
 }
 
+/// Slow things, answered by a helper thread while a panel that shows them is open.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Control {
+    /// `None`: this computer has no such radio.
+    pub wifi: Option<bool>,
+    pub bluetooth: Option<bool>,
+    pub brightness: Option<f32>,
+    pub media: Option<Media>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Media {
+    pub title: String,
+    pub artist: String,
+    pub playing: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Connection {
+    pub name: String,
+    pub adapter: String,
+    pub address: String,
+    /// Bytes per second.
+    pub down: f64,
+    pub up: f64,
+    pub networks: Vec<Network>,
+    /// Windows refuses to list networks to programs without access to the location.
+    pub denied: bool,
+    /// There is a Wi-Fi adapter to list networks with.
+    pub wireless: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Network {
+    pub name: String,
+    /// 1..=3
+    pub bars: u8,
+    pub secured: bool,
+    pub connected: bool,
+    /// Windows remembers its password.
+    pub known: bool,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Calendar {
+    pub today: Date,
+    /// Any day of the month on display.
+    pub shown: Date,
+    /// First column, 0 = Monday.
+    pub first: u32,
+    /// `vendredi 26 décembre`
+    pub long: String,
+    /// `décembre 2026`
+    pub title: String,
+    /// Column headings, starting on `first`.
+    pub days: Vec<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Program {
+    pub name: String,
+    pub target: String,
+    /// `name`, ready to be searched.
+    pub folded: String,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Launcher {
+    pub query: String,
+    pub page: usize,
+    pub programs: Vec<Program>,
+    /// Indices into `programs` that answer the query, best first.
+    pub found: Vec<usize>,
+    pub loaded: bool,
+    /// Pictures of the programs on display, by target.
+    pub icons: std::collections::HashMap<String, IconId>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct About {
+    pub computer: String,
+    pub windows: String,
+    pub graphics: String,
+    pub screens: String,
+    /// Minutes since the computer started.
+    pub uptime: u64,
+    /// Bytes on the system drive: free, total.
+    pub disk: (u64, u64),
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Model {
     pub dock: Vec<DockItem>,
     pub bar: Bar,
     pub stats: Stats,
+    pub control: Control,
+    pub connection: Connection,
+    /// Received bytes per second, 0..=1 of the highest seen.
+    pub traffic: History<SAMPLES>,
+    pub calendar: Calendar,
+    pub launcher: Launcher,
+    pub about: About,
+    pub dark: bool,
     pub autostart: bool,
     pub config_error: Option<String>,
 }

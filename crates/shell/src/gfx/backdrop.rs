@@ -9,8 +9,11 @@ use windows::core::Result;
 use super::device::{Gfx, Texture};
 use super::image::Image;
 
-/// The wallpaper is only ever seen through a lens: more than this would be memory for nothing.
-pub const MAX_WIDTH: u32 = 1280;
+/// Lines of the wallpaper kept. It is only ever seen through a lens: more would be memory for nothing. The other side
+/// follows the shape of the screen, so that an ultra-wide one is not blurrier than its neighbour.
+const LINES: u32 = 720;
+/// Lines of the blurred copy.
+const SOFT: u32 = 180;
 const THUMB: usize = 48;
 
 pub struct Backdrop {
@@ -23,8 +26,10 @@ pub struct Backdrop {
 
 impl Backdrop {
     pub fn resolution(screen: (u32, u32)) -> (u32, u32) {
-        let w = screen.0.clamp(1, MAX_WIDTH);
-        (w, (screen.1 * w / screen.0.max(1)).max(1))
+        let (w, h) = (screen.0.max(1), screen.1.max(1));
+        let side = w.min(h);
+        let k = |v: u32| if side > LINES { (v as u64 * LINES as u64 / side as u64) as u32 } else { v };
+        (k(w), k(h))
     }
 
     pub fn from_image(gfx: &Gfx, img: &Image, frost: f32) -> Result<Self> {
@@ -41,15 +46,15 @@ impl Backdrop {
     }
 
     fn around(gfx: &Gfx, sharp: Texture, lum: Vec<f32>) -> Result<Self> {
-        let k = (sharp.w / 320).max(1);
+        let k = (sharp.w.min(sharp.h) / SOFT).max(1);
         let (w, h) = ((sharp.w / k).max(1), (sharp.h / k).max(1));
         Ok(Self { soft: gfx.texture(w, h, None, true)?, scratch: gfx.texture(w, h, None, true)?, sharp, lum })
     }
 
     /// Recomputes the blurred picture inside `area` (0..=1).
     pub fn blur(&self, gfx: &Gfx, frost: f32, area: Rect) -> Result<()> {
-        // Up to 1.7 % of the monitor's width: about 32 px on a 1080p screen.
-        let sigma = (frost.clamp(0.0, 1.0) * 0.0167 * self.soft.w as f32).max(0.05);
+        // Up to 3 % of the monitor's short side: about 32 px on a 1080p screen.
+        let sigma = (frost.clamp(0.0, 1.0) * 0.0297 * self.soft.w.min(self.soft.h) as f32).max(0.05);
         let margin = 3.0 * sigma / self.soft.w as f32;
         let wide = area.inset_xy(-margin, -margin * self.soft.w as f32 / self.soft.h as f32);
         let texel = (1.0 / self.sharp.w as f32, 1.0 / self.sharp.h as f32);
@@ -83,4 +88,18 @@ fn luminance(img: &Image) -> Vec<f32> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_shape_of_screen_keeps_its_proportions() {
+        assert_eq!(Backdrop::resolution((1920, 1080)), (1280, 720));
+        assert_eq!(Backdrop::resolution((3440, 1440)), (1720, 720));
+        assert_eq!(Backdrop::resolution((5120, 1440)), (2560, 720));
+        assert_eq!(Backdrop::resolution((1080, 1920)), (720, 1280));
+        assert_eq!(Backdrop::resolution((800, 600)), (800, 600));
+    }
 }

@@ -1,0 +1,267 @@
+//! One monitor, and what oedess shows on it.
+
+use std::rc::Rc;
+use std::time::Instant;
+
+use oedess_core::config::{Edge, Visibility, Wide};
+use oedess_core::geom::Rect;
+use oedess_core::style::Theme;
+use oedess_core::tiling::is_wide;
+use windows::Win32::Foundation::{LPARAM, RECT};
+use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::{BOOL, Result};
+
+use crate::gfx::Backdrop;
+use crate::live::Live;
+use crate::sys::taskbar::Strip;
+use crate::views::dock::DockView;
+use crate::window::Surface;
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Place {
+    pub monitor: isize,
+    pub rect: RECT,
+    pub scale: f32,
+    pub primary: bool,
+}
+
+/// Every monitor, the main one first, then from left to right.
+pub fn places() -> Vec<Place> {
+    unsafe extern "system" fn each(m: HMONITOR, _: HDC, _: *mut RECT, out: LPARAM) -> BOOL {
+        unsafe {
+            let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+            if GetMonitorInfoW(m, &mut i).as_bool() {
+                let (mut x, mut y) = (96, 96);
+                let _ = GetDpiForMonitor(m, MDT_EFFECTIVE_DPI, &mut x, &mut y);
+                (*(out.0 as *mut Vec<Place>)).push(Place {
+                    monitor: m.0 as isize,
+                    rect: i.rcMonitor,
+                    scale: x as f32 / 96.0,
+                    primary: i.dwFlags & MONITORINFOF_PRIMARY != 0,
+                });
+            }
+        }
+        true.into()
+    }
+    if let Some(list) = std::env::var("OEDESS_SCREENS").ok().and_then(|v| pretend(&v)) {
+        return list;
+    }
+    let mut out: Vec<Place> = Vec::new();
+    let _ = unsafe { EnumDisplayMonitors(None, None, Some(each), LPARAM(&mut out as *mut _ as isize)) };
+    out.sort_by_key(|p| (!p.primary, p.rect.left, p.rect.top));
+    out
+}
+
+/// For tests on a machine with a single monitor: `left,top,right,bottom,scale;...`, the main one first.
+fn pretend(list: &str) -> Option<Vec<Place>> {
+    let one = |(i, s): (usize, &str)| {
+        let n: Vec<f32> = s.split(',').map(|n| n.trim().parse().ok()).collect::<Option<_>>()?;
+        let [left, top, right, bottom, scale] = n[..] else { return None };
+        let rect = RECT { left: left as i32, top: top as i32, right: right as i32, bottom: bottom as i32 };
+        Some(Place { monitor: i as isize + 1, rect, scale, primary: i == 0 })
+    };
+    list.split(';').enumerate().map(one).collect()
+}
+
+pub fn overlap(a: &RECT, b: &RECT) -> bool {
+    a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
+}
+
+pub fn contains(a: &RECT, b: &RECT) -> bool {
+    a.left <= b.left && a.top <= b.top && a.right >= b.right && a.bottom >= b.bottom
+}
+
+/// Strips come before the surfaces they belong to: they must be given back while the window still exists.
+pub struct Screen {
+    pub at: Place,
+    pub bar_strip: Option<Strip>,
+    pub dock_strip: Option<Strip>,
+    pub bar: Option<Surface>,
+    pub dock: Option<Surface>,
+    pub dock_view: DockView,
+    pub widgets: Option<Surface>,
+    /// How many of the configured widgets fit.
+    pub widgets_fit: usize,
+    /// A window covers them entirely: no need to keep them up to date.
+    pub widgets_covered: bool,
+    pub widgets_raised: bool,
+
+    /// Shared between monitors that show the same picture the same way.
+    pub wallpaper: Option<Rc<Backdrop>>,
+    pub live: Option<Live>,
+    pub live_picture: Option<Backdrop>,
+    /// Capture target that has not received its first picture yet.
+    pub live_waiting: Option<Backdrop>,
+
+    /// An application fills this monitor: stay out of its way.
+    pub fullscreen: bool,
+    pub hide_at: Option<Instant>,
+}
+
+impl Screen {
+    pub fn new(at: Place) -> Self {
+        Self {
+            at,
+            bar_strip: None,
+            dock_strip: None,
+            bar: None,
+            dock: None,
+            dock_view: DockView::default(),
+            widgets: None,
+            widgets_fit: 0,
+            widgets_covered: false,
+            widgets_raised: false,
+            wallpaper: None,
+            live: None,
+            live_picture: None,
+            live_waiting: None,
+            fullscreen: false,
+            hide_at: None,
+        }
+    }
+
+    pub fn size_px(&self) -> (i32, i32) {
+        (self.at.rect.right - self.at.rect.left, self.at.rect.bottom - self.at.rect.top)
+    }
+
+    /// In device-independent pixels.
+    pub fn size(&self) -> (f32, f32) {
+        let (w, h) = self.size_px();
+        (w as f32 / self.at.scale, h as f32 / self.at.scale)
+    }
+
+    pub fn px(&self, v: f32) -> i32 {
+        (v * self.at.scale).round() as i32
+    }
+
+    pub fn is_wide(&self) -> bool {
+        let (w, h) = self.size_px();
+        is_wide(w, h)
+    }
+
+    /// Ends of the menu bar. On a very wide screen it may gather above the middle, as wide as an ordinary screen would be.
+    pub fn zone(&self, wide: Wide) -> (f32, f32) {
+        let (w, h) = self.size();
+        if wide == Wide::Edges || !self.is_wide() {
+            return (0.0, w);
+        }
+        let zone = h * 16.0 / 9.0;
+        ((w - zone) * 0.5, (w + zone) * 0.5)
+    }
+
+    /// Height taken by the menu bar.
+    pub fn bar_height(&self, t: &Theme) -> f32 {
+        if self.bar.is_some() { t.bar_height + t.bar_margin } else { 0.0 }
+    }
+
+    /// Length of the edge the dock may use.
+    pub fn dock_room(&self, t: &Theme) -> f32 {
+        let (w, h) = self.size();
+        if t.dock_edge == Edge::Bottom { w } else { h - self.bar_height(t) }
+    }
+
+    pub fn place_dock(&mut self, t: &Theme, count: usize) -> Result<()> {
+        let room = self.dock_room(t);
+        let (w, h) = self.dock_view.size(t, count.max(1), room);
+        let (w, h, top) = (self.px(w), self.px(h), self.px(self.bar_height(t)));
+        let r = self.at.rect;
+        let (cx, cy) = (r.left + (r.right - r.left - w) / 2, r.top + top + (r.bottom - r.top - top - h) / 2);
+        let Some(s) = self.dock.as_mut() else { return Ok(()) };
+        s.scale = self.at.scale;
+        s.place(match t.dock_edge {
+            Edge::Bottom => [cx, r.bottom - h, w, h],
+            Edge::Left => [r.left, cy, w, h],
+            Edge::Right => [r.right - w, cy, w, h],
+        })
+    }
+
+    /// Surfaces that stay on this monitor.
+    pub fn fixtures(&mut self) -> impl Iterator<Item = &mut Surface> {
+        self.bar.iter_mut().chain(&mut self.dock).chain(&mut self.widgets)
+    }
+
+    pub fn redraw_bar(&mut self) {
+        self.bar.iter_mut().for_each(|s| s.dirty = true);
+    }
+
+    pub fn redraw_dock(&mut self) {
+        self.dock.iter_mut().for_each(|s| s.dirty = true);
+    }
+
+    pub fn redraw_widgets(&mut self) {
+        self.widgets.iter_mut().for_each(|s| s.dirty = true);
+    }
+
+    pub fn show_fixtures(&mut self) {
+        let hide = self.fullscreen;
+        for s in self.bar.iter_mut().chain(&mut self.dock) {
+            match (hide, s.shown()) {
+                (true, true) => s.hide(),
+                (false, false) => {
+                    s.dirty = true;
+                    s.show(false);
+                }
+                _ => {}
+            }
+        }
+        if let Some(s) = self.widgets.as_mut().filter(|s| !s.shown()) {
+            s.dirty = true;
+            s.show(false);
+        }
+    }
+
+    /// Is the free part of the screen exactly what our strips leave?
+    pub fn space_is_right(&self) -> bool {
+        use windows::Win32::UI::Shell::{ABE_BOTTOM, ABE_LEFT, ABE_RIGHT};
+        let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let _ = unsafe { GetMonitorInfoW(HMONITOR(self.at.monitor as _), &mut i) };
+        let bar = self.bar_strip.as_ref().map_or(0, |s| s.thickness);
+        let dock = |edge| self.dock_strip.as_ref().filter(|s| s.edge() == edge).map_or(0, |s| s.thickness);
+        let (m, w) = (i.rcMonitor, i.rcWork);
+        [w.top - m.top, m.bottom - w.bottom, w.left - m.left, m.right - w.right] == [bar, dock(ABE_BOTTOM), dock(ABE_LEFT), dock(ABE_RIGHT)]
+    }
+
+    pub fn stop_live(&mut self) {
+        (self.live, self.live_picture, self.live_waiting) = (None, None, None);
+    }
+
+    /// The dock slides away once the pointer has left it.
+    pub fn hide_dock(&mut self, v: Visibility) {
+        if v == Visibility::AutoHide {
+            self.dock_view.shown.target = 0.0;
+            self.redraw_dock();
+        }
+    }
+
+    /// The part of the monitor `r` covers, 0..=1 on both axes.
+    pub fn share(&self, r: &RECT) -> Rect {
+        let (w, h) = self.size_px();
+        let (w, h) = (w as f32, h as f32);
+        let at = self.at.rect;
+        Rect::new((r.left - at.left) as f32 / w, (r.top - at.top) as f32 / h, (r.right - r.left) as f32 / w, (r.bottom - r.top) as f32 / h)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pretend_monitors_are_read() {
+        let p = pretend("0,0,1920,1080,1;-1280,0,0,1024,1.5").unwrap();
+        assert_eq!((p.len(), p[0].primary, p[1].primary, p[1].rect.left, p[1].scale), (2, true, false, -1280, 1.5));
+        assert!(pretend("0,0,1920").is_none());
+    }
+
+    #[test]
+    fn a_wide_screen_can_gather_its_bar() {
+        let rect = RECT { left: 0, top: 0, right: 3440, bottom: 1440 };
+        let s = Screen::new(Place { monitor: 1, rect, scale: 1.0, primary: true });
+        assert_eq!(s.zone(Wide::Edges), (0.0, 3440.0));
+        assert_eq!(s.zone(Wide::Center), (440.0, 3000.0));
+        let rect = RECT { right: 1920, bottom: 1080, ..rect };
+        assert_eq!(Screen::new(Place { rect, ..s.at }).zone(Wide::Center), (0.0, 1920.0));
+    }
+}

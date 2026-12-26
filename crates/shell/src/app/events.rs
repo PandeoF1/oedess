@@ -1,0 +1,618 @@
+//! What the system and the user send us.
+
+use super::*;
+
+impl App {
+    pub(super) fn surface(&mut self, h: isize) -> Option<&mut Surface> {
+        // Popups on their way out no longer listen.
+        self.screens
+            .iter_mut()
+            .flat_map(Screen::fixtures)
+            .chain(self.settings.iter_mut().map(|s| &mut s.0))
+            .chain(self.popup.iter_mut().map(|p| &mut p.surface))
+            .find(|s| s.hwnd.0 as isize == h)
+    }
+
+    /// The screen whose dock this is.
+    pub(super) fn dock_of(&mut self, h: isize) -> Option<&mut Screen> {
+        self.screens.iter_mut().find(|s| s.dock.as_ref().is_some_and(|s| s.hwnd.0 as isize == h))
+    }
+
+    pub(super) fn ask(&mut self, a: Ask) {
+        if let Some(h) = &self.helper {
+            h.ask(a);
+        }
+        self.redraw_popup();
+    }
+
+    /// Where a popup is, for another to open in its place.
+    pub(super) fn same_place(&self, p: &Popup) -> Anchor {
+        let (s, pos) = (&self.screens[p.screen], p.surface.pos);
+        let k = s.at.scale;
+        Anchor::Same((pos.0 - s.at.rect.left) as f32 / k + MARGIN, (pos.1 - s.at.rect.top) as f32 / k + MARGIN)
+    }
+
+    pub(super) fn event(&mut self, e: Event) -> Result<()> {
+        match e {
+            Event::Move(h, x, y) => self.pointer_moved(h, x, y)?,
+            Event::Leave(h) => {
+                if let Some(s) = self.surface(h) {
+                    s.input.pointer = None;
+                    s.dirty = true;
+                }
+                if self.cfg.dock.visibility == Visibility::AutoHide
+                    && let Some(s) = self.dock_of(h)
+                {
+                    s.hide_at = Some(Instant::now() + Duration::from_millis(400));
+                }
+            }
+            Event::Down(h, right) => self.pointer_down(h, right),
+            Event::Up(h, right) => self.pointer_up(h, right)?,
+            Event::Wheel(h, d) if self.popup.as_ref().is_some_and(|p| p.surface.hwnd.0 as isize == h) && self.leafs() => {
+                let by = if d > 0.0 { -1 } else { 1 };
+                self.act(if self.panel() == Some(PanelKind::Launcher) { Action::Page(by) } else { Action::Month(by) })?;
+            }
+            Event::Wheel(h, d) => {
+                let over = self.surface(h).and_then(|s| {
+                    let (x, y) = s.input.pointer?;
+                    s.nodes.iter().find(|n| n.rect.contains(x, y)).map(|n| n.action.clone())
+                });
+                let volume = Some(Some(Action::Panel(PanelKind::Volume)));
+                if (over == volume || self.panel() == Some(PanelKind::Volume))
+                    && let Some(s) = self.model.bar.sound
+                {
+                    self.act(Action::Volume(s.level + d * 0.02))?;
+                }
+            }
+            Event::Key(h, vk) => self.key(h, vk)?,
+            Event::Char(h, c) => self.typed(h, c),
+            Event::Blur(h) => {
+                if self.popup.as_ref().is_some_and(|p| p.surface.hwnd.0 as isize == h) {
+                    self.close_popup(false);
+                } else if let Some(s) = self.surface(h) {
+                    (s.input.focus, s.input.keyboard) = (None, false);
+                    s.dirty = true;
+                }
+            }
+            Event::Access(h, r) => self.assist(h, r)?,
+            // Also sent when one of our windows moves to a monitor with another scale: nothing to do then.
+            Event::Dpi => {
+                if self.screens.iter().map(|s| s.at).ne(places()) {
+                    push(Event::Message(WM_DISPLAYCHANGE, 0, 0));
+                }
+            }
+            Event::Message(m, wp, lp) => self.message(m, wp, lp)?,
+        }
+        Ok(())
+    }
+
+    pub(super) fn pointer_moved(&mut self, h: isize, x: i32, y: i32) -> Result<()> {
+        if let Gesture::Move { from, origin } = self.gesture {
+            let mut p = POINT::default();
+            let _ = unsafe { GetCursorPos(&mut p) };
+            if let Some((s, _)) = &mut self.settings {
+                let (w, hh) = s.px;
+                // Repainted at every step: the glass bends what it passes over.
+                s.place([origin.0 + p.x - from.x, origin.1 + p.y - from.y, w as i32, hh as i32])?;
+                let k = self.screens[home(&self.screens, &s.screen_rect())].at.scale;
+                if k != s.scale {
+                    // Another monitor, another density: resize around the pointer.
+                    let by = k / s.scale;
+                    let near = |at: i32, pos: i32| at - ((at - pos) as f32 * by) as i32;
+                    let origin = (near(p.x, s.pos.0), near(p.y, s.pos.1));
+                    s.scale = k;
+                    s.place([origin.0, origin.1, (w as f32 * by).round() as i32, (hh as f32 * by).round() as i32])?;
+                    self.gesture = Gesture::Move { from: p, origin };
+                }
+            }
+            self.covered();
+            return Ok(());
+        }
+        let Some(s) = self.surface(h) else { return Ok(()) };
+        let at = (x as f32 / s.scale, y as f32 / s.scale);
+        s.input.pointer = Some(at);
+        s.input.keyboard = false;
+        s.dirty = true;
+        let hovered = s.nodes.iter().find(|n| n.rect.contains(at.0, at.1)).and_then(|n| n.action.clone());
+
+        let gesture = match self.gesture {
+            Gesture::Click { surface, right: false, at, id } if surface == h => Some((at, id)),
+            _ => None,
+        };
+        if let Some(Screen { dock: Some(s), dock_view: v, hide_at, .. }) = self.dock_of(h) {
+            *hide_at = None;
+            v.shown.target = 1.0;
+            if let Some((from, id)) = gesture {
+                let x = v.along(s.size(), at);
+                if let Some(d) = &mut v.drag {
+                    d.x = x;
+                } else if (at.0 - from.0).hypot(at.1 - from.1) > 6.0
+                    && let Some(Node { action: Some(Action::Activate(key)), rect, .. }) = s.nodes.iter().find(|n| n.id == id)
+                {
+                    let grab = v.along(s.size(), rect.center()) - v.along(s.size(), from);
+                    v.drag = Some(Drag { key: key.clone(), x, grab });
+                }
+                return Ok(());
+            }
+        }
+        match self.gesture {
+            Gesture::Slide { surface, id } if surface == h => self.slide(h, id, at.0)?,
+            // With one menu open, sliding along the bar opens its neighbours.
+            Gesture::None if matches!(&self.popup, Some(Popup { source: Action::Menu(_), .. })) => {
+                // Passing over a title that is a command must not run it.
+                let runs = matches!(hovered, Some(Action::Menu(MenuKind::App(i))) if !matches!(menus::top(self.front, i), Some(Action::AppMenu(_))));
+                if let Some(a @ Action::Menu(_)) = hovered
+                    && !runs
+                    && self.popup.as_ref().is_some_and(|p| p.source != a)
+                {
+                    self.at = self.screen_of(h).unwrap_or(self.at);
+                    self.act(a)?;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    pub(super) fn pointer_down(&mut self, h: isize, right: bool) {
+        let popup = self.popup.as_ref().is_some_and(|p| p.surface.hwnd.0 as isize == h);
+        let Some(s) = self.surface(h) else { return };
+        let Some(at) = s.input.pointer else { return };
+        s.dirty = true;
+        let hit = s.nodes.iter().find(|n| (n.action.is_some() || n.range.is_some()) && n.rect.contains(at.0, at.1)).cloned();
+        let size = s.size();
+        let origin = s.pos;
+        match hit {
+            Some(n) => {
+                s.input.pressed = Some(n.id);
+                s.input.focus = Some(n.id);
+                if n.range.is_some() && !right {
+                    self.gesture = Gesture::Slide { surface: h, id: n.id };
+                    let _ = self.slide(h, n.id, at.0);
+                } else {
+                    self.gesture = Gesture::Click { surface: h, id: n.id, right, at };
+                }
+            }
+            None if popup => {
+                // The transparent margin around a menu looks like the desktop: treat it as such.
+                if !Rect::new(0.0, 0.0, size.0, size.1).inset(MARGIN).contains(at.0, at.1) {
+                    self.close_popup(true);
+                }
+            }
+            None if self.settings.as_ref().is_some_and(|(s, _)| s.hwnd.0 as isize == h) => {
+                if at.1 < MARGIN + settings::GRIP {
+                    let mut from = POINT::default();
+                    let _ = unsafe { GetCursorPos(&mut from) };
+                    self.gesture = Gesture::Move { from, origin };
+                }
+            }
+            None => self.close_popup(false),
+        }
+    }
+
+    pub(super) fn pointer_up(&mut self, h: isize, right: bool) -> Result<()> {
+        let gesture = std::mem::replace(&mut self.gesture, Gesture::None);
+        let Some(s) = self.surface(h) else { return Ok(()) };
+        s.input.pressed = None;
+        s.dirty = true;
+        let at = s.input.pointer.unwrap_or_default();
+        if let Some(Screen { dock: Some(s), dock_view: v, .. }) = self.dock_of(h)
+            && let Some(order) = v.order_after_drop()
+            && let Some(d) = v.drag.take()
+        {
+            let pulled = v.pulled(s.size(), at);
+            self.drop_icon(&d.key, order, pulled);
+            return Ok(());
+        }
+        let Some(s) = self.surface(h) else { return Ok(()) };
+        if let Gesture::Click { surface, id, right: r, .. } = gesture
+            && (surface, r) == (h, right)
+            && let Some(n) = s.nodes.iter().find(|n| n.id == id && n.rect.contains(at.0, at.1)).cloned()
+        {
+            self.trigger(h, &n, right)?;
+        }
+        Ok(())
+    }
+
+    /// Clicks a control, whether with the mouse, the keyboard or a screen reader.
+    pub(super) fn trigger(&mut self, h: isize, n: &Node, alternate: bool) -> Result<()> {
+        let Some(a) = (if alternate { n.alt.clone() } else { n.action.clone() }) else { return Ok(()) };
+        self.at = self.screen_of(h).unwrap_or(self.at);
+        // Entries that destroy something ask twice.
+        if let Some(p) = self.popup.as_mut().filter(|p| p.surface.hwnd.0 as isize == h)
+            && let Content::Menu { entries, armed } = &mut p.content
+        {
+            let i = entries.iter().position(|e| e.action.as_ref() == Some(&a));
+            if i.is_some_and(|i| entries[i].confirm) && *armed != i {
+                *armed = i;
+                p.surface.dirty = true;
+                return Ok(());
+            }
+        }
+        self.act(a)
+    }
+
+    pub(super) fn drop_icon(&mut self, key: &str, order: Vec<String>, pulled: bool) {
+        let pinned = self.pins.iter().any(|p| p.key == key);
+        if pinned && pulled {
+            // Pulled out of the dock.
+            self.pins.retain(|p| p.key != key);
+        } else {
+            let last_pin = order.iter().rposition(|k| k != key && self.pins.iter().any(|p| p.key == *k));
+            let at = order.iter().position(|k| k == key);
+            if !pinned && at < last_pin {
+                // Dropped among the pinned ones: it wants to stay.
+                self.pins.extend(apps::resolve(key));
+            }
+            self.pins.sort_by_key(|p| order.iter().position(|k| *k == p.key));
+            self.extras.sort_by_key(|e| order.iter().position(|k| k == e));
+        }
+        self.save_pins();
+    }
+
+    pub(super) fn slide(&mut self, h: isize, id: Id, x: f32) -> Result<()> {
+        let Some(n) = self.surface(h).and_then(|s| s.nodes.iter().find(|n| n.id == id)) else { return Ok(()) };
+        let Some((r, on)) = n.range else { return Ok(()) };
+        // The node is 4 px larger than the track on each side, and the knob has a radius.
+        let (left, width) = (n.rect.x + 13.0, n.rect.w - 26.0);
+        self.act(on(r.min + ((x - left) / width).clamp(0.0, 1.0) * (r.max - r.min)))
+    }
+
+    pub(super) fn key(&mut self, h: isize, vk: u16) -> Result<()> {
+        if self.popup.as_ref().is_some_and(|p| p.surface.hwnd.0 as isize == h) && self.launcher_key(VIRTUAL_KEY(vk))? {
+            return Ok(());
+        }
+        let shift = unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;
+        let Some(s) = self.surface(h) else { return Ok(()) };
+        let usable: Vec<Node> = s.nodes.iter().filter(|n| n.action.is_some() || n.range.is_some()).cloned().collect();
+        let at = s.input.focus.and_then(|f| usable.iter().position(|n| n.id == f));
+        let mut go = |step: isize| {
+            if !usable.is_empty() {
+                let n = usable.len() as isize;
+                let i = at.map_or(if step > 0 { 0 } else { n - 1 }, |i| (i as isize + step).rem_euclid(n));
+                s.input.focus = Some(usable[i as usize].id);
+            }
+            s.input.keyboard = true;
+            s.dirty = true;
+        };
+        match VIRTUAL_KEY(vk) {
+            VK_TAB => go(if shift { -1 } else { 1 }),
+            VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN => {
+                let step = if matches!(VIRTUAL_KEY(vk), VK_RIGHT | VK_DOWN) { 1 } else { -1 };
+                match at.and_then(|i| usable[i].range) {
+                    Some((r, on)) if matches!(VIRTUAL_KEY(vk), VK_LEFT | VK_RIGHT) => {
+                        s.input.keyboard = true;
+                        let v = (r.value + step as f32 * (r.max - r.min) * 0.05).clamp(r.min, r.max);
+                        self.act(on(v))?;
+                    }
+                    _ => go(step),
+                }
+            }
+            VK_RETURN | VK_SPACE => {
+                if let Some(i) = at {
+                    self.trigger(h, &usable[i], false)?;
+                    self.focus_first();
+                }
+            }
+            VK_APPS | VK_F10 => {
+                if let Some(i) = at {
+                    self.trigger(h, &usable[i], true)?;
+                    self.focus_first();
+                }
+            }
+            VK_ESCAPE => {
+                if self.popup.is_some() {
+                    self.close_popup(true);
+                } else if self.settings.as_ref().is_some_and(|(s, _)| s.hwnd.0 as isize == h) {
+                    self.act(Action::CloseSettings)?;
+                } else {
+                    apps::focus(self.front);
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// A menu opened from the keyboard starts with its first entry selected.
+    pub(super) fn focus_first(&mut self) {
+        if let Some(p) = self.popup.as_mut().filter(|p| !matches!(p.content, Content::Panel(PanelKind::Launcher))) {
+            p.surface.input.keyboard = true;
+            p.surface.input.focus = p.surface.nodes.iter().find(|n| n.action.is_some() || n.range.is_some()).map(|n| n.id);
+            p.surface.dirty = true;
+        }
+    }
+
+    pub(super) fn assist(&mut self, h: isize, r: Request) -> Result<()> {
+        let (Request::Click(id) | Request::Menu(id) | Request::Focus(id) | Request::Set(id, _) | Request::Step(id, _)) = r;
+        let Some(s) = self.surface(h) else { return Ok(()) };
+        let Some(n) = s.nodes.iter().find(|n| n.id == id).cloned() else { return Ok(()) };
+        match (r, n.range) {
+            (Request::Click(_), _) => self.trigger(h, &n, false)?,
+            (Request::Menu(_), _) => self.trigger(h, &n, true)?,
+            (Request::Focus(_), _) => {
+                (s.input.focus, s.input.keyboard, s.dirty) = (Some(id), true, true);
+            }
+            (Request::Set(_, v), Some((r, on))) => self.act(on(v.clamp(r.min, r.max)))?,
+            (Request::Step(_, d), Some((r, on))) => self.act(on((r.value + d * (r.max - r.min) * 0.05).clamp(r.min, r.max)))?,
+            _ => {}
+        }
+        Ok(())
+    }
+
+    pub(super) fn focus_fixture(&mut self, dock: bool) {
+        let here = self.here();
+        // With the bar or the dock on the main monitor only, that is where the keyboard goes.
+        for i in [here, 0] {
+            let Some(s) = self.screens.get_mut(i) else { continue };
+            let Some(f) = (if dock { &mut s.dock } else { &mut s.bar }) else { continue };
+            f.input.keyboard = true;
+            f.input.focus = f.nodes.iter().find(|n| n.action.is_some()).map(|n| n.id);
+            f.dirty = true;
+            let _ = unsafe { SetForegroundWindow(f.hwnd) };
+            if dock {
+                s.dock_view.shown.target = 1.0;
+            }
+            self.at = i;
+            return;
+        }
+    }
+
+    /// The open panel has pages that the wheel turns.
+    pub(super) fn leafs(&self) -> bool {
+        matches!(self.panel(), Some(PanelKind::Launcher | PanelKind::Calendar))
+    }
+
+    /// What the helper found out.
+    pub(super) fn hear(&mut self) -> Result<()> {
+        let answers: Vec<Answer> = self.helper.iter().flat_map(|h| h.answers.try_iter()).collect();
+        let sliding = matches!(self.gesture, Gesture::Slide { .. });
+        for a in answers {
+            match a {
+                Answer::Control(c) => {
+                    // An echo of the slider being dragged would pull it back.
+                    let brightness = if sliding { self.model.control.brightness } else { c.brightness };
+                    self.model.control = Control { brightness, ..c };
+                }
+                Answer::Connection(c) => {
+                    self.model.traffic.push(c.down as f32);
+                    self.model.connection = c;
+                }
+            }
+        }
+        self.fit_popup()
+    }
+
+    pub(super) fn message(&mut self, m: u32, wp: usize, lp: isize) -> Result<()> {
+        thread_local! {
+            static SHELL: u32 = unsafe { RegisterWindowMessageW(w!("SHELLHOOK")) };
+            static TASKBAR: u32 = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
+        }
+        let soon = |t: &mut Option<Instant>, ms| {
+            t.get_or_insert(Instant::now() + Duration::from_millis(ms));
+        };
+        match m {
+            WM_CLOSE => self.quit = true,
+            WM_LOADED => {
+                while let Ok(d) = self.loader.rx.try_recv() {
+                    match d {
+                        Done::Icon { key, px } => {
+                            let id = self.p.icons.insert(&self.p.gfx, &px)?;
+                            for i in self.model.dock.iter_mut().filter(|i| i.key == key) {
+                                i.icon = Some(id);
+                            }
+                            let names = &self.process_keys;
+                            let st = &mut self.model.stats;
+                            for p in st.by_cpu.iter_mut().chain(&mut st.by_memory).filter(|p| names.get(&p.name) == Some(&key)) {
+                                p.icon = Some(id);
+                            }
+                            if let Some(Some(old)) = self.icons.insert(key, Some(id)) {
+                                self.p.icons.remove(old);
+                            }
+                        }
+                        Done::Wallpaper { image, screens } => {
+                            let b = Rc::new(Backdrop::from_image(&self.p.gfx, &image, self.theme.dock.frost)?);
+                            for s in self.screens.iter_mut().filter(|s| screens.contains(&s.at.monitor)) {
+                                s.wallpaper = Some(b.clone());
+                            }
+                            self.surfaces().for_each(|s| s.dirty = true);
+                        }
+                        Done::Programs(list) => {
+                            let l = &mut self.model.launcher;
+                            l.loaded = true;
+                            let same = l.programs.len() == list.len() && l.programs.iter().zip(&list).all(|(a, b)| a.target == b.target);
+                            l.programs = list;
+                            if !same && self.panel() == Some(PanelKind::Launcher) {
+                                self.search();
+                            }
+                        }
+                        Done::ProgramIcon { target, px } => {
+                            // Too late if the launcher has closed in the meantime.
+                            if self.asked.contains(&target) {
+                                let id = self.p.icons.insert(&self.p.gfx, &px)?;
+                                if let Some(old) = self.model.launcher.icons.insert(target, id) {
+                                    self.p.icons.remove(old);
+                                }
+                            }
+                        }
+                    }
+                }
+                self.sync_dock();
+                if let Some(p) = &mut self.popup {
+                    p.surface.dirty = true;
+                }
+            }
+            WM_LIVE => {
+                let Some(i) = self.screens.iter().position(|s| s.at.monitor == wp as isize) else { return Ok(()) };
+                let s = &mut self.screens[i];
+                if let Some(l) = &s.live {
+                    l.handled();
+                }
+                if let Some(b) = s.live_waiting.take() {
+                    s.live_picture = Some(b);
+                    self.covered();
+                }
+                let r = self.screens[i].at.rect;
+                let mut areas = Vec::new();
+                for s in self.surfaces().filter(|s| overlap(&s.screen_rect(), &r)) {
+                    s.dirty = true;
+                    areas.push(s.screen_rect());
+                }
+                let s = &self.screens[i];
+                if let Some(b) = &s.live_picture {
+                    for a in areas {
+                        b.blur(&self.p.gfx, self.theme.dock.frost, s.share(&a))?;
+                    }
+                }
+            }
+            WM_HELPER => self.hear()?,
+            WM_AUDIO => {
+                if let Some(a) = &mut self.audio {
+                    if wp != 0 {
+                        a.reconnect();
+                    }
+                    self.model.bar.sound = a.state();
+                    self.redraw_bar();
+                    if let Some(p) = &mut self.popup {
+                        p.surface.dirty = true;
+                    }
+                }
+            }
+            WM_NETWORK => {
+                self.model.bar.link = net::link();
+                self.redraw_bar();
+            }
+            WM_TRAY => {
+                if self.panel() == Some(PanelKind::Tray) {
+                    let n = self.model.bar.tray.len();
+                    self.read_tray();
+                    if self.model.bar.tray.len() != n {
+                        self.close_popup(false);
+                    }
+                    if let Some(p) = &mut self.popup {
+                        p.surface.dirty = true;
+                    }
+                }
+            }
+            WM_WINEVENT => {
+                match wp as u32 {
+                    EVENT_OBJECT_SHOW => {
+                        if self.taskbar_state.is_some() {
+                            taskbar::rehide();
+                        }
+                        return Ok(());
+                    }
+                    EVENT_SYSTEM_FOREGROUND => {
+                        if let Some(t) = &self.tray {
+                            t.raise();
+                        }
+                        self.refresh_at = Some(Instant::now());
+                    }
+                    EVENT_OBJECT_LOCATIONCHANGE if lp != self.front => return Ok(()),
+                    _ => {}
+                }
+                soon(&mut self.refresh_at, 60);
+            }
+            WM_HOTKEY if wp == HOTKEY_LAUNCHER => {
+                self.at = self.here();
+                self.act(Action::Panel(PanelKind::Launcher))?;
+            }
+            WM_HOTKEY => self.focus_fixture(wp == HOTKEY_DOCK),
+            WM_POWERBROADCAST => self.read_power(),
+            WM_SETTINGCHANGE | WM_DWMCOLORIZATIONCOLORCHANGED => {
+                let wallpaper = m == WM_SETTINGCHANGE && wp as u32 == SPI_SETDESKWALLPAPER.0;
+                let sys = look::system();
+                let text = look::text_scale();
+                if wallpaper || sys != self.sys || text != self.text_scale {
+                    if text != self.text_scale {
+                        self.text_scale = text;
+                        self.new_atlas();
+                    }
+                    self.sys = sys;
+                    self.configure(wallpaper)?;
+                }
+            }
+            WM_DISPLAYCHANGE => {
+                self.close_popup(false);
+                self.closing.clear();
+                self.gesture = Gesture::None;
+                self.find_screens();
+                self.screens.iter_mut().for_each(Screen::stop_live);
+                if let Some((s, _)) = &mut self.settings {
+                    // Its monitor may be gone.
+                    let on = &self.screens[home(&self.screens, &s.screen_rect())];
+                    let k = on.at.scale;
+                    let (w, h) = settings::size();
+                    let (w, h) = ((w * k) as i32, (h * k) as i32);
+                    let r = on.at.rect;
+                    let x = s.pos.0.clamp(r.left, (r.right - w).max(r.left));
+                    let y = s.pos.1.clamp(r.top, (r.bottom - h).max(r.top));
+                    s.scale = k;
+                    s.place([x, y, w, h])?;
+                }
+                self.configure(true)?;
+                self.refresh_at = Some(Instant::now() + Duration::from_millis(300));
+            }
+            taskbar::NOTIFY => match wp as u32 {
+                // It does not say which monitor: look again.
+                ABN_FULLSCREENAPP => soon(&mut self.refresh_at, 0),
+                ABN_POSCHANGED if self.taskbar_state.is_some() => taskbar::rehide(),
+                _ => {}
+            },
+            _ if m == SHELL.with(|s| *s) => match wp as u32 & 0x7fff {
+                // Created, destroyed, activated, title changed, replaced, language.
+                1 | 2 | 4 | 6 | 8 | 13 => soon(&mut self.refresh_at, 40),
+                _ => {}
+            },
+            _ if m == TASKBAR.with(|t| *t) => {
+                if !std::mem::take(&mut self.echo) {
+                    self.follow_explorer();
+                    self.explorer_restarted()?;
+                }
+            }
+            // A second copy was started: that is how one reaches the settings when the menu bar is off.
+            crate::OPEN_SETTINGS => {
+                self.at = self.here();
+                self.open_settings()?
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    pub(super) fn redraw_bar(&mut self) {
+        self.screens.iter_mut().for_each(Screen::redraw_bar);
+    }
+
+    pub(super) fn redraw_dock(&mut self) {
+        self.screens.iter_mut().for_each(Screen::redraw_dock);
+    }
+
+    pub(super) fn redraw_popup(&mut self) {
+        if let Some(p) = &mut self.popup {
+            p.surface.dirty = true;
+        }
+    }
+
+    pub(super) fn redraw_settings(&mut self) {
+        if let Some((s, _)) = &mut self.settings {
+            s.dirty = true;
+        }
+    }
+
+    /// Leaves the desktop as we found it.
+    pub fn restore(&mut self) {
+        if self.save_at.take().is_some() {
+            let _ = std::fs::write(config_dir().join("config.toml"), &self.cfg_src);
+        }
+        self.tray = None;
+        self.helper = None;
+        for s in &mut self.screens {
+            s.stop_live();
+            (s.bar_strip, s.dock_strip) = (None, None);
+        }
+        if let Some(state) = self.taskbar_state.take() {
+            taskbar::show(state);
+        }
+    }
+}

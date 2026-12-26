@@ -18,8 +18,8 @@ use windows::Win32::Graphics::Gdi::HMONITOR;
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 use windows::core::{Interface, Result};
 
-use crate::app::overlap;
 use crate::gfx::{Gfx, device_on};
+use crate::screen::overlap;
 use crate::window::WM_LIVE;
 
 #[derive(Default)]
@@ -69,6 +69,7 @@ impl Remote {
 
 impl Live {
     pub fn start(gfx: &Gfx, monitor: HMONITOR, into: &ID3D11Texture2D, window: HWND) -> Result<Self> {
+        let tag = monitor.0 as usize;
         unsafe {
             let adapter = gfx.device.cast::<IDXGIDevice>()?.GetAdapter()?;
             let output = find_output(&adapter, monitor)?;
@@ -82,7 +83,7 @@ impl Live {
             let me = Self { stop: Arc::default(), pending: Arc::default(), shared: Arc::default() };
             let remote = Remote { device, ctx, into: shared_into.unwrap(), output, done: done.unwrap() };
             let (stop, pending, shared, window) = (me.stop.clone(), me.pending.clone(), me.shared.clone(), window.0 as isize);
-            std::thread::spawn(move || run(remote, &stop, &pending, &shared, window));
+            std::thread::spawn(move || run(remote, &stop, &pending, &shared, (window, tag)));
             Ok(me)
         }
     }
@@ -120,7 +121,7 @@ unsafe fn find_output(adapter: &IDXGIAdapter, monitor: HMONITOR) -> Result<IDXGI
     }
 }
 
-fn run(r: Remote, stop: &AtomicBool, pending: &AtomicBool, shared: &Mutex<Shared>, window: isize) {
+fn run(r: Remote, stop: &AtomicBool, pending: &AtomicBool, shared: &Mutex<Shared>, window: (isize, usize)) {
     while !stop.load(Ordering::Acquire) {
         // The duplication dies on every mode change, UAC prompt or exclusive full screen; try again quietly.
         let _ = unsafe { duplicate(&r, stop, pending, shared, window) };
@@ -128,7 +129,7 @@ fn run(r: Remote, stop: &AtomicBool, pending: &AtomicBool, shared: &Mutex<Shared
     }
 }
 
-unsafe fn duplicate(r: &Remote, stop: &AtomicBool, pending: &AtomicBool, shared: &Mutex<Shared>, window: isize) -> Result<()> {
+unsafe fn duplicate(r: &Remote, stop: &AtomicBool, pending: &AtomicBool, shared: &Mutex<Shared>, window: (isize, usize)) -> Result<()> {
     unsafe {
         let dup = r.output.DuplicateOutput(&r.device)?;
         let mut rects: Vec<u8> = Vec::new();
@@ -255,9 +256,10 @@ fn digest(mut h: u64, bytes: &[u8]) -> u64 {
     h
 }
 
-fn notify(pending: &AtomicBool, window: isize) {
+/// `window` is the one to tell, with the monitor this is about.
+fn notify(pending: &AtomicBool, window: (isize, usize)) {
     if !pending.swap(true, Ordering::AcqRel) {
-        let _ = unsafe { PostMessageW(Some(HWND(window as _)), WM_LIVE, WPARAM(0), LPARAM(0)) };
+        let _ = unsafe { PostMessageW(Some(HWND(window.0 as _)), WM_LIVE, WPARAM(window.1), LPARAM(0)) };
     }
 }
 

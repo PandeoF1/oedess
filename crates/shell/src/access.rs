@@ -90,6 +90,7 @@ impl Content {
             Role::Choice => AkRole::RadioButton,
             Role::Slider => AkRole::Slider,
             Role::Text => AkRole::Label,
+            Role::Field => AkRole::SearchInput,
         });
         let r = n.rect.scale(self.scale);
         a.set_bounds(Rect { x0: r.x as f64, y0: r.y as f64, x1: r.right() as f64, y1: r.bottom() as f64 });

@@ -75,6 +75,16 @@ function Find($window, $name) {
         }
     }
 }
+function Surfaces($name) {
+    $root = [System.Windows.Automation.AutomationElement]::RootElement
+    $byPid = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::ProcessIdProperty), $script:p.Id
+    @($root.FindAll('Children', $byPid) | Where-Object { $_.Current.Name -match $name })
+}
+function Edit-Config($from, $to) {
+    (Get-Content $config -Raw) -replace $from, $to | Set-Content $config -NoNewline
+    Start-Sleep 2
+}
+function Send($keys) { [System.Windows.Forms.SendKeys]::SendWait($keys); Start-Sleep -Milliseconds 700 }
 function Middle($e) { $r = $e.Current.BoundingRectangle; [int]($r.X + $r.Width / 2), [int]($r.Y + $r.Height / 2) }
 function Measure-Idle($label, $seconds) {
     # Processor time is only accounted in steps of 15.6 ms, more than a whole second of idling costs. Cycles are exact.
@@ -110,7 +120,8 @@ Get-CimInstance Win32_VideoController | ForEach-Object { Write-Host "display: $(
 # Pictures of every style, drawn without the desktop ------------------------------------------------------------------
 foreach ($a in @(
         @('wallpaper', '--scene', 'wallpaper'), @('onde', '--style', 'onde', '--pointer', '0.45'), @('cupertino', '--style', 'cupertino', '--scene', 'menu'),
-        @('ilots', '--style', 'ilots', '--scene', 'memory'), @('settings', '--scene', 'settings'), @('light', '--theme', 'light', '--scene', 'settings', '--tab', 'dock'))) {
+        @('ilots', '--style', 'ilots', '--scene', 'memory'), @('settings', '--scene', 'settings'), @('control', '--scene', 'control', '--widgets', 'on'), @('launcher', '--scene', 'launcher', '--size', '3440x1440', '--ultrawide', 'center', '--widgets', 'on'),
+        @('side', '--scene', 'network', '--edge', 'left', '--pointer', '0.4'), @('about', '--scene', 'about', '--style', 'ilots', '--widgets', 'on'), @('light', '--theme', 'light', '--scene', 'settings', '--tab', 'dock'))) {
     $file = "$Out\preview-$($a[0]).png"
     $r = Start-Process $Exe -ArgumentList (@('--preview', "`"$file`"") + $a[1..($a.Length - 1)]) -PassThru -Wait
     Check "preview $($a[0])" ($r.ExitCode -eq 0 -and (Test-Path $file))
@@ -149,7 +160,8 @@ if ($trash) {
     [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
     Start-Sleep -Milliseconds 500
 }
-foreach ($t in @(@('5-cpu', 'Processor|Processeur'), @('6-memory', 'Memory|M.moire'), @('7-edit-menu', '^(Edit|.dition)$'), @('8-tray', 'Background|arri.re-plan'))) {
+foreach ($t in @(@('5-cpu', 'Processor|Processeur'), @('6-memory', 'Memory|M.moire'), @('7-edit-menu', '^(Edit|.dition)$'), @('8-tray', 'Background|arri.re-plan'),
+        @('10-control', 'Control Center|Centre de contr'), @('11-calendar', '\d:\d\d'), @('12-network', '^(Network|R.seau)'), @('13-app', 'Notepad|Bloc'))) {
     $e = Find 'Menu Bar|Barre des menus' $t[1]
     Check "the menu bar has $($t[0])" ($null -ne $e)
     if ($e) {
@@ -161,6 +173,85 @@ foreach ($t in @(@('5-cpu', 'Processor|Processeur'), @('6-memory', 'Memory|M.moi
         Start-Sleep -Milliseconds 600
     }
 }
+
+# About this PC, from the menu of the mark
+$e = Find 'Menu Bar|Barre des menus' '^oedess$'
+if ($e) { $x, $y = Middle $e; Click $x $y }
+$e = Find '^Menu$' 'About This PC|propos de ce PC'
+Check 'the system menu leads to the description of this PC' ($null -ne $e)
+if ($e) {
+    $x, $y = Middle $e; Click $x $y
+    Shot '14-about'
+    Check 'it knows the processor' ($null -ne (Find 'About This PC|propos de ce PC' '^(Processor|Processeur): \w'))
+    Send '{ESC}'
+}
+
+# The launcher: open, type, start something
+$e = Find 'Menu Bar|Barre des menus' '^(Search|Rechercher)$'
+if ($e) { $x, $y = Middle $e; Click $x $y }
+Start-Sleep 2
+Shot '15-launcher'
+Check 'the launcher lists programs' ($null -ne (Find '^(Launcher|Lanceur)$' 'PowerShell|Notepad|Settings'))
+Send 'powersh'
+Shot '16-search'
+Check 'typing narrows them down' ($null -ne (Find '^(Launcher|Lanceur)$' ': powersh$') -and $null -eq (Find '^(Launcher|Lanceur)$' '^(Settings|Paint)$'))
+$old = @(Get-Process powershell, pwsh, WindowsTerminal -ErrorAction SilentlyContinue).Id
+Send '{ENTER}'
+for ($i = 0; $i -lt 10; $i++) {
+    $new = @(Get-Process powershell, pwsh, WindowsTerminal -ErrorAction SilentlyContinue | Where-Object Id -notin $old)
+    if ($new) { break }; Start-Sleep 1
+}
+Check 'Enter starts the first answer' ($new.Count -gt 0)
+$new | Stop-Process -Force -ErrorAction SilentlyContinue
+Start-Sleep 1
+
+# An application with a menu bar of its own: its real menus take the place of the generic ones
+$mark = "$Out\menu-clicked.txt"
+$form = @"
+Add-Type -AssemblyName System.Windows.Forms
+`$f = New-Object Windows.Forms.Form -Property @{ Text = 'Classic'; Width = 700; Height = 400 }
+`$m = New-Object Windows.Forms.MainMenu
+`$tools = `$m.MenuItems.Add('&Tools')
+[void]`$m.MenuItems.Add('&Help').MenuItems.Add('Topics')
+[void]`$tools.MenuItems.Add('Nothing')
+`$more = `$tools.MenuItems.Add('More')
+[void]`$more.MenuItems.Add('Write', { Set-Content '$mark' 'yes' })
+`$f.Menu = `$m
+`$f.Add_Shown({ `$f.Activate() })
+[void]`$f.ShowDialog()
+"@
+$classic = Start-Process powershell.exe -PassThru -WindowStyle Minimized -ArgumentList '-NoProfile', '-EncodedCommand', ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($form)))
+for ($i = 0; $i -lt 15 -and -not ($e = Find 'Menu Bar|Barre des menus' '^Tools$'); $i++) { Start-Sleep 1 }
+Check 'the menus of the application are shown' ($null -ne $e)
+foreach ($step in '^More$', '^Write$') {
+    if (-not $e) { break }
+    $x, $y = Middle $e; Click $x $y
+    Shot "17-own-menu$($step -replace '\W')"
+    $e = Find '^Menu$' $step
+}
+if ($e) { $x, $y = Middle $e; Click $x $y }
+Start-Sleep 1
+Check 'its commands run' (Test-Path $mark)
+$classic | Stop-Process -Force -ErrorAction SilentlyContinue
+Start-Sleep 1
+
+# Widgets, and a dock on the side
+$area = [Win]::WorkArea()
+Edit-Config '(\[widgets\]\s*enabled = )false' '${1}true'
+Check 'widgets show up on the desktop' ($null -ne (Find '^Widgets$' 'Memory|M.moire'))
+$notepad | Stop-Process -ErrorAction SilentlyContinue
+Edit-Config '(?m)^position = "bottom"' 'position = "left"'
+Start-Sleep 1
+Shot '18-left-dock-widgets'
+$side = [Win]::WorkArea()
+Write-Host "work area: $area -> $side"
+Check 'a dock on the left reserves the left' ([int]($side -split ',')[0] -gt 40)
+Edit-Config '(?m)^position = "left"' 'position = "bottom"'
+Edit-Config '(\[widgets\]\s*enabled = )true' '${1}false'
+Start-Sleep 1
+Check 'and gives it back' ([Win]::WorkArea() -eq $area)
+$notepad = Start-Process notepad -PassThru
+Start-Sleep 2
 
 # Starting it again opens the settings
 Start-Process $Exe -Wait
@@ -201,6 +292,30 @@ $seen = 0; foreach ($n in 1..30) { $seen += [int][Win]::Taskbar($p.Id); Start-Sl
 Check 'Explorer restarting does not bring the taskbar back' ($seen -eq 0)
 Check 'the reserved space survives Explorer restarting' ([Win]::WorkArea() -eq $area)
 Shot 'explorer-restarted'
+
+# Two monitors of different densities, as far as one can pretend to have them ------------------------------------------
+Start-Process $Exe -ArgumentList '--quit' -Wait
+[void]$p.WaitForExit(5000)
+$env:OEDESS_SCREENS = '0,0,960,1080,1;960,0,1920,1080,1.25'
+Start-Oedess
+$env:OEDESS_SCREENS = $null
+[void][Win]::SetCursorPos(480, 500)
+$bars = Surfaces 'Menu Bar|Barre des menus'
+$docks = Surfaces '^Dock$'
+Check 'each monitor has its bar and its dock' ($bars.Count -eq 2 -and $docks.Count -eq 2)
+foreach ($b in $bars) {
+    $left = $b.Current.BoundingRectangle.X
+    $e = $b.FindAll('Descendants', [System.Windows.Automation.Condition]::TrueCondition) | Where-Object { $_.Current.Name -match '\d:\d\d' } | Select-Object -First 1
+    if (-not $e) { Check "the clock of the monitor at $left" $false; continue }
+    $x, $y = Middle $e; Click $x $y
+    $panel = Surfaces 'Date and time|Date et heure' | Select-Object -First 1
+    Shot "19-screen-at-$left"
+    $r = $panel.Current.BoundingRectangle
+    Check "the calendar opens on the monitor at $left" ($panel -and $r.X + $r.Width / 2 -gt $left -and $r.X + $r.Width / 2 -lt $left + 960)
+    Send '{ESC}'
+}
+$cpu = Measure-Idle 'two monitors, idle' 15
+Check 'two monitors still cost little' ($cpu -lt 0.8)
 
 # Leaving, politely and otherwise ----------------------------------------------------------------------------------------
 Start-Process $Exe -ArgumentList '--quit' -Wait

@@ -111,11 +111,11 @@ pub struct Strip {
 pub const NOTIFY: u32 = WM_APP + 1;
 
 impl Strip {
-    pub fn new(hwnd: HWND, top: bool) -> Self {
+    pub fn new(hwnd: HWND, edge: u32) -> Self {
         let mut d = data(hwnd);
         d.uCallbackMessage = NOTIFY;
         unsafe { SHAppBarMessage(ABM_NEW, &mut d) };
-        Self { hwnd, edge: if top { ABE_TOP } else { ABE_BOTTOM }, thickness: 0 }
+        Self { hwnd, edge, thickness: 0 }
     }
 
     /// Reserves `thickness` pixels of `monitor`.
@@ -124,20 +124,28 @@ impl Strip {
         let mut d = data(self.hwnd);
         d.uEdge = self.edge;
         d.rc = monitor;
-        if self.edge == ABE_TOP {
-            d.rc.bottom = monitor.top + thickness;
-        } else {
-            d.rc.top = monitor.bottom - thickness;
-        }
         unsafe {
-            SHAppBarMessage(ABM_QUERYPOS, &mut d);
             // The system may push us away from another bar; keep the thickness either way.
-            if self.edge == ABE_TOP {
-                d.rc.bottom = d.rc.top + thickness;
-            } else {
-                d.rc.top = d.rc.bottom - thickness;
-            }
+            self.slice(&mut d.rc);
+            SHAppBarMessage(ABM_QUERYPOS, &mut d);
+            self.slice(&mut d.rc);
             SHAppBarMessage(ABM_SETPOS, &mut d);
+        }
+    }
+}
+
+impl Strip {
+    pub fn edge(&self) -> u32 {
+        self.edge
+    }
+
+    /// Keeps only the strip along the edge.
+    fn slice(&self, r: &mut RECT) {
+        match self.edge {
+            ABE_TOP => r.bottom = r.top + self.thickness,
+            ABE_LEFT => r.right = r.left + self.thickness,
+            ABE_RIGHT => r.left = r.right - self.thickness,
+            _ => r.top = r.bottom - self.thickness,
         }
     }
 }

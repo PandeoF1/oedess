@@ -1,10 +1,16 @@
 //! Pure drawing code: every view turns a model and a theme into a frame. None of them talks to Windows.
 
+mod about;
 pub mod bar;
+pub mod calendar;
+pub mod control;
 pub mod dock;
+pub mod launcher;
 pub mod menu;
+pub mod network;
 pub mod panel;
 pub mod settings;
+pub mod widgets;
 
 use oedess_core::geom::Rect;
 use oedess_core::motion::Spring;

@@ -4,18 +4,18 @@ use oedess_core::style::Theme;
 use oedess_core::text::{Lang, S, bytes, percent};
 
 use super::bar::speaker;
-use super::{MARGIN, Reveal};
+use super::{MARGIN, Reveal, about, calendar, control, launcher, network};
 use crate::gfx::draw::{Align, IconDraw};
 use crate::gfx::glyphs::Glyph;
 use crate::model::{Action, Model, PanelKind, Process, SAMPLES, SystemOp};
 use crate::ui::{BODY, BODY_MEDIUM, CAPTION, CAPTION_BOLD, DISPLAY, Node, Range, Role, STRONG, Ui, id};
 
 const W: f32 = 312.0;
-const PAD: f32 = 14.0;
-const GAP: f32 = 10.0;
+pub(super) const PAD: f32 = 14.0;
+pub(super) const GAP: f32 = 10.0;
 const GRAPH: f32 = 62.0;
 const ROW: f32 = 24.0;
-const HEAD: f32 = 30.0;
+pub(super) const HEAD: f32 = 30.0;
 const CORES_PER_ROW: usize = 16;
 const CORE_H: f32 = 44.0;
 const TRAY_CELL: f32 = 44.0;
@@ -42,6 +42,12 @@ pub fn size(kind: PanelKind, m: &Model) -> (f32, f32) {
             let rows = m.bar.tray.len().max(1).div_ceil(TRAY_COLS) as f32;
             (TRAY_COLS as f32 * TRAY_CELL + 2.0 * PAD, rows * TRAY_CELL)
         }
+        PanelKind::Control => control::size(m),
+        PanelKind::Calendar => calendar::size(),
+        PanelKind::Network => network::size(m),
+        PanelKind::Battery => network::BATTERY,
+        PanelKind::Launcher => launcher::size(m),
+        PanelKind::About => about::SIZE,
     };
     (w + 2.0 * MARGIN, h + 2.0 * PAD + 2.0 * MARGIN)
 }
@@ -55,6 +61,12 @@ pub fn draw(ui: &mut Ui, reveal: &mut Reveal, size: (f32, f32), kind: PanelKind,
         PanelKind::Memory => memory(ui, area, m),
         PanelKind::Volume => volume(ui, area, m),
         PanelKind::Tray => tray(ui, area, m),
+        PanelKind::Control => control::draw(ui, area, m),
+        PanelKind::Calendar => calendar::draw(ui, area, m),
+        PanelKind::Network => network::draw(ui, area, m),
+        PanelKind::Battery => network::battery(ui, area, m),
+        PanelKind::Launcher => launcher::draw(ui, area, m),
+        PanelKind::About => about::draw(ui, area, m),
     }
 }
 
@@ -92,15 +104,40 @@ fn hero(ui: &mut Ui, a: Rect, h: Hero, samples: impl Iterator<Item = f32>) -> f3
 }
 
 /// Accent colour, warming up when the load gets serious.
-fn load_color(t: &Theme, v: f32) -> Color {
+pub(super) fn load_color(t: &Theme, v: f32) -> Color {
     t.accent.mix(Color::hex(0xff6a4d), ((v - 0.75) / 0.2).clamp(0.0, 1.0))
 }
 
-/// A titled block on a slightly lighter card. Returns the area for its content.
-fn card(ui: &mut Ui, a: Rect, y: f32, h: f32, title: &str) -> Rect {
-    let r = Rect::new(a.x, y, a.w, h);
+/// A line of text that leads somewhere else.
+pub(super) fn link(ui: &mut Ui, r: Rect, s: S, action: Action) {
+    let label = ui.tr(s);
+    let nid = id(("link", label));
+    let touch = ui.button(nid, r, label, action);
+    ui.wash(r, 9.0, touch, ui.t.text);
+    ui.d.text(label, BODY, r.inset_xy(8.0, 0.0), Align::Left, ui.t.text);
+    ui.focus_ring(nid, r, 9.0);
+}
+
+/// Height of a [`link`].
+pub(super) const LINK: f32 = 28.0;
+
+/// A horizontal gauge.
+pub(super) fn gauge(ui: &mut Ui, r: Rect, v: f32, c: Color) {
+    let radius = r.h * 0.5;
+    ui.d.fill(r, radius, ui.t.track);
+    ui.d.fill(Rect { w: (r.w * v.clamp(0.0, 1.0)).max(r.h), ..r }, radius, c);
+}
+
+/// A plain block on a slightly lighter card.
+pub(super) fn plate(ui: &mut Ui, r: Rect) {
     let radius = (ui.t.panel_radius - PAD * 0.55).max(8.0);
     ui.d.fill(r, radius, ui.t.card);
+}
+
+/// A titled block on a slightly lighter card. Returns the area for its content.
+pub(super) fn card(ui: &mut Ui, a: Rect, y: f32, h: f32, title: &str) -> Rect {
+    let r = Rect::new(a.x, y, a.w, h);
+    plate(ui, r);
     ui.d.text(title, CAPTION_BOLD, Rect::new(r.x + 12.0, r.y + 6.0, r.w - 24.0, 18.0), Align::Left, ui.t.text_dim);
     Rect::new(r.x + 12.0, r.y + HEAD - 2.0, r.w - 24.0, r.h - HEAD)
 }
@@ -206,13 +243,7 @@ fn volume(ui: &mut Ui, a: Rect, m: &Model) {
         Range { value: sound.level, min: 0.0, max: 1.0 },
         Action::Volume,
     );
-    let r = Rect::new(a.x - 6.0, a.y + 68.0, a.w + 12.0, 28.0);
-    let s = ui.tr(S::SoundSettings);
-    let nid = id("sound-settings");
-    let touch = ui.button(nid, r, s, Action::System(SystemOp::SoundSettings));
-    ui.wash(r, 9.0, touch, t.text);
-    ui.d.text(s, BODY, r.inset_xy(8.0, 0.0), Align::Left, t.text);
-    ui.focus_ring(nid, r, 9.0);
+    link(ui, Rect::new(a.x - 6.0, a.y + 68.0, a.w + 12.0, LINK), S::SoundSettings, Action::System(SystemOp::SoundSettings));
 }
 
 fn tray(ui: &mut Ui, a: Rect, m: &Model) {

@@ -1,0 +1,307 @@
+//! Menus, panels, the launcher and the settings window: opening, sizing and closing them.
+
+use super::*;
+
+impl App {
+    pub(super) fn open(&mut self, source: Action, content: Content, anchor: Anchor) -> Result<()> {
+        self.close_popup(false);
+        let screen = self.at.min(self.screens.len() - 1);
+        let s = &self.screens[screen];
+        let k = s.at.scale;
+        let size = match &content {
+            Content::Menu { entries, .. } => {
+                let mut d = crate::gfx::Draw::new(&self.p.gfx, &mut self.p.atlas, &self.p.icons, k);
+                menu::size(&mut d, entries, self.lang)
+            }
+            Content::Panel(kind) => panel::size(*kind, &self.model),
+        };
+        let (sw, sh) = s.size();
+        // Position of the pane; the surface around it is larger by the shadow margin.
+        let (w, h) = (size.0 - 2.0 * MARGIN, size.1 - 2.0 * MARGIN);
+        let (x, y, reveal) = match anchor {
+            Anchor::Below(r) => (r.x, self.theme.bar_height + self.theme.bar_margin + 6.0, Reveal::default()),
+            Anchor::Dock(at, glass) => {
+                let (cx, cy) = at.center();
+                let (x, y) = match self.theme.dock_edge {
+                    Edge::Bottom => (cx - w * 0.5, glass.y - h - 10.0),
+                    Edge::Left => (glass.right() + 10.0, cy - h * 0.5),
+                    Edge::Right => (glass.x - w - 10.0, cy - h * 0.5),
+                };
+                (x, y, Reveal::rising())
+            }
+            Anchor::Middle => ((sw - w) * 0.5, (sh - h) * 0.42, Reveal::rising()),
+            Anchor::Same(x, y) => (x, y, Reveal::done()),
+        };
+        let (x, y) = (x.clamp(8.0, (sw - w - 8.0).max(8.0)), y.clamp(8.0, (sh - h - 8.0).max(8.0)));
+        let at = [s.at.rect.left + s.px(x - MARGIN), s.at.rect.top + s.px(y - MARGIN), s.px(size.0), s.px(size.1)];
+        let title = match &content {
+            Content::Menu { .. } => "Menu",
+            Content::Panel(k) => match k {
+                PanelKind::Cpu => S::Processor,
+                PanelKind::Memory => S::Memory,
+                PanelKind::Volume => S::Volume,
+                PanelKind::Tray => S::HiddenIcons,
+                PanelKind::Control => S::ControlCenter,
+                PanelKind::Calendar => S::Clock,
+                PanelKind::Network => S::Network,
+                PanelKind::Battery => S::Battery,
+                PanelKind::Launcher => S::Launcher,
+                PanelKind::About => S::ThisPc,
+            }
+            .get(self.lang),
+        };
+        let mut surface = Surface::new(&self.p.gfx, &self.comp, title, Level::Popup, at, k)?;
+        surface.exclude_from_capture(self.is_live());
+        if matches!(content, Content::Panel(PanelKind::Launcher)) {
+            surface.input.focus = Some(launcher::query());
+        }
+        self.popup = Some(Popup { surface, screen, content, reveal, source });
+        self.covered();
+        // First frame before showing the window: it must not flash empty.
+        self.frame()?;
+        if let Some(p) = &mut self.popup {
+            p.surface.show(true);
+        }
+        self.redraw_bar();
+        self.redraw_dock();
+        Ok(())
+    }
+
+    /// `refocus`: give the keyboard back to the application the menu was opened from.
+    pub(super) fn close_popup(&mut self, refocus: bool) {
+        let Some(mut p) = self.popup.take() else { return };
+        p.reveal.close();
+        p.surface.dirty = true;
+        p.surface.input = Input::default();
+        if refocus && self.front != 0 {
+            let _ = unsafe { SetForegroundWindow(HWND(self.front as _)) };
+        }
+        let detail = matches!(p.content, Content::Panel(PanelKind::Cpu | PanelKind::Memory));
+        if matches!(p.content, Content::Panel(PanelKind::Launcher)) {
+            self.forget_programs();
+        }
+        self.helper = None;
+        if self.month != 0 {
+            self.month = 0;
+            self.read_calendar();
+        }
+        let screen = p.screen;
+        self.closing.push(p);
+        if detail {
+            self.forget_processes();
+            self.sample_at = self.sample_at.max(Instant::now() + Duration::from_secs(1));
+        }
+        self.trim_at = Some(Instant::now() + Duration::from_secs(2));
+        if self.cfg.dock.visibility == Visibility::AutoHide {
+            self.screens[screen].hide_at = Some(Instant::now() + Duration::from_millis(400));
+        }
+        self.redraw_bar();
+        self.redraw_dock();
+    }
+
+    pub(super) fn dock_menu(&mut self, key: &str) -> Vec<Entry> {
+        let l = self.lang;
+        if key == "launcher" {
+            return vec![
+                Entry::new(S::OpenTrash.get(l), "", Action::Panel(PanelKind::Launcher)),
+                Entry::rule(),
+                Entry::new(S::SettingsMenu.get(l), "", Action::OpenSettings),
+            ];
+        }
+        if key == "trash" {
+            let mut v = vec![Entry::new(S::OpenTrash.get(l), "", Action::OpenTrash)];
+            if self.model.dock.last().is_some_and(|i| i.running) {
+                v.push(Entry::new(S::EmptyTrash.get(l), "", Action::EmptyTrash).confirm());
+            }
+            return v;
+        }
+        let Some(item) = self.model.dock.iter().find(|i| i.key == key) else { return vec![] };
+        let mut v: Vec<Entry> = self
+            .wins
+            .iter()
+            .filter(|w| w.key == key)
+            .take(12)
+            .map(|w| Entry::new(apps::title(w.hwnd), "", Action::FocusWindow(w.hwnd)).checked(w.hwnd == self.front))
+            .collect();
+        let open = v.len();
+        if open > 0 {
+            v.push(Entry::rule());
+        }
+        v.push(Entry::new(if open > 0 { S::NewWindow } else { S::OpenTrash }.get(l), "", Action::Launch(key.into())));
+        if self.screens.len() > 1 && self.wins.iter().any(|w| w.key == key && w.hwnd == self.front) {
+            v.push(Entry::new(S::NextScreen.get(l), "", Action::Window(WindowOp::NextScreen)));
+        }
+        if !key.starts_with("shell:") {
+            v.push(Entry::new(S::ShowInFolder.get(l), "", Action::ShowInFolder(key.into())));
+        }
+        v.push(Entry::rule());
+        v.push(Entry::new(if item.pinned { S::Unpin } else { S::Pin }.get(l), "", Action::Pin(key.into(), !item.pinned)));
+        if open > 0 {
+            let s = if open > 1 { S::CloseAll } else { S::Close };
+            v.push(Entry::new(s.get(l), "", Action::CloseApp(key.into())));
+        }
+        v
+    }
+
+    /// Place of the control that triggered `a`, on the monitor in use.
+    pub(super) fn anchor(&self, a: &Action) -> Anchor {
+        let s = &self.screens[self.at.min(self.screens.len() - 1)];
+        let find = |s: &Option<Surface>, f: &dyn Fn(&Node) -> bool| s.as_ref().and_then(|s| s.nodes.iter().find(|n| f(n)).map(|n| n.rect));
+        if matches!(a, Action::Panel(PanelKind::Launcher | PanelKind::About)) {
+            return Anchor::Middle;
+        }
+        if let (Some(r), Some(d)) = (find(&s.dock, &|n| n.alt.as_ref() == Some(a)), &s.dock) {
+            let (left, top) = ((d.pos.0 - s.at.rect.left) as f32 / d.scale, (d.pos.1 - s.at.rect.top) as f32 / d.scale);
+            let glass = s.dock_view.drop.map_or(s.dock_view.glass, |x| x.union(&s.dock_view.glass));
+            return Anchor::Dock(r.translate(left, top), glass.translate(left, top));
+        }
+        let first = Rect::new(s.zone(self.cfg.bar.ultrawide).0 + 12.0, 0.0, 0.0, 0.0);
+        Anchor::Below(find(&s.bar, &|n| n.action.as_ref() == Some(a)).unwrap_or(first))
+    }
+
+    /// Gives an open panel the size its new content needs.
+    pub(super) fn fit_popup(&mut self) -> Result<()> {
+        let Some(p) = &mut self.popup else { return Ok(()) };
+        let Content::Panel(kind) = p.content else { return Ok(()) };
+        let s = &self.screens[p.screen];
+        let (w, h) = panel::size(kind, &self.model);
+        let (w, h) = (s.px(w), s.px(h));
+        p.surface.dirty = true;
+        p.surface.place([p.surface.pos.0, p.surface.pos.1.min(s.at.rect.bottom - h), w, h])
+    }
+
+    // ----------------------------------------------------------------------------------------------------------- launcher
+
+    pub(super) fn open_launcher(&mut self) {
+        let l = &mut self.model.launcher;
+        l.query.clear();
+        self.search();
+        // What was installed since last time will slip in when the new list arrives.
+        self.loader.load(vec![Job::Programs]);
+    }
+
+    /// Finds what answers the query, and asks for the pictures of the page on display.
+    pub(super) fn search(&mut self) {
+        let l = &mut self.model.launcher;
+        l.page = 0;
+        let q = search::fold(&l.query);
+        let mut found: Vec<(i32, usize)> =
+            l.programs.iter().enumerate().filter_map(|(i, p)| Some((search::score(&p.folded, &q)?, i))).collect();
+        found.sort_by_key(|(s, i)| (-s, *i));
+        l.found = found.into_iter().map(|f| f.1).collect();
+        self.load_program_icons();
+    }
+
+    pub(super) fn load_program_icons(&mut self) {
+        let l = &self.model.launcher;
+        let page = l.found.iter().skip(l.page * launcher::PAGE).take(launcher::PAGE);
+        let missing: Vec<Job> =
+            page.map(|i| &l.programs[*i].target).filter(|t| self.asked.insert((*t).clone())).map(|t| Job::ProgramIcon(t.clone())).collect();
+        self.loader.load(missing);
+        self.redraw_popup();
+    }
+
+    pub(super) fn turn_page(&mut self, by: i32) {
+        let l = &mut self.model.launcher;
+        let last = launcher::pages(l.found.len()) as i32 - 1;
+        let page = (l.page as i32 + by).clamp(0, last) as usize;
+        if page != l.page {
+            l.page = page;
+            self.load_program_icons();
+        }
+    }
+
+    /// The names stay, so that the next opening is instant. The pictures are what weighs.
+    pub(super) fn forget_programs(&mut self) {
+        self.asked.clear();
+        for (_, id) in self.model.launcher.icons.drain() {
+            self.p.icons.remove(id);
+        }
+    }
+
+    /// Text typed into the launcher.
+    pub(super) fn typed(&mut self, h: isize, c: char) {
+        let Some(p) = self.popup.as_mut().filter(|p| p.surface.hwnd.0 as isize == h) else { return };
+        if !matches!(p.content, Content::Panel(PanelKind::Launcher)) {
+            return;
+        }
+        let q = &mut self.model.launcher.query;
+        match c {
+            '\u{8}' => drop(q.pop()),
+            // Ctrl+Backspace: the whole word.
+            '\u{7f}' => q.truncate(q.trim_end().rfind(' ').map_or(0, |i| i + 1)),
+            c if !c.is_control() && q.len() < 64 && !(c == ' ' && q.is_empty()) => q.push(c),
+            _ => return,
+        }
+        (p.surface.input.focus, p.surface.input.keyboard) = (Some(launcher::query()), false);
+        self.search();
+    }
+
+    /// Keys the launcher treats in its own way. Returns true if it did.
+    pub(super) fn launcher_key(&mut self, vk: VIRTUAL_KEY) -> Result<bool> {
+        let Some(p) = self.popup.as_mut().filter(|p| matches!(p.content, Content::Panel(PanelKind::Launcher))) else { return Ok(false) };
+        let programs: Vec<Node> = p.surface.nodes.iter().filter(|n| matches!(n.action, Some(Action::Open(_)))).cloned().collect();
+        let on = p.surface.input.keyboard.then_some(p.surface.input.focus).flatten();
+        let at = programs.iter().position(|n| Some(n.id) == on);
+        let step = match vk {
+            VK_LEFT => -1,
+            VK_RIGHT => 1,
+            VK_UP => -(launcher::COLS as isize),
+            VK_DOWN => launcher::COLS as isize,
+            VK_PRIOR | VK_NEXT => {
+                self.turn_page(if vk == VK_NEXT { 1 } else { -1 });
+                return Ok(true);
+            }
+            VK_ESCAPE if !self.model.launcher.query.is_empty() => {
+                self.model.launcher.query.clear();
+                self.search();
+                return Ok(true);
+            }
+            // The first answer, unless something else was picked.
+            VK_RETURN if on.is_none() || on == Some(launcher::query()) => {
+                if let Some(a) = programs.first().and_then(|n| n.action.clone()) {
+                    self.act(a)?;
+                }
+                return Ok(true);
+            }
+            // A space is part of the text.
+            VK_SPACE => return Ok(true),
+            _ => return Ok(false),
+        };
+        let next = match at {
+            None => Some(0),
+            Some(i) => usize::try_from(i as isize + step).ok().filter(|i| *i < programs.len()),
+        };
+        match next.and_then(|i| programs.get(i)) {
+            Some(n) => (p.surface.input.focus, p.surface.input.keyboard, p.surface.dirty) = (Some(n.id), true, true),
+            None if step > 0 => self.turn_page(1),
+            None => self.turn_page(-1),
+        }
+        Ok(true)
+    }
+
+    // ----------------------------------------------------------------------------------------------------------- settings
+
+    pub(super) fn open_settings(&mut self) -> Result<()> {
+        if let Some((s, _)) = &self.settings {
+            let _ = unsafe { SetForegroundWindow(s.hwnd) };
+            return Ok(());
+        }
+        let s = &self.screens[self.at.min(self.screens.len() - 1)];
+        let k = s.at.scale;
+        let (w, h) = settings::size();
+        let (w, h) = ((w * k) as i32, (h * k) as i32);
+        let (sw, sh) = s.size_px();
+        let at = [s.at.rect.left + (sw - w) / 2, s.at.rect.top + ((sh - h) as f32 * 0.42) as i32, w, h];
+        let title = format!("oedess — {}", S::Settings.get(self.lang));
+        let s = Surface::new(&self.p.gfx, &self.comp, &title, Level::Window, at, k)?;
+        s.exclude_from_capture(self.is_live());
+        self.settings = Some((s, SettingsView::default()));
+        self.covered();
+        self.frame()?;
+        if let Some((s, _)) = &mut self.settings {
+            s.show(true);
+        }
+        Ok(())
+    }
+}

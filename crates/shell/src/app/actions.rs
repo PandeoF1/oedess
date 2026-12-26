@@ -1,0 +1,256 @@
+//! What a click does.
+
+use super::*;
+
+impl App {
+    pub(super) fn act(&mut self, a: Action) -> Result<()> {
+        match a {
+            Action::Menu(_) | Action::Panel(_) | Action::DockMenu(_) => {
+                if self.popup.as_ref().is_some_and(|p| p.source == a) {
+                    self.close_popup(true);
+                    return Ok(());
+                }
+                let mut anchor = self.anchor(&a);
+                let content = match &a {
+                    Action::Menu(MenuKind::App(i)) => match menus::top(self.front, *i) {
+                        Some(Action::AppMenu(path)) => {
+                            let entries = menus::entries(self.front, &path, S::BackMenu.get(self.lang));
+                            if entries.is_empty() {
+                                return Ok(());
+                            }
+                            Content::Menu { entries, armed: None }
+                        }
+                        // Some titles are commands of their own.
+                        Some(command) => return self.act(command),
+                        None => return Ok(()),
+                    },
+                    Action::Menu(MenuKind::Input) => {
+                        let list = look::layouts(self.front).into_iter();
+                        let mut entries: Vec<Entry> =
+                            list.map(|(h, name, on)| Entry::new(name, "", Action::Layout(h)).checked(on)).collect();
+                        entries.push(Entry::rule());
+                        let s = S::LanguageSettings.get(self.lang);
+                        entries.push(Entry::new(s, "", Action::System(SystemOp::LanguageSettings)));
+                        Content::Menu { entries, armed: None }
+                    }
+                    Action::Menu(k) => {
+                        let key = self.wins.iter().find(|w| w.hwnd == self.front).map(|w| w.key.clone());
+                        let own = !self.model.bar.menus.is_empty();
+                        if let (MenuKind::Front, false, Some(key)) = (k, own, key) {
+                            let entries = self.dock_menu(&key);
+                            return self.open(a, Content::Menu { entries, armed: None }, anchor);
+                        }
+                        // Next to its own menus, the application's name gives access to the window commands.
+                        let k = if *k == MenuKind::Front { &MenuKind::Window } else { k };
+                        let space = Space { wide: self.screens[self.here()].is_wide(), screens: self.screens.len() };
+                        Content::Menu { entries: menu::entries(*k, self.lang, space), armed: None }
+                    }
+                    Action::DockMenu(key) => {
+                        let entries = self.dock_menu(key);
+                        if entries.is_empty() {
+                            return Ok(());
+                        }
+                        Content::Menu { entries, armed: None }
+                    }
+                    Action::Panel(k) => {
+                        match k {
+                            PanelKind::Tray => self.read_tray(),
+                            PanelKind::Memory | PanelKind::About if self.model.stats.modules.is_empty() => {
+                                self.model.stats.modules = stats::modules()
+                            }
+                            PanelKind::Launcher => self.open_launcher(),
+                            _ => {}
+                        }
+                        if *k == PanelKind::About {
+                            let sizes: Vec<String> =
+                                self.screens.iter().map(|s| format!("{} × {}", s.size_px().0, s.size_px().1)).collect();
+                            self.model.about = about::read(self.p.gfx.name.clone(), sizes.join(" · "));
+                            self.model.stats.mem_total = stats::memory().1;
+                        }
+                        if matches!(k, PanelKind::Cpu | PanelKind::Memory) {
+                            if self.model.stats.cores.is_empty() {
+                                self.model.stats.cores = self.sampler.cores();
+                            }
+                            // Memory is known at once; processor shares need a second look, which comes quickly.
+                            self.sample_processes();
+                            self.sample_at = Instant::now() + Duration::from_millis(350);
+                        }
+                        Content::Panel(*k)
+                    }
+                    _ => unreachable!(),
+                };
+                if let (Action::Panel(PanelKind::Network), Some(p)) = (&a, &self.popup) {
+                    // Reached from the control center: take its place.
+                    anchor = self.same_place(p);
+                }
+                let topic = match &a {
+                    Action::Panel(PanelKind::Control) => Some(Topic::Control(self.screens[self.at.min(self.screens.len() - 1)].at.monitor)),
+                    Action::Panel(PanelKind::Network) => Some(Topic::Network),
+                    _ => None,
+                };
+                self.open(a, content, anchor)?;
+                self.helper = topic.map(|t| Helper::start(t, self.ctl, WM_HELPER));
+                return Ok(());
+            }
+            Action::AppMenu(path) => {
+                let Some(p) = &self.popup else { return Ok(()) };
+                let (source, anchor) = (p.source.clone(), self.same_place(p));
+                let entries = menus::entries(self.front, &path, S::BackMenu.get(self.lang));
+                return if entries.is_empty() { Ok(()) } else { self.open(source, Content::Menu { entries, armed: None }, anchor) };
+            }
+            // These keep the popup open.
+            Action::Volume(v) => {
+                if let Some(a) = &self.audio {
+                    a.set(v);
+                }
+                return Ok(());
+            }
+            Action::ToggleMute => {
+                if let Some(a) = &self.audio {
+                    a.toggle_mute();
+                }
+                return Ok(());
+            }
+            Action::Brightness(v) => {
+                self.model.control.brightness = Some(v);
+                self.ask(Ask::Brightness(v));
+                return Ok(());
+            }
+            Action::Radio(k, on) => {
+                // Shown at once; the helper corrects it if the radio disagrees.
+                let c = &mut self.model.control;
+                *match k {
+                    RadioKind::Wifi => &mut c.wifi,
+                    RadioKind::Bluetooth => &mut c.bluetooth,
+                } = Some(on);
+                self.ask(Ask::Radio(k, on));
+                return Ok(());
+            }
+            Action::Media(op) => {
+                self.ask(Ask::Media(op));
+                return Ok(());
+            }
+            Action::Connect(name) => {
+                self.ask(Ask::Connect(name));
+                return Ok(());
+            }
+            Action::DarkMode(on) => {
+                look::set_dark(on);
+                return Ok(());
+            }
+            Action::Month(by) => {
+                self.month = if by == 0 { 0 } else { self.month + by };
+                self.read_calendar();
+                self.redraw_popup();
+                return Ok(());
+            }
+            Action::Page(by) => {
+                self.turn_page(by);
+                return Ok(());
+            }
+            // From the launcher, which stays open: the icon shows up in the dock.
+            Action::Pin(target, true) if self.panel() == Some(PanelKind::Launcher) => {
+                if let Some(p) = apps::resolve(&target).filter(|p| !self.pins.iter().any(|o| o.key == p.key)) {
+                    if let Some(n) = &p.name {
+                        self.windows.set_name(&p.key, n.clone());
+                    }
+                    self.pins.push(p);
+                    self.save_pins();
+                }
+                return Ok(());
+            }
+            Action::Widget(w) => {
+                let mut items = self.cfg.widgets.items.clone();
+                match items.iter().position(|x| *x == w) {
+                    Some(i) => drop(items.remove(i)),
+                    None => items.push(w),
+                }
+                let list: toml_edit::Array = Widget::ALL.iter().filter(|w| items.contains(w)).map(|w| w.key()).collect();
+                self.edit(|src| config::edit(src, "widgets.items", Some(list.clone().into())));
+                return Ok(());
+            }
+            Action::Set(path, v) => {
+                self.set(path, v);
+                return Ok(());
+            }
+            Action::ResetGlass => {
+                self.edit(|src| {
+                    ["glass.refraction", "glass.blur", "glass.tint", "glass.dispersion"]
+                        .iter()
+                        .try_fold(src.to_owned(), |s, k| config::edit(&s, k, None))
+                });
+                return Ok(());
+            }
+            Action::Tab(t) => {
+                if let Some((s, v)) = &mut self.settings {
+                    v.tab = t;
+                    s.dirty = true;
+                }
+                return Ok(());
+            }
+            Action::Autostart(on) => {
+                look::set_autostart(on);
+                self.model.autostart = look::autostart();
+                self.redraw_settings();
+                return Ok(());
+            }
+            _ => {}
+        }
+
+        // Everything else ends the interaction with the popup.
+        let refocus = matches!(a, Action::Keys(_) | Action::Window(_) | Action::Command(_) | Action::Layout(_));
+        let query = if a == Action::SearchFiles { self.model.launcher.query.clone() } else { String::new() };
+        self.close_popup(refocus);
+        match a {
+            Action::Activate(k) => self.activate(&k),
+            Action::Launch(k) => self.launch(&k),
+            Action::ShowInFolder(k) => {
+                let _ = std::process::Command::new("explorer.exe").arg(format!("/select,{k}")).spawn();
+            }
+            Action::Pin(k, on) => {
+                if on {
+                    self.pins.extend(apps::resolve(&k));
+                } else {
+                    self.pins.retain(|p| p.key != k);
+                }
+                self.save_pins();
+            }
+            Action::CloseApp(k) => self.wins.iter().filter(|w| w.key == k).for_each(|w| apps::close(w.hwnd)),
+            Action::FocusWindow(h) => apps::focus(h),
+            Action::OpenTrash => apps::open("shell:RecycleBinFolder"),
+            Action::EmptyTrash => {
+                apps::empty_trash();
+                self.clock_at = Instant::now() + Duration::from_secs(2);
+            }
+            Action::Open(target) => apps::open(&target),
+            Action::SearchFiles => {
+                let encoded: String = query.trim().bytes().map(|b| format!("%{b:02X}")).collect();
+                apps::open(&format!("search-ms:query={encoded}"));
+            }
+            Action::Command(c) => menus::run(c),
+            Action::Layout(h) => look::set_layout(self.front, h),
+            Action::Keys(k) => commands::press(k),
+            Action::Window(op) => commands::window(op, self.front),
+            Action::System(op) => commands::system(op),
+            Action::TrayClick(i, right) => {
+                if let Some(t) = &self.tray {
+                    t.click(i, right);
+                }
+            }
+            Action::OpenConfig => {
+                let path: PathBuf = config_dir().join("config.toml");
+                let _ = std::process::Command::new("notepad.exe").arg(path).spawn();
+            }
+            Action::OpenSettings => self.open_settings()?,
+            Action::CloseSettings => {
+                if let Some((s, v)) = &mut self.settings {
+                    v.reveal.close();
+                    s.dirty = true;
+                }
+            }
+            Action::Quit => self.quit = true,
+            _ => {}
+        }
+        Ok(())
+    }
+}

@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use oedess_core::color::Color;
-use oedess_core::config::IconLook;
+use oedess_core::config::{Edge, IconLook, Visibility};
 use oedess_core::dock::{self, Layout, Wave};
 use oedess_core::geom::Rect;
 use oedess_core::motion::{Spring, launch_bounce};
@@ -11,11 +11,14 @@ use oedess_core::text::S;
 use crate::gfx::GlassSpec;
 use crate::gfx::draw::{Align, IconDraw};
 use crate::gfx::glyphs::Glyph;
-use crate::model::{Action, DockItem, ItemKind};
+use crate::gfx::icons::IconId;
+use crate::model::{Action, DockItem, ItemKind, PanelKind};
 use crate::ui::{BODY_MEDIUM, Node, Role, Ui, id};
 
 const LABEL_H: f32 = 28.0;
 const LABEL_GAP: f32 = 12.0;
+/// Longest name next to a vertical dock.
+const LABEL_W: f32 = 230.0;
 /// Space between the dock and the drop that holds the trash.
 const SPLIT: f32 = 9.0;
 const SEPARATOR: f32 = 1.0;
@@ -31,6 +34,37 @@ struct Slot {
     rest_x: f32,
 }
 
+/// The dock is laid out along the edge of the screen it sits on, and up from that edge, wherever the edge is.
+#[derive(Clone, Copy)]
+struct Frame {
+    edge: Edge,
+    w: f32,
+    h: f32,
+}
+
+impl Frame {
+    fn length(&self) -> f32 {
+        if self.edge == Edge::Bottom { self.w } else { self.h }
+    }
+
+    fn rect(&self, along: f32, len: f32, up: f32, thick: f32) -> Rect {
+        match self.edge {
+            Edge::Bottom => Rect::new(along, self.h - up - thick, len, thick),
+            Edge::Left => Rect::new(up, along, thick, len),
+            Edge::Right => Rect::new(self.w - up - thick, along, thick, len),
+        }
+    }
+
+    /// Position along the edge, and distance from it.
+    fn point(&self, (x, y): (f32, f32)) -> (f32, f32) {
+        match self.edge {
+            Edge::Bottom => (x, self.h - y),
+            Edge::Left => (y, x),
+            Edge::Right => (y, self.w - x),
+        }
+    }
+}
+
 pub struct DockView {
     slots: Vec<Slot>,
     hover: Spring,
@@ -44,11 +78,16 @@ pub struct DockView {
     pub glass: Rect,
     pub drop: Option<Rect>,
     pub drag: Option<Drag>,
+    edge: Edge,
+    /// Extent of the glass along the edge, and how far it reaches from it.
+    span: (f32, f32, f32),
 }
 
 pub struct Drag {
     pub key: String,
+    /// Pointer, along the edge.
     pub x: f32,
+    /// From the pointer to the middle of the icon.
     pub grab: f32,
 }
 
@@ -66,6 +105,8 @@ impl Default for DockView {
             glass: Rect::default(),
             drop: None,
             drag: None,
+            edge: Edge::Bottom,
+            span: (0.0, 0.0, 0.0),
         }
     }
 }
@@ -140,41 +181,76 @@ impl DockView {
     }
 
     /// Icon size once a crowded dock has been squeezed into the screen.
-    fn icon(&self, t: &Theme, count: usize, screen_w: f32) -> f32 {
-        dock::fit_icon(t.icon_size, t.icon_gap, count, 4.0 * t.dock_pad + SPLIT + 40.0, screen_w)
+    fn icon(&self, t: &Theme, count: usize, room: f32) -> f32 {
+        dock::fit_icon(t.icon_size, t.icon_gap, count, 4.0 * t.dock_pad + SPLIT + 40.0, room)
     }
 
-    /// Size of the surface needed for `count` items, with room for the wave, the label and the shadow.
-    pub fn size(&self, t: &Theme, count: usize, screen_w: f32) -> (f32, f32) {
-        let icon = self.icon(t, count, screen_w);
+    /// Size of the surface needed for `count` items, with room for the wave, the label and the shadow. `room` is the length
+    /// of the edge.
+    pub fn size(&self, t: &Theme, count: usize, room: f32) -> (f32, f32) {
+        let icon = self.icon(t, count, room);
         let gain = t.magnification - 1.0;
         let w = count as f32 * (icon + t.icon_gap) + 4.0 * t.dock_pad + SPLIT + 24.0 + gain * reach(icon) + 2.0 * super::MARGIN;
-        let h = t.dock_margin + 2.0 * t.dock_pad + icon * t.magnification.max(1.35) + LABEL_GAP + LABEL_H + 24.0;
+        let label = if t.dock_edge == Edge::Bottom { LABEL_H } else { LABEL_W };
+        let h = t.dock_margin + 2.0 * t.dock_pad + icon * t.magnification.max(1.35) + LABEL_GAP + label + 24.0;
         // Rounded up so that one more icon does not always mean a new swap chain.
-        (((w / 96.0).ceil() * 96.0).min(screen_w), h.ceil())
+        let (w, h) = (((w / 96.0).ceil() * 96.0).min(room), h.ceil());
+        if t.dock_edge == Edge::Bottom { (w, h) } else { (h, w) }
+    }
+
+    fn frame(&self, (w, h): (f32, f32)) -> Frame {
+        Frame { edge: self.edge, w, h }
+    }
+
+    /// Coordinate of a point of the surface along the edge.
+    pub fn along(&self, surface: (f32, f32), at: (f32, f32)) -> f32 {
+        self.frame(surface).point(at).0
+    }
+
+    /// An icon dropped there has been pulled out of the dock.
+    pub fn pulled(&self, surface: (f32, f32), at: (f32, f32)) -> bool {
+        self.frame(surface).point(at).1 > self.span.2 + 60.0
+    }
+
+    /// What the window keeps for itself; clicks beyond go to whatever is behind.
+    pub fn catch_area(&self, surface: (f32, f32), v: Visibility, moving: bool) -> Rect {
+        let f = self.frame(surface);
+        let (from, to, _) = self.span;
+        let hot = self.hot_area(surface, false);
+        if self.shown.target == 0.0 {
+            f.rect(from, to - from, 0.0, 2.0)
+        } else if self.hovering() || moving || self.drag.is_some() {
+            f.rect(from - 60.0, to - from + 120.0, 0.0, 4096.0)
+        } else if v == Visibility::Always {
+            // The strip around the dock is reserved: there is only wallpaper to click, so the shadow can be whole.
+            hot.inset(-36.0)
+        } else {
+            hot.inset(-10.0)
+        }
     }
 
     /// Area that must react to the mouse, in surface coordinates.
     pub fn hot_area(&self, surface: (f32, f32), hovering: bool) -> Rect {
-        let mut r = self.drop.map_or(self.glass, |d| self.glass.union(&d));
+        let (mut from, mut to, mut top) = self.span;
         if hovering {
             // While the wave is up, magnified icons stick out of the glass.
-            let top = r.y - (surface.1 * 0.25).min(r.h * 0.6);
-            r = Rect::new(r.x - 8.0, top, r.w + 16.0, r.bottom() - top);
+            (from, to, top) = (from - 8.0, to + 8.0, top * 1.55);
         }
         // Down to the last pixel of the screen: throwing the pointer at the edge must work.
-        Rect::new(r.x, r.y, r.w, surface.1 - r.y)
+        self.frame(surface).rect(from, to - from, 0.0, top)
     }
 
     pub fn hovering(&self) -> bool {
         self.hover.target > 0.0
     }
 
-    pub fn draw(&mut self, ui: &mut Ui, surface: (f32, f32), screen_w: f32, labels: bool) {
+    pub fn draw(&mut self, ui: &mut Ui, surface: (f32, f32), room: f32, labels: bool) {
         let t = ui.t;
         let dt = ui.dt;
+        self.edge = t.dock_edge;
+        let f = self.frame(surface);
         let (w, h) = surface;
-        let icon = self.icon(t, self.slots.len(), screen_w);
+        let icon = self.icon(t, self.slots.len(), room);
         let bar_h = icon + 2.0 * t.dock_pad;
 
         // Motion ---------------------------------------------------------------------------------------------------------
@@ -183,13 +259,14 @@ impl DockView {
         }
         ui.moving |= self.shown.step(dt);
         let slide = (1.0 - self.shown.value) * (bar_h + t.dock_margin + 12.0);
-        let base = h - t.dock_margin + slide;
+        // Distance from the edge of the screen to the glass.
+        let base = t.dock_margin - slide;
 
         let probe = self.hot_area(surface, self.hover.value > 0.1);
         let over = self.shown.target > 0.0 && ui.input.pointer.is_some_and(|(x, y)| probe.contains(x, y));
         self.hover.target = (over || self.drag.is_some()) as u8 as f32;
-        if let (true, Some((x, _))) = (over, ui.input.pointer) {
-            self.cursor = x;
+        if let (true, Some(at)) = (over, ui.input.pointer) {
+            self.cursor = f.point(at).0;
         }
         if ui.still {
             // Reduced motion: no wave at all, icons keep their size.
@@ -241,7 +318,7 @@ impl DockView {
         }
         let gain = if ui.still { 0.0 } else { (t.magnification - 1.0) * self.hover.value };
         let wave = Wave { gain, reach: reach(icon), cursor: self.cursor };
-        let center = w * 0.5;
+        let center = f.length() * 0.5;
         dock::layout(&self.widths, t.icon_gap, center, wave, &mut self.layout);
 
         // Remember resting places; a slot that moved starts from where it was.
@@ -255,8 +332,8 @@ impl DockView {
         }
 
         // Glass ----------------------------------------------------------------------------------------------------------
-        let top = base - bar_h;
-        let pane = |l: f32, r: f32| Rect::new(l - t.dock_pad, top, r - l + 2.0 * t.dock_pad, bar_h);
+        let pane = |l: f32, r: f32| f.rect(l - t.dock_pad, r - l + 2.0 * t.dock_pad, base, bar_h);
+        self.span = (self.layout.left - t.dock_pad, self.layout.right + t.dock_pad, base + bar_h);
         let split = cells.iter().position(|c| *c == Cell::Split);
         match split {
             Some(i) => {
@@ -297,7 +374,7 @@ impl DockView {
             let i = match *c {
                 Cell::Item(i) => i,
                 Cell::Rule => {
-                    let line = Rect::new(l.center() - 0.5, top + bar_h * 0.22, 1.0, bar_h * 0.56);
+                    let line = f.rect(l.center() - 0.5, 1.0, base + bar_h * 0.22, bar_h * 0.56);
                     ui.d.hairline(line, t.text.alpha(if t.high_contrast { 1.0 } else { 0.26 }));
                     continue;
                 }
@@ -315,10 +392,12 @@ impl DockView {
             if size < 2.0 {
                 continue;
             }
-            let rect = Rect::new(cx - size * 0.5, base - t.dock_pad - size - lift, size, size);
-            let cell = Rect::new(l.x - t.icon_gap * 0.5, rect.y.min(top), l.w + t.icon_gap, h - rect.y.min(top));
+            let up = base + t.dock_pad + lift;
+            let rect = f.rect(cx - size * 0.5, size, up, size);
+            let cell = f.rect(l.x - t.icon_gap * 0.5, l.w + t.icon_gap, 0.0, (up + size).max(base + bar_h));
             let (action, alt) = match s.item.kind {
                 ItemKind::App => (Action::Activate(s.item.key.clone()), Action::DockMenu(s.item.key.clone())),
+                ItemKind::Launcher => (Action::Panel(PanelKind::Launcher), Action::DockMenu(s.item.key.clone())),
                 ItemKind::Trash => (Action::OpenTrash, Action::DockMenu(s.item.key.clone())),
             };
             let app = s.item.kind == ItemKind::App;
@@ -334,18 +413,18 @@ impl DockView {
                 range: None,
             });
             if hit == Some(ci) && dragged.is_none() {
-                hovered = Some((s.item.key.clone(), s.item.name.clone(), cx, rect.y));
+                hovered = Some((s.item.key.clone(), s.item.name.clone(), cx, up + size));
             }
 
             ui.d.opacity = s.presence.value.clamp(0.0, 1.0);
             let r = if touch.press && dragged.is_none() { rect.inset(size * 0.025) } else { rect };
-            draw_icon(ui, &s.item, r);
+            draw_item(ui, &s.item, r);
             if app && s.active.value > 0.01 {
                 let iw = t.indicator * if s.item.active { 1.0 } else { 4.0 / t.indicator.max(4.0) };
                 let k = s.active.value;
-                let y = base - t.dock_pad * 0.5 - 1.5;
+                let y = base + t.dock_pad * 0.5 - 1.5;
                 let c = if s.item.active && t.indicator > 4.0 { t.accent.mix(t.text, 0.25) } else { t.text.alpha(0.85) };
-                ui.d.fill(Rect::new(l.center() - iw * k * 0.5, y, iw * k, 3.0), 1.5, c.fade(k));
+                ui.d.fill(f.rect(l.center() - iw * k * 0.5, iw * k, y, 3.0), 1.5, c.fade(k));
             }
             ui.d.opacity = 1.0;
             ui.focus_ring(nid, r, size * t.icon_radius);
@@ -358,7 +437,7 @@ impl DockView {
                 Cell::Item(i) if focused == Some(id(("dock", &self.slots[i].item.key))) => Some((ci, &self.slots[i])),
                 _ => None,
             })?;
-            Some((s.item.key.clone(), s.item.name.clone(), self.layout.slots[ci].center(), base - t.dock_pad - self.layout.slots[ci].w))
+            Some((s.item.key.clone(), s.item.name.clone(), self.layout.slots[ci].center(), base + t.dock_pad + self.layout.slots[ci].w))
         });
         self.label.target = (labels && named.is_some()) as u8 as f32;
         if self.labelled.is_none() && named.is_some() {
@@ -370,11 +449,17 @@ impl DockView {
             self.label.jump(self.label.target);
         }
         ui.moving |= self.label.step(dt);
-        if let (Some((_, name, cx, y)), true) = (named, self.label.value > 0.01) {
-            let tw = ui.d.measure(&name, BODY_MEDIUM, 320.0);
+        if let (Some((_, name, cx, up)), true) = (named, self.label.value > 0.01) {
+            let tw = ui.d.measure(&name, BODY_MEDIUM, if self.edge == Edge::Bottom { 320.0 } else { LABEL_W - 40.0 });
             let lw = tw + 24.0;
-            let x = (cx - lw * 0.5).clamp(8.0, (w - lw - 8.0).max(8.0));
-            let r = Rect::new(x, y - LABEL_GAP - LABEL_H, lw, LABEL_H);
+            let r = match self.edge {
+                Edge::Bottom => {
+                    let x = (cx - lw * 0.5).clamp(8.0, (w - lw - 8.0).max(8.0));
+                    Rect::new(x, h - up - LABEL_GAP - LABEL_H, lw, LABEL_H)
+                }
+                Edge::Left => Rect::new(up + LABEL_GAP, cx - LABEL_H * 0.5, lw, LABEL_H),
+                Edge::Right => Rect::new(w - up - LABEL_GAP - lw, cx - LABEL_H * 0.5, lw, LABEL_H),
+            };
             ui.d.opacity = self.label.value;
             ui.d.glass(GlassSpec {
                 rect: r,
@@ -399,17 +484,22 @@ fn reach(icon: f32) -> f32 {
     icon * 2.9
 }
 
-fn draw_icon(ui: &mut Ui, item: &DockItem, r: Rect) {
+fn draw_item(ui: &mut Ui, item: &DockItem, r: Rect) {
+    let glyph = match item.kind {
+        ItemKind::Trash if item.running => Glyph::BinFull,
+        ItemKind::Trash => Glyph::Bin,
+        ItemKind::Launcher => Glyph::Grid,
+        ItemKind::App => Glyph::App,
+    };
+    draw_icon(ui, item.icon, glyph, r);
+}
+
+/// An application icon in the look chosen for all of them. `glyph` stands in when there is no picture (yet).
+pub fn draw_icon(ui: &mut Ui, icon: Option<IconId>, glyph: Glyph, r: Rect) {
     let t = ui.t;
     let radius = r.w * t.icon_radius;
-    let info = item.icon.and_then(|i| ui.d.icons.info(i));
-    let (Some(id), Some(info)) = (item.icon, info) else {
-        // No picture (yet): the trash has its own drawing, anything else gets a neutral tile.
-        let glyph = match item.kind {
-            ItemKind::Trash if item.running => Glyph::BinFull,
-            ItemKind::Trash => Glyph::Bin,
-            ItemKind::App => Glyph::App,
-        };
+    let info = icon.and_then(|i| ui.d.icons.info(i));
+    let (Some(id), Some(info)) = (icon, info) else {
         let ink = if matches!(t.icon_look, IconLook::Mono | IconLook::Tinted) {
             pane(ui, r, radius)
         } else {

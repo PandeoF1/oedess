@@ -1,15 +1,20 @@
 //! Everything that talks to Windows outside of drawing.
 
+pub mod about;
 pub mod apps;
 pub mod audio;
+pub mod brightness;
 pub mod commands;
+pub mod helper;
 pub mod look;
+pub mod menus;
 pub mod net;
 pub mod pictures;
 pub mod stats;
 pub mod taskbar;
 pub mod tray;
 pub mod wallpaper;
+pub mod wlan;
 
 use windows::core::HSTRING;
 

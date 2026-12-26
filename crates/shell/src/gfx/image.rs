@@ -26,6 +26,11 @@ pub enum Fit {
     Stretch,
     /// Original size, centred.
     Center,
+    /// One picture across all monitors: where this one is within them, and their total size.
+    Span {
+        at: (f32, f32),
+        of: (f32, f32),
+    },
 }
 
 fn factory() -> Result<IWICImagingFactory> {
@@ -69,12 +74,21 @@ pub fn load(path: &Path, screen: (u32, u32), (w, h): (u32, u32), fit: Fit, backg
 
 /// Source crop in the picture and destination in the output, both x, y, w, h.
 fn place(img: (f32, f32), screen: (f32, f32), out: (f32, f32), fit: Fit) -> ([i32; 4], [i32; 4]) {
+    if let Fit::Span { at, of } = fit {
+        let k = (of.0 / img.0).max(of.1 / img.1);
+        let axis = |i: f32, o: f32, a: f32, s: f32| {
+            let size = (s / k).round().clamp(1.0, i);
+            (((i - o / k) * 0.5 + a / k).round().clamp(0.0, i - size) as i32, size as i32)
+        };
+        let ((x, w), (y, h)) = (axis(img.0, of.0, at.0, screen.0), axis(img.1, of.1, at.1, screen.1));
+        return ([x, y, w, h], [0, 0, out.0 as i32, out.1 as i32]);
+    }
     let (kx, ky) = (screen.0 / img.0, screen.1 / img.1);
     let (sx, sy) = match fit {
         Fit::Fill => (kx.max(ky), kx.max(ky)),
         Fit::Fit => (kx.min(ky), kx.min(ky)),
         Fit::Stretch => (kx, ky),
-        Fit::Center => (1.0, 1.0),
+        Fit::Center | Fit::Span { .. } => (1.0, 1.0),
     };
     // Per axis: what part of the picture is visible, and where it lands.
     let axis = |i: f32, s: f32, k: f32, o: f32| {
@@ -144,6 +158,13 @@ mod tests {
         assert_eq!(dst, [0, 0, 1280, 720]);
         assert_eq!((src[1], src[3]), (0, 1000));
         assert!((src[2] - 1777).abs() <= 1 && (src[0] - 1111).abs() <= 1);
+    }
+
+    #[test]
+    fn a_spanned_picture_continues_on_the_next_screen() {
+        let of = (3840.0, 1080.0);
+        let part = |x| place((3840.0, 2160.0), (1920.0, 1080.0), (1280.0, 720.0), Fit::Span { at: (x, 0.0), of }).0;
+        assert_eq!((part(0.0), part(1920.0)), ([0, 540, 1920, 1080], [1920, 540, 1920, 1080]));
     }
 
     #[test]

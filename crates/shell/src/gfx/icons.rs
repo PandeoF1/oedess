@@ -9,6 +9,7 @@ use super::Gfx;
 
 pub const SIDE: usize = 128;
 const MIPS: u32 = 5;
+const FEW: usize = 24;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct IconId(pub u16);
@@ -40,7 +41,7 @@ impl Icons {
         let slot = match self.slots.iter().position(Option::is_none) {
             Some(i) => i,
             None => {
-                self.grow(gfx)?;
+                self.resize(gfx, (self.slots.len() * 2).max(FEW))?;
                 self.slots.iter().position(Option::is_none).unwrap()
             }
         };
@@ -59,9 +60,17 @@ impl Icons {
         Ok(IconId(slot as u16))
     }
 
-    fn grow(&mut self, gfx: &Gfx) -> Result<()> {
-        let old = self.slots.len();
-        let new = (old * 2).max(24);
+    /// Gives back the memory of a crowd that has left. Icons never move: only the empty end can go.
+    pub fn shrink(&mut self, gfx: &Gfx) {
+        let used = self.slots.iter().rposition(Option::is_some).map_or(0, |i| i + 1);
+        let want = used.next_multiple_of(FEW).max(FEW);
+        if want * 2 <= self.slots.len() {
+            let _ = self.resize(gfx, want);
+        }
+    }
+
+    fn resize(&mut self, gfx: &Gfx, new: usize) -> Result<()> {
+        let old = self.slots.len().min(new);
         let desc = D3D11_TEXTURE2D_DESC {
             Width: SIDE as u32,
             Height: SIDE as u32,

@@ -3,14 +3,14 @@
 use windows::Win32::Foundation::{ERROR_BUFFER_OVERFLOW, HANDLE, HWND, LPARAM, WPARAM};
 use windows::Win32::NetworkManagement::IpHelper::*;
 use windows::Win32::NetworkManagement::Ndis::IfOperStatusUp;
-use windows::Win32::Networking::WinSock::AF_UNSPEC;
+use windows::Win32::Networking::WinSock::{AF_INET, AF_UNSPEC, SOCKADDR, SOCKADDR_IN};
 use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
 use crate::model::{Battery, Link};
 
 /// The adapter that leads somewhere: up, with a gateway, lowest metric.
-pub fn link() -> Link {
+fn best<T>(f: impl Fn(&IP_ADAPTER_ADDRESSES_LH) -> T) -> Option<T> {
     unsafe {
         let mut size = 16 * 1024u32;
         for _ in 0..3 {
@@ -24,67 +24,54 @@ pub fn link() -> Link {
             if r != 0 {
                 break;
             }
-            let (mut best, mut metric) = (Link::Offline, u32::MAX);
+            let (mut found, mut metric) = (None, u32::MAX);
             let mut p = first.cast_const();
             while let Some(a) = p.as_ref() {
                 if a.OperStatus == IfOperStatusUp && !a.FirstGatewayAddress.is_null() && a.Ipv4Metric < metric {
                     metric = a.Ipv4Metric;
-                    best = if a.IfType == IF_TYPE_IEEE80211 { Link::Wifi(wifi_signal().unwrap_or(3)) } else { Link::Ethernet };
+                    found = Some(f(a));
                 }
                 p = a.Next;
             }
-            return best;
+            return found;
         }
-        Link::Offline
+        None
     }
 }
 
-/// Signal strength, 1..=3. The Wi-Fi library is loaded by hand: it does not exist on every edition of Windows.
-fn wifi_signal() -> Option<u8> {
-    use windows::Win32::NetworkManagement::WiFi::*;
-    use windows::Win32::System::LibraryLoader::{GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW};
-    use windows::core::{GUID, s, w};
-    type Open = unsafe extern "system" fn(u32, *const (), *mut u32, *mut HANDLE) -> u32;
-    type Close = unsafe extern "system" fn(HANDLE, *const ()) -> u32;
-    type Enum = unsafe extern "system" fn(HANDLE, *const (), *mut *mut WLAN_INTERFACE_INFO_LIST) -> u32;
-    type Query =
-        unsafe extern "system" fn(HANDLE, *const GUID, i32, *const (), *mut u32, *mut *mut WLAN_CONNECTION_ATTRIBUTES, *mut i32) -> u32;
-    type Free = unsafe extern "system" fn(*const core::ffi::c_void);
-    unsafe {
-        let dll = LoadLibraryExW(w!("wlanapi.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32).ok()?;
-        let open: Open = std::mem::transmute(GetProcAddress(dll, s!("WlanOpenHandle"))?);
-        let close: Close = std::mem::transmute(GetProcAddress(dll, s!("WlanCloseHandle"))?);
-        let list: Enum = std::mem::transmute(GetProcAddress(dll, s!("WlanEnumInterfaces"))?);
-        let query: Query = std::mem::transmute(GetProcAddress(dll, s!("WlanQueryInterface"))?);
-        let free: Free = std::mem::transmute(GetProcAddress(dll, s!("WlanFreeMemory"))?);
-        let (mut version, mut h) = (0, HANDLE::default());
-        if open(2, std::ptr::null(), &mut version, &mut h) != 0 {
-            return None;
-        }
-        let mut found = None;
-        let mut l = std::ptr::null_mut();
-        if list(h, std::ptr::null(), &mut l) == 0 && !l.is_null() {
-            let items = std::slice::from_raw_parts((*l).InterfaceInfo.as_ptr(), (*l).dwNumberOfItems as usize);
-            for i in items {
-                let (mut size, mut c) = (0, std::ptr::null_mut());
-                let op = wlan_intf_opcode_current_connection.0;
-                if query(h, &i.InterfaceGuid, op, std::ptr::null(), &mut size, &mut c, std::ptr::null_mut()) == 0 && !c.is_null() {
-                    let q = (*c).wlanAssociationAttributes.wlanSignalQuality;
-                    found = Some(if q >= 66 {
-                        3
-                    } else if q >= 33 {
-                        2
-                    } else {
-                        1
-                    });
-                    free(c.cast());
-                }
-            }
-            free(l.cast());
-        }
-        close(h, std::ptr::null());
-        found
+pub fn link() -> Link {
+    match best(|a| a.IfType == IF_TYPE_IEEE80211) {
+        None => Link::Offline,
+        Some(false) => Link::Ethernet,
+        Some(true) => Link::Wifi(super::helper::profile().and_then(|p| p.1).map_or(3, |bars| bars.div_ceil(2).clamp(1, 3))),
     }
+}
+
+pub struct Details {
+    pub adapter: String,
+    pub address: String,
+    /// Bytes since the adapter came up.
+    pub received: u64,
+    pub sent: u64,
+}
+
+pub fn details() -> Option<Details> {
+    best(|a| unsafe {
+        let mut address = String::new();
+        let mut u = a.FirstUnicastAddress.cast_const();
+        while let Some(x) = u.as_ref() {
+            // The first IPv4 address: that is the one people get asked for.
+            if let Some(s) = x.Address.lpSockaddr.as_ref().filter(|s| s.sa_family == AF_INET && address.is_empty()) {
+                let v4 = &*(s as *const SOCKADDR).cast::<SOCKADDR_IN>();
+                address = std::net::Ipv4Addr::from(v4.sin_addr.S_un.S_addr.to_ne_bytes()).to_string();
+            }
+            u = x.Next;
+        }
+        let mut row = MIB_IF_ROW2 { InterfaceLuid: a.Luid, ..Default::default() };
+        let counted = GetIfEntry2(&mut row).is_ok();
+        let (received, sent) = if counted { (row.InOctets, row.OutOctets) } else { (0, 0) };
+        Details { adapter: a.Description.to_string().unwrap_or_default(), address, received, sent }
+    })
 }
 
 /// Posts `message` to `hwnd` whenever an address appears or goes away. Lives as long as the process.
@@ -114,7 +101,13 @@ pub fn power() -> Power {
     }
     let none = s.BatteryFlag & 128 != 0 || s.BatteryFlag == 255 || s.BatteryLifePercent > 100;
     Power {
-        battery: (!none).then_some(Battery { level: s.BatteryLifePercent as f32 / 100.0, charging: s.BatteryFlag & 8 != 0 }),
+        battery: (!none).then_some(Battery {
+            level: s.BatteryLifePercent as f32 / 100.0,
+            charging: s.BatteryFlag & 8 != 0,
+            plugged: s.ACLineStatus == 1,
+            left: (s.BatteryLifeTime != u32::MAX).then_some(s.BatteryLifeTime / 60),
+            saver: s.SystemStatusFlag == 1,
+        }),
         saver: s.SystemStatusFlag == 1,
     }
 }

@@ -42,6 +42,8 @@ pub enum Role {
     Choice,
     Slider,
     Text,
+    /// Where typed text goes.
+    Field,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

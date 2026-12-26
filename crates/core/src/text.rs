@@ -74,8 +74,80 @@ strings! {
     Desktop: "Desktop", "Bureau";
     MenuBar: "Menu Bar", "Barre des menus";
     Dock: "Dock", "Dock";
+    Applications: "Applications", "Applications";
+    Launcher: "Launcher", "Lanceur";
+    SearchApps: "Search applications", "Rechercher une application";
+    NoResult: "No application matches", "Aucune application ne correspond";
+    SearchFiles: "Search for it on this PC", "Le chercher sur ce PC";
+    Loading: "Loading…", "Chargement…";
+    Previous: "Previous", "Précédent";
+    Next: "Next", "Suivant";
+    PlayPause: "Play or pause", "Lecture ou pause";
+    ThisPc: "About This PC", "À propos de ce PC";
+    Graphics: "Graphics", "Graphismes";
+    Screen: "Display", "Écran";
+    ScreensLabel: "Displays", "Écrans";
+    Windows: "Windows", "Windows";
+    Storage: "Storage", "Stockage";
+    ChooseArea: "Pick an area", "Choisir une zone";
+    Displays: "Project to a Display…", "Projeter sur un écran…";
+    Uptime: "Running for", "Allumé depuis";
+    MoreInfo: "More Info…", "Plus d’infos…";
+    FirstThird: "Left Third", "Tiers gauche";
+    MiddleThird: "Middle Third", "Tiers central";
+    LastThird: "Right Third", "Tiers droit";
+    Centered: "Center", "Centrer";
+    NextScreen: "Move to Next Display", "Passer sur l’écran suivant";
+    Bluetooth: "Bluetooth", "Bluetooth";
+    DarkMode: "Dark Mode", "Mode sombre";
+    Screenshot: "Screenshot", "Capture";
+    Brightness: "Brightness", "Luminosité";
+    On: "On", "Activé";
+    Off: "Off", "Désactivé";
+    Unavailable: "Unavailable", "Indisponible";
+    NothingPlaying: "Nothing playing", "Aucune lecture en cours";
+    WindowsQuickSettings: "Windows Quick Settings…", "Réglages rapides de Windows…";
+    Notifications: "Notifications…", "Notifications…";
+    Today: "Today", "Aujourd’hui";
+    Week: "Week", "Semaine";
+    PreviousMonth: "Previous month", "Mois précédent";
+    NextMonth: "Next month", "Mois suivant";
+    Networks: "Networks", "Réseaux à portée";
+    NoNetwork: "No Wi-Fi network in range", "Aucun réseau Wi-Fi à portée";
+    WifiDenied: "Windows only lists networks to apps allowed to use location.",
+        "Windows ne montre les réseaux qu’aux applications autorisées à utiliser la localisation.";
+    LocationSettings: "Location Settings…", "Réglages de localisation…";
+    NetworkSettings: "Network Settings…", "Réglages réseau…";
+    Connected: "Connected", "Connecté";
+    Secured: "Secured", "Protégé";
+    Address: "Address", "Adresse";
+    Download: "Download", "Réception";
+    Upload: "Upload", "Envoi";
+    PowerSettings: "Power Settings…", "Réglages d’alimentation…";
+    OnBattery: "On battery", "Sur batterie";
+    PluggedIn: "Plugged in", "Sur secteur";
+    Remaining: "remaining", "restantes";
+    BatterySaver: "Battery saver", "Économiseur de batterie";
+    LanguageSettings: "Language Settings…", "Réglages de langue…";
+    BackMenu: "Back", "Retour";
+    ScreenAll: "All", "Tous";
+    ScreenPrimary: "Main", "Principal";
+    Position: "Position", "Position";
+    EdgeBottom: "Bottom", "En bas";
+    EdgeLeft: "Left", "À gauche";
+    EdgeRight: "Right", "À droite";
+    ShowLauncher: "Show the launcher", "Afficher le lanceur";
+    Ultrawide: "On very wide displays", "Sur écran très large";
+    WideEdges: "In the corners", "Dans les coins";
+    WideCenter: "Above the middle", "Au centre";
+    AppMenus: "Show applications’ own menus", "Afficher les menus des applications";
+    WidgetsLabel: "Widgets", "Widgets";
+    ShowWidgets: "Show widgets on the desktop", "Afficher les widgets sur le bureau";
+    WidgetClock: "Clock", "Horloge";
+    WidgetCalendar: "Calendar", "Calendrier";
+    WidgetSystem: "System", "Système";
     Search: "Search", "Rechercher";
-    ControlCenter: "Quick Settings", "Réglages rapides";
+    ControlCenter: "Control Center", "Centre de contrôle";
     Volume: "Volume", "Volume";
     Mute: "Mute", "Couper le son";
     Muted: "Muted", "Muet";
@@ -154,6 +226,30 @@ pub fn bytes(n: u64, l: Lang) -> String {
     if g >= 1.0 { format!("{} {gb}", decimal(g, l)) } else { format!("{:.0} {mb}", n as f64 / (1u64 << 20) as f64) }
 }
 
+/// Whole gigabytes, or terabytes, where the last hundred megabytes do not matter.
+pub fn gigabytes(n: u64, l: Lang) -> String {
+    let (tb, gb) = if l == Lang::Fr { ("To", "Go") } else { ("TB", "GB") };
+    let g = n as f64 / (1u64 << 30) as f64;
+    if g >= 1000.0 { format!("{} {tb}", decimal(g / 1024.0, l)) } else { format!("{g:.0} {gb}") }
+}
+
+/// Transfer rate: `1.2 MB/s`, `340 KB/s`.
+pub fn rate(per_second: f64, l: Lang) -> String {
+    let (mb, kb) = if l == Lang::Fr { ("Mo/s", "Ko/s") } else { ("MB/s", "KB/s") };
+    if per_second >= 1e6 { format!("{} {mb}", decimal(per_second / 1e6, l)) } else { format!("{:.0} {kb}", per_second / 1e3) }
+}
+
+/// `2 d 5 h`, `3 h 12`, `48 min`.
+pub fn duration(minutes: u64, l: Lang) -> String {
+    let (d, h, m) = (minutes / 1440, minutes / 60 % 24, minutes % 60);
+    let day = if l == Lang::Fr { "j" } else { "d" };
+    match (d, h) {
+        (1.., _) => format!("{d} {day} {h} h"),
+        (0, 1..) => format!("{h} h {m:02}"),
+        _ => format!("{m} min"),
+    }
+}
+
 pub fn percent(v: f32, l: Lang) -> String {
     let n = decimal(v as f64 * 100.0, l);
     if l == Lang::Fr { format!("{n} %") } else { format!("{n}%") }
@@ -174,6 +270,9 @@ mod tests {
         assert_eq!(bytes(11_210_000_000, Lang::Fr), "10,4 Go");
         assert_eq!(bytes(550 << 20, Lang::En), "550 MB");
         assert_eq!(percent(0.037, Lang::Fr), "3,7 %");
+        assert_eq!((gigabytes(64 << 30, Lang::Fr), gigabytes(1863 << 30, Lang::En)), ("64 Go".into(), "1.8 TB".into()));
+        assert_eq!((rate(1.24e6, Lang::Fr), rate(3.4e5, Lang::En)), ("1,2 Mo/s".into(), "340 KB/s".into()));
+        assert_eq!([3205, 192, 48].map(|m| duration(m, Lang::Fr)), ["2 j 5 h", "3 h 12", "48 min"]);
     }
 
     #[test]

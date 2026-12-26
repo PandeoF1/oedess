@@ -1,7 +1,7 @@
 //! Turns the configuration into concrete numbers and colours for the views.
 
 use crate::color::Color;
-use crate::config::{Appearance, Config, GlassMode, IconLook, Style};
+use crate::config::{Appearance, Config, Edge, GlassMode, IconLook, Style};
 
 /// Optical recipe of the glass. Lengths are in device-independent pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -58,6 +58,7 @@ pub struct Theme {
     pub icon_gap: f32,
     pub dock_pad: f32,
     pub dock_margin: f32,
+    pub dock_edge: Edge,
     pub dock_radius: f32,
     /// Corner radius of an icon, as a fraction of its size.
     pub icon_radius: f32,
@@ -162,6 +163,7 @@ impl Theme {
             icon_gap: gap,
             dock_pad: pad,
             dock_margin: margin,
+            dock_edge: c.dock.position,
             // Concentric with the icons: outer radius = inner radius + padding.
             dock_radius: icon_size * icon_radius + pad + 2.0,
             icon_radius,

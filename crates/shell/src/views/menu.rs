@@ -1,10 +1,11 @@
 use oedess_core::geom::Rect;
 use oedess_core::text::{Lang, S};
+use oedess_core::tiling::Tile;
 
 use super::{MARGIN, Reveal};
 use crate::gfx::draw::{Align, Draw};
 use crate::gfx::glyphs::Glyph;
-use crate::model::{Action, MenuKind, SystemOp, WindowOp};
+use crate::model::{Action, MenuKind, PanelKind, SystemOp, WindowOp};
 use crate::ui::{BODY, CAPTION, Node, Role, Ui, id};
 
 const ROW: f32 = 28.0;
@@ -14,20 +15,58 @@ const PAD: f32 = 7.0;
 #[derive(Clone, Debug)]
 pub struct Entry {
     pub label: String,
-    pub hint: &'static str,
+    pub hint: String,
     pub action: Option<Action>,
     pub checked: bool,
     /// Asks for a second click before doing it.
     pub confirm: bool,
+    /// Greyed entries are shown, but do nothing.
+    pub enabled: bool,
+    /// Leads to another list.
+    pub submenu: bool,
+    /// Leads back to the list this one came from.
+    pub back: bool,
+}
+
+/// What decides which window commands make sense.
+#[derive(Clone, Copy, Default)]
+pub struct Space {
+    pub wide: bool,
+    pub screens: usize,
 }
 
 impl Entry {
-    pub fn new(label: impl Into<String>, hint: &'static str, action: Action) -> Self {
-        Self { label: label.into(), hint, action: Some(action), checked: false, confirm: false }
+    pub fn new(label: impl Into<String>, hint: impl Into<String>, action: Action) -> Self {
+        Self { label: label.into(), hint: hint.into(), action: Some(action), enabled: true, ..Self::rule() }
     }
 
     pub fn rule() -> Self {
-        Self { label: String::new(), hint: "", action: None, checked: false, confirm: false }
+        Self {
+            label: String::new(),
+            hint: String::new(),
+            action: None,
+            checked: false,
+            confirm: false,
+            enabled: false,
+            submenu: false,
+            back: false,
+        }
+    }
+
+    pub fn is_rule(&self) -> bool {
+        self.action.is_none()
+    }
+
+    pub fn enabled(self, enabled: bool) -> Self {
+        Self { enabled, ..self }
+    }
+
+    pub fn submenu(self, submenu: bool) -> Self {
+        Self { submenu, ..self }
+    }
+
+    pub fn back(self) -> Self {
+        Self { back: true, ..self }
     }
 
     pub fn checked(self, checked: bool) -> Self {
@@ -39,7 +78,7 @@ impl Entry {
     }
 
     fn height(&self) -> f32 {
-        if self.action.is_some() { ROW } else { RULE }
+        if self.is_rule() { RULE } else { ROW }
     }
 }
 
@@ -49,12 +88,14 @@ const F11: u16 = 0x7a;
 const PLUS: u16 = 0x6b;
 const MINUS: u16 = 0x6d;
 
-pub fn entries(kind: MenuKind, l: Lang) -> Vec<Entry> {
+pub fn entries(kind: MenuKind, l: Lang, space: Space) -> Vec<Entry> {
     let keys = |s: S, hint, k: &'static [u16]| Entry::new(s.get(l), hint, Action::Keys(k));
     let win = |s: S, op| Entry::new(s.get(l), "", Action::Window(op));
     let sys = |s: S, op| Entry::new(s.get(l), "", Action::System(op));
     match kind {
         MenuKind::System => vec![
+            Entry::new(S::ThisPc.get(l), "", Action::Panel(PanelKind::About)),
+            Entry::rule(),
             Entry::new(S::SettingsMenu.get(l), "", Action::OpenSettings),
             sys(S::WindowsSettings, SystemOp::Settings),
             sys(S::TaskManager, SystemOp::TaskManager),
@@ -93,25 +134,48 @@ pub fn entries(kind: MenuKind, l: Lang) -> Vec<Entry> {
             Entry::rule(),
             keys(S::FullScreen, "F11", &[F11]),
         ],
-        MenuKind::Window => vec![
-            win(S::Minimize, WindowOp::Minimize),
-            win(S::Maximize, WindowOp::Maximize),
-            Entry::rule(),
-            win(S::SnapLeft, WindowOp::Left),
-            win(S::SnapRight, WindowOp::Right),
-            Entry::rule(),
-            win(S::OnTop, WindowOp::OnTop),
-            win(S::ShowDesktop, WindowOp::ShowDesktop),
-            Entry::rule(),
-            win(S::CloseWindow, WindowOp::Close),
-        ],
+        MenuKind::Window => {
+            let tile = |s, t| win(s, WindowOp::Tile(t));
+            let mut v = vec![
+                win(S::Minimize, WindowOp::Minimize),
+                win(S::Maximize, WindowOp::Maximize),
+                Entry::rule(),
+                tile(S::SnapLeft, Tile::Left),
+                tile(S::SnapRight, Tile::Right),
+            ];
+            if space.wide {
+                v.extend([
+                    tile(S::FirstThird, Tile::FirstThird),
+                    tile(S::MiddleThird, Tile::MiddleThird),
+                    tile(S::LastThird, Tile::LastThird),
+                    tile(S::Centered, Tile::Center),
+                ]);
+            }
+            if space.screens > 1 {
+                v.extend([Entry::rule(), win(S::NextScreen, WindowOp::NextScreen)]);
+            }
+            v.extend([
+                Entry::rule(),
+                win(S::OnTop, WindowOp::OnTop),
+                win(S::ShowDesktop, WindowOp::ShowDesktop),
+                Entry::rule(),
+                win(S::CloseWindow, WindowOp::Close),
+            ]);
+            v
+        }
+        // Their entries come from Windows, or from the application itself.
+        MenuKind::Front | MenuKind::Input | MenuKind::App(_) => Vec::new(),
     }
 }
 
 pub fn size(d: &mut Draw, entries: &[Entry], l: Lang) -> (f32, f32) {
     let mut w: f32 = 168.0;
     for e in entries {
-        let hint = if e.hint.is_empty() { 0.0 } else { d.measure(e.hint, CAPTION, 200.0) + 30.0 };
+        let hint = match (e.hint.is_empty(), e.submenu) {
+            (true, false) => 0.0,
+            (true, true) => 26.0,
+            _ => d.measure(&e.hint, CAPTION, 200.0) + 30.0,
+        };
         let mut label = d.measure(&e.label, BODY, 380.0);
         if e.confirm {
             label = label.max(d.measure(S::Confirm.get(l), BODY, 380.0));
@@ -144,7 +208,7 @@ pub fn draw(ui: &mut Ui, reveal: &mut Reveal, size: (f32, f32), entries: &[Entry
             rect: r,
             role: Role::MenuItem,
             label: label.clone(),
-            action: Some(action.clone()),
+            action: e.enabled.then(|| action.clone()),
             alt: None,
             checked: e.checked.then_some(true),
             range: None,
@@ -154,7 +218,7 @@ pub fn draw(ui: &mut Ui, reveal: &mut Reveal, size: (f32, f32), entries: &[Entry
         if lit > 0.003 {
             ui.d.fill(r, radius, ui.t.accent.alpha(lit * if touch.press { 0.82 } else { 1.0 }));
         }
-        let ink = ui.t.text.mix(ui.t.on_accent, lit);
+        let ink = if e.enabled { ui.t.text.mix(ui.t.on_accent, lit) } else { ui.t.text.alpha(ui.t.text_dim.a * 0.62) };
         let mut inner = r.inset_xy(11.0, 0.0);
         if checks {
             if e.checked {
@@ -162,7 +226,14 @@ pub fn draw(ui: &mut Ui, reveal: &mut Reveal, size: (f32, f32), entries: &[Entry
             }
             inner = Rect::new(inner.x + 18.0, inner.y, inner.w - 18.0, inner.h);
         }
-        ui.d.text(e.hint, CAPTION, inner, Align::Right, ui.t.text_dim.mix(ui.t.on_accent, lit));
+        if e.back {
+            ui.d.glyph(Glyph::Left, Rect::new(inner.x - 4.0, r.y + 6.0, 16.0, 16.0), ink);
+            inner = Rect::new(inner.x + 16.0, inner.y, inner.w - 16.0, inner.h);
+        }
+        if e.submenu {
+            ui.d.glyph(Glyph::Right, Rect::new(inner.right() - 11.0, r.y + 7.0, 14.0, 14.0), ink);
+        }
+        ui.d.text(&e.hint, CAPTION, inner, Align::Right, ui.t.text_dim.mix(ui.t.on_accent, lit));
         ui.d.text(&label, BODY, inner, Align::Left, ink);
     }
 }

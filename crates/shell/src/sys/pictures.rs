@@ -12,16 +12,39 @@ use windows::Win32::UI::WindowsAndMessaging::{DI_NORMAL, DrawIconEx, HICON, Post
 use super::wide;
 use crate::gfx::icons::SIDE;
 use crate::gfx::image::{self, Fit, Image};
+use crate::model::Program;
 
 pub enum Job {
-    Icon { key: String, target: String },
-    Wallpaper { path: PathBuf, screen: (u32, u32), size: (u32, u32), fit: Fit, background: [u8; 3] },
-    Plain { size: (u32, u32), background: [u8; 3] },
+    Icon {
+        key: String,
+        target: String,
+    },
+    /// A picture for the monitors with these handles.
+    Wallpaper {
+        source: Source,
+        screens: Vec<isize>,
+    },
+    /// The list of installed programs.
+    Programs,
+    /// Icon of an entry of the launcher.
+    ProgramIcon(String),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Source {
+    /// `None` when the desktop is a plain colour.
+    pub path: Option<PathBuf>,
+    pub screen: (u32, u32),
+    pub size: (u32, u32),
+    pub fit: Fit,
+    pub background: [u8; 3],
 }
 
 pub enum Done {
     Icon { key: String, px: Vec<u8> },
-    Wallpaper(Image),
+    Wallpaper { image: Image, screens: Vec<isize> },
+    Programs(Vec<Program>),
+    ProgramIcon { target: String, px: Vec<u8> },
 }
 
 pub struct Loader {
@@ -48,10 +71,12 @@ impl Loader {
             for job in jobs {
                 let done = match job {
                     Job::Icon { key, target } => icon(&target).map(|px| Done::Icon { key, px }),
-                    Job::Wallpaper { path, screen, size, fit, background } => {
-                        Some(Done::Wallpaper(image::load(&path, screen, size, fit, background).unwrap_or_else(|_| plain(size, background))))
+                    Job::Wallpaper { source: s, screens } => {
+                        let image = s.path.and_then(|p| image::load(&p, s.screen, s.size, s.fit, s.background).ok());
+                        Some(Done::Wallpaper { image: image.unwrap_or_else(|| plain(s.size, s.background)), screens })
                     }
-                    Job::Plain { size, background } => Some(Done::Wallpaper(plain(size, background))),
+                    Job::Programs => Some(Done::Programs(super::apps::installed())),
+                    Job::ProgramIcon(target) => icon(&target).map(|px| Done::ProgramIcon { target, px }),
                 };
                 if let Some(d) = done
                     && tx.send(d).is_ok()

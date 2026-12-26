@@ -20,6 +20,8 @@ mod paint;
 #[cfg(windows)]
 mod preview;
 #[cfg(windows)]
+mod screen;
+#[cfg(windows)]
 mod sys;
 #[cfg(windows)]
 mod ui;
@@ -52,7 +54,8 @@ mod imp {
   oedess --quit              stop, and put the Windows taskbar back
   oedess --restore           put the Windows taskbar back, nothing else
   oedess --preview FILE.png  draw the interface into a picture
-                             [--style onde|cupertino|ilots] [--scene desktop|menu|volume|settings|...]
+                             [--style onde|cupertino|ilots] [--scene desktop|menu|control|launcher|settings|...]
+                             [--size WxH] [--edge bottom|left|right] [--widgets on]
                              [--theme dark|light] [--icons tile|natural|mono|tinted] [--scale N]
   oedess --help";
 

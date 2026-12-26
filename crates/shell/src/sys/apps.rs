@@ -3,9 +3,10 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use oedess_core::search;
 use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, MAX_PATH};
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
-use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID;
+use windows::Win32::Storage::EnhancedStorage::{PKEY_AppUserModel_ID, PKEY_Link_TargetParsingPath};
 use windows::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW};
 use windows::Win32::Storage::Packaging::Appx::GetApplicationUserModelId;
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree, IPersistFile, STGM_READ};
@@ -16,6 +17,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{BOOL, Interface, PWSTR, w};
 
 use super::{from_wide, wide};
+use crate::model::Program;
 
 const APPS_FOLDER: &str = "shell:AppsFolder\\";
 
@@ -154,14 +156,59 @@ fn display_name(key: &str) -> String {
     c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
 }
 
-fn shell_name(key: &str) -> Option<String> {
+fn item(target: &str) -> Option<IShellItem> {
+    unsafe { SHCreateItemFromParsingName(&wide(target), None).ok() }
+}
+
+/// Text allocated by the shell.
+unsafe fn taken(p: PWSTR) -> Option<String> {
     unsafe {
-        let item: IShellItem = SHCreateItemFromParsingName(&wide(key), None).ok()?;
-        let p = item.GetDisplayName(SIGDN_NORMALDISPLAY).ok()?;
         let s = p.to_string().ok();
         CoTaskMemFree(Some(p.0.cast()));
-        s
+        s.filter(|s| !s.is_empty())
     }
+}
+
+fn shell_name(key: &str) -> Option<String> {
+    unsafe { taken(item(key)?.GetDisplayName(SIGDN_NORMALDISPLAY).ok()?) }
+}
+
+/// Key of the executable behind an entry of the applications folder; packaged ones have none.
+fn link_target(i: &IShellItem) -> Option<String> {
+    unsafe {
+        let p = i.cast::<IShellItem2>().ok()?.GetString(&PKEY_Link_TargetParsingPath).ok()?;
+        taken(p).filter(|p| p.to_ascii_lowercase().ends_with(".exe")).map(|p| key_of(Path::new(&p)))
+    }
+}
+
+/// Everything the Start menu knows, by name.
+pub fn installed() -> Vec<Program> {
+    let mut out: Vec<Program> = Vec::new();
+    unsafe {
+        let Some(folder) = item("shell:AppsFolder") else { return out };
+        let Ok(all) = folder.BindToHandler::<_, IEnumShellItems>(None, &BHID_EnumItems) else { return out };
+        loop {
+            let (mut next, mut n) = ([None], 0);
+            if all.Next(&mut next, Some(&mut n)).is_err() || n == 0 {
+                break;
+            }
+            let Some(i) = next[0].take() else { break };
+            let name = i.GetDisplayName(SIGDN_NORMALDISPLAY).ok().and_then(|p| taken(p));
+            let id = i.GetDisplayName(SIGDN_PARENTRELATIVEPARSING).ok().and_then(|p| taken(p));
+            let (Some(name), Some(id)) = (name, id) else { continue };
+            let folded = search::fold(&name);
+            // Web pages, manuals and uninstallers that installers drop next to the program.
+            let lower = id.to_ascii_lowercase();
+            let clutter = lower.starts_with("http")
+                || [".chm", ".url", ".txt", ".html", ".htm", ".pdf", ".rtf"].iter().any(|e| lower.ends_with(e))
+                || ["uninstall", "desinstaller"].iter().any(|w| folded.contains(w));
+            if !clutter && !out.iter().any(|p| p.name == name) {
+                out.push(Program { name, target: format!("{APPS_FOLDER}{id}"), folded });
+            }
+        }
+    }
+    out.sort_by(|a, b| a.folded.cmp(&b.folded));
+    out
 }
 
 /// "File description" from the version resource: what the Task Manager calls the program.
@@ -201,7 +248,10 @@ pub struct Pin {
 /// Turns a line of `dock.pinned` into something that can be matched with windows and launched.
 pub fn resolve(entry: &str) -> Option<Pin> {
     if entry.to_ascii_lowercase().starts_with(&APPS_FOLDER.to_ascii_lowercase()) {
-        return Some(Pin { key: format!("{APPS_FOLDER}{}", &entry[APPS_FOLDER.len()..]), target: entry.to_owned(), name: None });
+        let target = format!("{APPS_FOLDER}{}", &entry[APPS_FOLDER.len()..]);
+        // A classic program listed there still shows windows that belong to its executable.
+        let key = item(&target).and_then(|i| link_target(&i)).unwrap_or_else(|| target.clone());
+        return Some(Pin { name: shell_name(&target), key, target });
     }
     let path = PathBuf::from(expand(entry));
     if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk")) {

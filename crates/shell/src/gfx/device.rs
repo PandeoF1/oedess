@@ -40,6 +40,8 @@ pub struct Gfx {
     sampler: ID3D11SamplerState,
     /// Everything is drawn by the processor: a virtual machine, or a missing driver.
     pub software: bool,
+    /// Name of the graphics card.
+    pub name: String,
 }
 
 /// A texture that shaders can read, and optionally draw into.
@@ -147,6 +149,7 @@ impl Gfx {
                 sampler: sampler.unwrap(),
                 // Microsoft's basic renderer has a fixed identity.
                 software: dxgi.GetAdapter()?.GetDesc()?.VendorId == 0x1414,
+                name: crate::sys::from_wide(&dxgi.GetAdapter()?.GetDesc()?.Description),
                 device,
                 ctx,
                 d2d,

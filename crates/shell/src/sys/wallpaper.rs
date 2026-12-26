@@ -1,19 +1,17 @@
 use windows::Win32::Foundation::RECT;
 use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance, CoTaskMemFree};
-use windows::Win32::UI::Shell::{DWPOS_CENTER, DWPOS_FIT, DWPOS_STRETCH, DWPOS_TILE, DesktopWallpaper, IDesktopWallpaper};
+use windows::Win32::UI::Shell::{DWPOS_CENTER, DWPOS_FIT, DWPOS_SPAN, DWPOS_STRETCH, DWPOS_TILE, DesktopWallpaper, IDesktopWallpaper};
+use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{PCWSTR, Result};
 
-use super::pictures::Job;
+use super::pictures::Source;
 use crate::gfx::image::Fit;
 
 /// How to load what the desktop shows on the monitor covering `screen`.
-pub fn job(screen: RECT, size: (u32, u32)) -> Job {
+pub fn source(screen: RECT, size: (u32, u32)) -> Source {
     let (w, h) = ((screen.right - screen.left) as u32, (screen.bottom - screen.top) as u32);
-    match current(screen) {
-        Ok((path, fit, background)) if !path.is_empty() => Job::Wallpaper { path: path.into(), screen: (w, h), size, fit, background },
-        Ok((_, _, background)) => Job::Plain { size, background },
-        Err(_) => Job::Plain { size, background: [24, 28, 34] },
-    }
+    let (path, fit, background) = current(screen).unwrap_or((String::new(), Fit::Fill, [24, 28, 34]));
+    Source { path: (!path.is_empty()).then(|| path.into()), screen: (w, h), size, fit, background }
 }
 
 fn current(screen: RECT) -> Result<(String, Fit, [u8; 3])> {
@@ -33,6 +31,11 @@ fn current(screen: RECT) -> Result<(String, Fit, [u8; 3])> {
             DWPOS_CENTER | DWPOS_TILE => Fit::Center,
             DWPOS_FIT => Fit::Fit,
             DWPOS_STRETCH => Fit::Stretch,
+            DWPOS_SPAN => {
+                let m = |i| GetSystemMetrics(i);
+                let (x, y) = (screen.left - m(SM_XVIRTUALSCREEN), screen.top - m(SM_YVIRTUALSCREEN));
+                Fit::Span { at: (x as f32, y as f32), of: (m(SM_CXVIRTUALSCREEN) as f32, m(SM_CYVIRTUALSCREEN) as f32) }
+            }
             _ => Fit::Fill,
         };
         let c = d.GetBackgroundColor()?.0;

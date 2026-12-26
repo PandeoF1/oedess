@@ -6,8 +6,9 @@
 use std::f32::consts::{PI, TAU};
 use std::path::PathBuf;
 
+use oedess_core::calendar::Date;
 use oedess_core::color::Color;
-use oedess_core::config::{Appearance, Config, GlassMode, IconLook, Style};
+use oedess_core::config::{Appearance, Config, Edge, GlassMode, IconLook, Style, Wide};
 use oedess_core::geom::Rect;
 use oedess_core::smbios::MemoryModule;
 use oedess_core::style::{System, Theme};
@@ -25,8 +26,18 @@ use crate::paint::{Env, Painter};
 use crate::ui::{Fades, Input, Ui};
 use crate::views::bar::BarView;
 use crate::views::dock::DockView;
+use crate::views::menu::Space;
 use crate::views::settings::SettingsView;
-use crate::views::{Reveal, menu, panel, settings};
+use crate::views::{Reveal, menu, panel, settings, widgets};
+
+/// Scenes that open one panel under its place in the menu bar.
+const PANELS: [(&str, PanelKind); 5] = [
+    ("volume", PanelKind::Volume),
+    ("control", PanelKind::Control),
+    ("calendar", PanelKind::Calendar),
+    ("network", PanelKind::Network),
+    ("battery", PanelKind::Battery),
+];
 
 struct Args {
     out: PathBuf,
@@ -66,6 +77,13 @@ fn parse(args: &[String]) -> std::result::Result<Args, String> {
             "--scale" => a.scale = number()?,
             "--pointer" => a.pointer = Some(number()?),
             "--wallpaper" => a.wallpaper = Some(v.into()),
+            "--size" => {
+                let (w, h) = v.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?))).ok_or("--size needs WxH")?;
+                a.size = (w, h);
+            }
+            "--edge" => a.config.dock.position = *Edge::ALL.iter().find(|s| s.key() == v).ok_or("unknown edge")?,
+            "--ultrawide" => a.config.bar.ultrawide = *Wide::ALL.iter().find(|s| s.key() == v).ok_or("edges or center")?,
+            "--widgets" => a.config.widgets.enabled = v == "on",
             "--font" => a.config.font = v.clone(),
             "--lang" => a.lang = Lang::pick(v, ""),
             "--style" => a.config.style = *Style::ALL.iter().find(|s| s.key() == v).ok_or("unknown style")?,
@@ -76,6 +94,7 @@ fn parse(args: &[String]) -> std::result::Result<Args, String> {
                     "glass" => Tab::Glass,
                     "dock" => Tab::Dock,
                     "bar" => Tab::Bar,
+                    "widgets" => Tab::Widgets,
                     "general" => Tab::General,
                     _ => Tab::Appearance,
                 }
@@ -102,7 +121,7 @@ fn draw(a: &Args) -> Result<()> {
         Some(path) => image::load(path, (w, h), res, Fit::Fill, [0; 3]),
         None => Ok(wallpaper(res.0, res.1)),
     };
-    p.backdrop = Some(Backdrop::from_image(&p.gfx, &load(res)?, theme.dock.frost)?);
+    let backdrop = Backdrop::from_image(&p.gfx, &load(res)?, theme.dock.frost)?;
     let canvas = p.gfx.texture(w, h, Some(&load((w, h))?.px), true)?;
     let rtv = canvas.rtv.clone().unwrap();
 
@@ -111,6 +130,7 @@ fn draw(a: &Args) -> Result<()> {
     }
     let mut shot = Shot {
         p: &mut p,
+        backdrop: &backdrop,
         rtv: &rtv,
         screen: a.size,
         scale: a.scale,
@@ -124,15 +144,18 @@ fn draw(a: &Args) -> Result<()> {
         "desktop" | "cpu" => Some(Action::Panel(PanelKind::Cpu)),
         "memory" => Some(Action::Panel(PanelKind::Memory)),
         "menu" => Some(Action::Menu(MenuKind::Edit)),
-        _ => None,
+        "window" => Some(Action::Menu(MenuKind::Window)),
+        s => PANELS.iter().find(|p| p.0 == s).map(|p| Action::Panel(p.1)),
     };
-    let under = shot.p.backdrop.as_ref().unwrap().luminance(Rect::new(0.0, 0.0, 1.0, 0.03));
+    let under = backdrop.luminance(Rect::new(0.0, 0.0, 1.0, 0.03));
+    let middle = (a.size.1 * 16.0 / 9.0).min(a.size.0);
     let bar = BarView {
         left: &a.config.bar.left,
         center: &a.config.bar.center,
         right: &a.config.bar.right,
         height: theme.bar_height,
         margin: theme.bar_margin,
+        zone: if a.config.bar.ultrawide == Wide::Center { ((a.size.0 - middle) * 0.5, (a.size.0 + middle) * 0.5) } else { (0.0, a.size.0) },
         backdrop: under,
         open: open.clone(),
     };
@@ -144,18 +167,30 @@ fn draw(a: &Args) -> Result<()> {
     // Dock
     let mut dock = DockView::default();
     dock.sync(&model.dock, true);
-    let size = dock.size(&theme, model.dock.len(), a.size.0);
-    let at = Rect::new((a.size.0 - size.0) * 0.5, a.size.1 - size.1, size.0, size.1);
-    let input = Input { pointer: a.pointer.map(|x| (x * size.0, size.1 - 34.0)), ..Default::default() };
-    shot.settle(at, input, |ui| dock.draw(ui, size, a.size.0, true))?;
+    let top = theme.bar_height + theme.bar_margin;
+    let room = if theme.dock_edge == Edge::Bottom { a.size.0 } else { a.size.1 - top };
+    let size = dock.size(&theme, model.dock.len(), room);
+    let (mx, my) = ((a.size.0 - size.0) * 0.5, top + (a.size.1 - top - size.1) * 0.5);
+    let (at, pointer) = match theme.dock_edge {
+        Edge::Bottom => (Rect::new(mx, a.size.1 - size.1, size.0, size.1), a.pointer.map(|x| (x * size.0, size.1 - 34.0))),
+        Edge::Left => (Rect::new(0.0, my, size.0, size.1), a.pointer.map(|y| (34.0, y * size.1))),
+        Edge::Right => (Rect::new(a.size.0 - size.0, my, size.0, size.1), a.pointer.map(|y| (size.0 - 34.0, y * size.1))),
+    };
+    if a.config.widgets.enabled {
+        let items = &a.config.widgets.items;
+        let s = widgets::size(items);
+        let side = if theme.dock_edge == Edge::Right { theme.icon_size + 2.0 * (theme.dock_pad + theme.dock_margin) } else { 0.0 };
+        let r = Rect::new(a.size.0 - s.0 + crate::views::MARGIN - 18.0 - side, top + 18.0 - crate::views::MARGIN, s.0, s.1);
+        shot.surface(r, Input::default(), |ui| widgets::draw(ui, items, &model))?;
+    }
+    shot.settle(at, Input { pointer, ..Default::default() }, |ui| dock.draw(ui, size, room, true))?;
 
     // Popups
     let popup = |shot: &mut Shot, kind: PanelKind, x: f32| -> Result<f32> {
         let s = panel::size(kind, &model);
-        let x = x.min(a.size.0 - s.0 + crate::views::MARGIN - 10.0);
+        let x = x.min(a.size.0 - s.0 + 2.0 * crate::views::MARGIN - 8.0);
         let r = Rect::new(x - crate::views::MARGIN, below - crate::views::MARGIN, s.0, s.1);
-        let input = Input { pointer: Some((90.0, 90.0)), ..Default::default() };
-        shot.surface(r, input, |ui| panel::draw(ui, &mut Reveal::done(), s, kind, &model))?;
+        shot.settle(r, Input::default(), |ui| panel::draw(ui, &mut Reveal::done(), s, kind, &model))?;
         Ok(x)
     };
     match a.scene.as_str() {
@@ -163,12 +198,28 @@ fn draw(a: &Args) -> Result<()> {
             let x = popup(&mut shot, PanelKind::Cpu, anchor(&Action::Panel(PanelKind::Cpu)))?;
             popup(&mut shot, PanelKind::Memory, x - 312.0 - 28.0 - 12.0)?;
         }
-        "cpu" => drop(popup(&mut shot, PanelKind::Cpu, anchor(&Action::Panel(PanelKind::Cpu)))?),
-        "memory" => drop(popup(&mut shot, PanelKind::Memory, anchor(&Action::Panel(PanelKind::Memory)))?),
-        "volume" => drop(popup(&mut shot, PanelKind::Volume, anchor(&Action::Panel(PanelKind::Volume)))?),
-        "menu" => {
-            let entries = menu::entries(MenuKind::Edit, a.lang);
-            let x = anchor(&Action::Menu(MenuKind::Edit));
+        "cpu" => {
+            popup(&mut shot, PanelKind::Cpu, anchor(&Action::Panel(PanelKind::Cpu)))?;
+        }
+        "memory" => {
+            popup(&mut shot, PanelKind::Memory, anchor(&Action::Panel(PanelKind::Memory)))?;
+        }
+        s if PANELS.iter().any(|p| p.0 == s) => {
+            let kind = PANELS.iter().find(|p| p.0 == s).unwrap().1;
+            {
+                popup(&mut shot, kind, anchor(&Action::Panel(kind)))?;
+            }
+        }
+        s @ ("launcher" | "about") => {
+            let kind = if s == "about" { PanelKind::About } else { PanelKind::Launcher };
+            let s = panel::size(kind, &model);
+            let r = Rect::new((a.size.0 - s.0) * 0.5, (a.size.1 - s.1) * 0.42, s.0, s.1);
+            shot.settle(r, Input::default(), |ui| panel::draw(ui, &mut Reveal::done(), s, kind, &model))?;
+        }
+        "menu" | "window" => {
+            let kind = if a.scene == "menu" { MenuKind::Edit } else { MenuKind::Window };
+            let entries = menu::entries(kind, a.lang, Space { wide: a.size.0 > 2.0 * a.size.1, screens: 2 });
+            let x = anchor(&Action::Menu(kind));
             let mut s = (0.0, 0.0);
             shot.surface(Rect::new(0.0, 0.0, 1.0, 1.0), Input::default(), |ui| s = menu::size(&mut ui.d, &entries, a.lang))?;
             let r = Rect::new(x - crate::views::MARGIN, below - crate::views::MARGIN, s.0, s.1);
@@ -190,6 +241,7 @@ fn draw(a: &Args) -> Result<()> {
 
 struct Shot<'a> {
     p: &'a mut Painter,
+    backdrop: &'a Backdrop,
     rtv: &'a ID3D11RenderTargetView,
     screen: (f32, f32),
     scale: f32,
@@ -220,7 +272,16 @@ impl Shot<'_> {
     fn frame(&mut self, r: Rect, input: &Input, dt: f32, fades: &mut Fades, view: impl FnMut(&mut Ui)) -> Result<Vec<crate::ui::Node>> {
         let rtv = self.rtv.clone();
         let target = Target { rtv: &rtv, ..self.target(r) };
-        let env = Env { theme: self.theme, lang: self.lang, input, fades, dt, still: false, picture: if self.solid { 0.0 } else { 1.0 } };
+        let env = Env {
+            backdrop: Some(self.backdrop),
+            theme: self.theme,
+            lang: self.lang,
+            input,
+            fades,
+            dt,
+            still: false,
+            picture: if self.solid { 0.0 } else { 1.0 },
+        };
         Ok(self.p.paint(&target, env, view)?.nodes)
     }
 
@@ -232,7 +293,16 @@ impl Shot<'_> {
         let rtv = scratch.rtv.clone().unwrap();
         for _ in 0..60 {
             let target = Target { rtv: &rtv, origin: (0.0, 0.0), ..self.target(r) };
-            let env = Env { theme: self.theme, lang: self.lang, input: &input, fades: &mut fades, dt: 0.05, still: false, picture: 1.0 };
+            let env = Env {
+                backdrop: Some(self.backdrop),
+                theme: self.theme,
+                lang: self.lang,
+                input: &input,
+                fades: &mut fades,
+                dt: 0.05,
+                still: false,
+                picture: 1.0,
+            };
             if !self.p.paint(&target, env, &mut view)?.moving {
                 break;
             }
@@ -291,6 +361,7 @@ fn demo(p: &mut Painter) -> Result<Model> {
             Target { rtv: &rtv, size: (SIDE as f32, SIDE as f32), origin: (0.0, 0.0), scale: 1.0, clear: true, backdrop: [0.0; 4] };
         let theme = Theme::resolve(&Config::default(), &System::default());
         let env = Env {
+            backdrop: None,
             theme: &theme,
             lang: Lang::Fr,
             input: &Input::default(),
@@ -343,6 +414,42 @@ fn demo(p: &mut Painter) -> Result<Model> {
         stats.mem.push(0.150 + 0.018 * (t * 0.12).sin());
     }
     stats.cpu.push(0.11);
+    let mut traffic = oedess_core::history::History::default();
+    for i in 0..SAMPLES {
+        traffic.push(1e5 + 4.6e6 * ((i as f32 * 0.21).sin() * (i as f32 * 0.57).cos()).abs());
+    }
+    let names = [
+        "Agenda",
+        "Calculatrice",
+        "Carnet",
+        "Courrier",
+        "Dessin",
+        "Explorateur",
+        "Horloge",
+        "Journal",
+        "Lecteur",
+        "Messages",
+        "Météo",
+        "Musique",
+        "Navigateur",
+        "Notes",
+        "Paramètres",
+        "Photos",
+        "Podcasts",
+        "Studio",
+        "Tableur",
+        "Terminal",
+        "Traduction",
+        "Visio",
+    ];
+    let programs: Vec<Program> =
+        names.iter().map(|n| Program { name: (*n).into(), target: (*n).into(), folded: n.to_lowercase() }).collect();
+    let apps = dock.len();
+    let program_icons = programs.iter().enumerate().filter_map(|(i, p)| Some((p.target.clone(), dock[i % apps].icon?))).collect();
+    let mut launcher = dock[0].clone();
+    (launcher.key, launcher.name, launcher.icon) = ("launcher".into(), "Lanceur".into(), None);
+    (launcher.kind, launcher.pinned, launcher.running, launcher.active) = (ItemKind::Launcher, true, false, false);
+    dock.insert(0, launcher);
     dock.push(DockItem {
         key: "trash".into(),
         name: "Corbeille".into(),
@@ -357,15 +464,58 @@ fn demo(p: &mut Painter) -> Result<Model> {
         bar: Bar {
             app: "Terminal".into(),
             has_window: true,
+            menus: Vec::new(),
             date: "sam. 26 déc.".into(),
             time: "21:26".into(),
             link: Link::Wifi(3),
-            battery: Some(Battery { level: 0.82, charging: false }),
+            battery: Some(Battery { level: 0.82, charging: false, plugged: false, left: Some(312), saver: false }),
             sound: Some(Sound { level: 0.6, muted: false }),
             input: "FR".into(),
             tray: Vec::new(),
         },
         stats,
+        control: Control {
+            wifi: Some(true),
+            bluetooth: Some(false),
+            brightness: Some(0.72),
+            media: Some(Media { title: "Clair de lune".into(), artist: "Claude Debussy".into(), playing: true }),
+        },
+        connection: Connection {
+            name: "Atelier".into(),
+            adapter: "Wi-Fi 7 BE200 320MHz".into(),
+            address: "192.168.1.24".into(),
+            down: 4.2e6,
+            up: 3.4e5,
+            networks: [
+                ("Atelier", 3, true, true),
+                ("Atelier invités", 3, true, false),
+                ("Studio 4", 2, true, false),
+                ("Gare", 1, false, false),
+            ]
+            .map(|(n, bars, secured, on)| Network { name: n.into(), bars, secured, connected: on, known: on })
+            .to_vec(),
+            denied: false,
+            wireless: true,
+        },
+        traffic,
+        calendar: Calendar {
+            today: Date::new(2026, 12, 26),
+            shown: Date::new(2026, 12, 26),
+            first: 0,
+            long: "samedi 26 décembre".into(),
+            title: "décembre 2026".into(),
+            days: ["lun", "mar", "mer", "jeu", "ven", "sam", "dim"].map(String::from).to_vec(),
+        },
+        launcher: Launcher { found: (0..programs.len()).collect(), programs, icons: program_icons, loaded: true, ..Default::default() },
+        about: About {
+            computer: "ATELIER".into(),
+            windows: "Windows 11 Professionnel 25H2".into(),
+            graphics: "GeForce RTX 5070".into(),
+            screens: "3440 × 1440 · 2560 × 1440".into(),
+            uptime: 312,
+            disk: (412 << 30, 953 << 30),
+        },
+        dark: true,
         autostart: true,
         config_error: None,
     })

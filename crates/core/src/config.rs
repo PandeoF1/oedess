@@ -36,6 +36,24 @@ choice!(
 );
 choice!(IconLook { Tile = "tile", Natural = "natural", Mono = "mono", Tinted = "tinted" });
 choice!(Visibility { Always = "always", Overlay = "overlay", AutoHide = "auto-hide" });
+choice!(
+    /// Side of the screen the dock is attached to.
+    Edge { Bottom = "bottom", Left = "left", Right = "right" }
+);
+choice!(
+    /// On which monitors something is shown.
+    Screens { All = "all", Primary = "primary" }
+);
+choice!(
+    /// Where the menu bar puts its ends on a very wide screen.
+    Wide {
+        /// In the corners.
+        Edges = "edges",
+        /// Above the middle of the screen, where one actually looks.
+        Center = "center",
+    }
+);
+choice!(Widget { Clock = "clock", Calendar = "calendar", System = "system" });
 choice!(Motion { Auto = "auto", Full = "full", Reduced = "reduced" });
 choice!(
     /// Pieces of the menu bar.
@@ -59,6 +77,7 @@ pub struct Config {
     pub motion: MotionCfg,
     pub dock: Dock,
     pub bar: Bar,
+    pub widgets: Widgets,
     pub monitor: Monitor,
 }
 
@@ -87,6 +106,10 @@ pub struct Dock {
     pub magnification: Option<f32>,
     pub icons: Option<IconLook>,
     pub visibility: Visibility,
+    pub position: Edge,
+    pub screens: Screens,
+    /// An icon that opens the launcher.
+    pub launcher: bool,
     pub labels: bool,
     pub trash: bool,
     /// Executables, shortcuts or `shell:AppsFolder\...` ids. Empty = import the Windows taskbar pins.
@@ -98,6 +121,10 @@ pub struct Dock {
 pub struct Bar {
     pub enabled: bool,
     pub hide_taskbar: bool,
+    pub screens: Screens,
+    pub ultrawide: Wide,
+    /// Show the real menus of applications that have some.
+    pub app_menus: bool,
     pub height: Option<f32>,
     /// Windows date pattern, for example `ddd d MMM`. Empty hides the date.
     pub date: String,
@@ -106,6 +133,14 @@ pub struct Bar {
     pub left: Vec<Module>,
     pub center: Vec<Module>,
     pub right: Vec<Module>,
+}
+
+/// Cards on the desktop, below every window.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Widgets {
+    pub enabled: bool,
+    pub items: Vec<Widget>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -127,6 +162,7 @@ impl Default for Config {
             motion: MotionCfg::default(),
             dock: Dock::default(),
             bar: Bar::default(),
+            widgets: Widgets::default(),
             monitor: Monitor::default(),
         }
     }
@@ -152,6 +188,9 @@ impl Default for Dock {
             magnification: None,
             icons: None,
             visibility: Visibility::Always,
+            position: Edge::Bottom,
+            screens: Screens::All,
+            launcher: true,
             labels: true,
             trash: true,
             pinned: Vec::new(),
@@ -165,6 +204,9 @@ impl Default for Bar {
         Self {
             enabled: true,
             hide_taskbar: true,
+            screens: Screens::All,
+            ultrawide: Wide::Edges,
+            app_menus: true,
             height: None,
             date: "ddd d MMM".into(),
             time: "HH:mm".into(),
@@ -172,6 +214,12 @@ impl Default for Bar {
             center: vec![],
             right: vec![Tray, Memory, Cpu, Volume, Network, Battery, Input, Search, Control, Clock],
         }
+    }
+}
+
+impl Default for Widgets {
+    fn default() -> Self {
+        Self { enabled: false, items: Widget::ALL.to_vec() }
     }
 }
 
@@ -275,5 +323,14 @@ mod tests {
     fn the_shipped_example_parses_and_equals_the_defaults() {
         let c = Config::parse(include_str!("../../../config.example.toml")).unwrap();
         assert_eq!(c, Config::default());
+    }
+
+    #[test]
+    fn files_from_the_first_version_can_still_be_edited() {
+        // They know nothing of the sections that came later.
+        let old = "style = \"onde\"\n\n[dock]\nlabels = false\n";
+        let new = edit(old, "widgets.enabled", Some(true.into())).and_then(|s| edit(&s, "dock.position", Some("left".into()))).unwrap();
+        let c = Config::parse(&new).unwrap();
+        assert!(c.widgets.enabled && !c.dock.labels && c.dock.position == Edge::Left && c.bar.screens == Screens::All);
     }
 }
