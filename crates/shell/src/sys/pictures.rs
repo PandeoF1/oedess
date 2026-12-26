@@ -1,9 +1,11 @@
 //! Icons and wallpapers are read away from the interface: the shell may take its time to answer, a frame may not.
 
+use std::collections::VecDeque;
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::process::{ChildStdin, Command, Stdio};
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Condvar, Mutex};
 
 use windows::Win32::Foundation::{HWND, LPARAM, SIZE, WPARAM};
 use windows::Win32::Graphics::Gdi::*;
@@ -75,7 +77,7 @@ impl Loader {
         if shell.is_empty() {
             return;
         }
-        let lines: String = shell.iter().map(line).collect();
+        let lines: String = shell.iter().map(line).chain(["\n".into()]).collect();
         // The clerk may have been killed, or taken down by what it loaded: a second one gets a chance.
         for _ in 0..2 {
             if self.clerk.is_none() {
@@ -154,16 +156,76 @@ fn perform(j: Job) -> Option<Done> {
     }
 }
 
-/// The second process: answers each line it reads, and ends when nobody is left to ask.
-pub fn clerk() {
-    let mut out = std::io::stdout().lock();
-    for l in std::io::stdin().lines().map_while(Result::ok) {
-        if let Some(d) = job(&l).and_then(perform)
-            && send(&mut out, &d).is_err()
-        {
-            break;
+/// What the second process has left to do.
+#[derive(Default)]
+struct Pile {
+    batches: Vec<VecDeque<Job>>,
+    over: bool,
+}
+
+impl Pile {
+    /// One line of the conversation. An empty one ends a batch.
+    fn add(&mut self, line: &str) {
+        if line.is_empty() {
+            self.batches.push(VecDeque::new());
+        } else if let Some(j) = job(line) {
+            if self.batches.is_empty() {
+                self.batches.push(VecDeque::new());
+            }
+            self.batches.last_mut().unwrap().push_back(j);
         }
     }
+
+    /// The latest batch goes first: it is what is on the screen now.
+    fn next(&mut self) -> Option<Job> {
+        self.batches.iter_mut().rev().find_map(VecDeque::pop_front)
+    }
+
+    /// Nobody asks any more. The launcher has closed: its pictures are of no use, those of the dock are.
+    fn close(&mut self) {
+        self.over = true;
+        self.batches.iter_mut().for_each(|b| b.retain(|j| matches!(j, Job::Icon { .. })));
+    }
+}
+
+/// The second process: answers what it reads, and ends when nobody is left to ask.
+pub fn clerk() {
+    let pile = (Mutex::new(Pile::default()), Condvar::new());
+    let work = || {
+        let com = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok();
+        let mut p = pile.0.lock().unwrap();
+        loop {
+            if let Some(j) = p.next() {
+                drop(p);
+                if let Some(d) = perform(j)
+                    && send(&mut std::io::stdout().lock(), &d).is_err()
+                {
+                    // oedess is gone.
+                    std::process::exit(0);
+                }
+                p = pile.0.lock().unwrap();
+            } else if p.over {
+                break;
+            } else {
+                p = pile.1.wait(p).unwrap();
+            }
+        }
+        drop(p);
+        if com {
+            unsafe { CoUninitialize() };
+        }
+    };
+    std::thread::scope(|s| {
+        for _ in 0..std::thread::available_parallelism().map_or(2, |n| n.get().clamp(2, 4)) {
+            s.spawn(work);
+        }
+        for l in std::io::stdin().lines().map_while(Result::ok) {
+            pile.0.lock().unwrap().add(&l);
+            pile.1.notify_one();
+        }
+        pile.0.lock().unwrap().close();
+        pile.1.notify_all();
+    });
 }
 
 // Neither names nor paths can hold a tab or a line break on Windows.
@@ -424,5 +486,16 @@ mod tests {
         assert!(same(Job::Programs) && same(Job::ProgramIcon("a b".into())));
         assert!(same(Job::Icon { key: "k".into(), target: "c:\\x y.exe".into() }));
         assert!(job("format\tc:").is_none());
+    }
+
+    #[test]
+    fn the_latest_request_is_served_first_and_in_order() {
+        let mut p = Pile::default();
+        ["program\ta", "icon\tk\tb", "", "program\tc", "program\td", ""].iter().for_each(|l| p.add(l));
+        let name = |j: Option<Job>| j.map(|j| line(&j).trim_end().rsplit('\t').next().unwrap().to_owned());
+        assert_eq!(name(p.next()).as_deref(), Some("c"));
+        assert_eq!(name(p.next()).as_deref(), Some("d"));
+        p.close();
+        assert_eq!((name(p.next()).as_deref(), name(p.next())), (Some("b"), None));
     }
 }
