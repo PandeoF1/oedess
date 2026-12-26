@@ -84,10 +84,14 @@ Mesuré par `tools/smoke.ps1` en CI : Windows Server 2025, machines virtuelles E
 
 | | Processeur (un cœur) | Mémoire privée |
 | --- | --- | --- |
-| Au repos, au lancement | 0,18 à 0,23 % | 17 à 19 Mo |
-| Au repos, après avoir ouvert panneaux, menus et réglages | 0,19 à 0,26 % | 20 à 23 Mo |
-| Mode `live`, bureau immobile | 0,55 à 0,61 % | 21 à 24 Mo |
-| Gardien de la barre des tâches | en attente | 1,3 Mo |
+| Au repos, au lancement | 0,13 à 0,16 % | 17 Mo |
+| Au repos, après avoir ouvert tous les panneaux, le lanceur et les réglages | 0,18 % | 21 Mo |
+| Au repos, deux écrans (simulés) | 0,20 à 0,27 % | 15 à 19 Mo |
+| Mode `live`, bureau immobile | 0,45 % | 25 Mo |
+| Gardien de la barre des tâches | en attente | 1,0 à 1,3 Mo |
+
+Les icônes et la liste des programmes sont lues par un second processus qui disparaît quelques secondes plus tard, avec les
+extensions de l'Explorateur que Windows y charge. Ouvrir le lanceur laissait 16 Mo derrière lui sans cette précaution.
 
 Cette machine n'a pas de carte graphique : le processeur y dessine tout. Avec un vrai GPU, le processeur travaille moins,
 mais le pilote graphique ajoute sa propre mémoire au processus. La charge GPU n'a pas été mesurée.
