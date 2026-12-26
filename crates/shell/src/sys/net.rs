@@ -114,7 +114,7 @@ pub fn power() -> Power {
     }
     let none = s.BatteryFlag & 128 != 0 || s.BatteryFlag == 255 || s.BatteryLifePercent > 100;
     Power {
-        battery: (!none).then(|| Battery { level: s.BatteryLifePercent as f32 / 100.0, charging: s.BatteryFlag & 8 != 0 }),
+        battery: (!none).then_some(Battery { level: s.BatteryLifePercent as f32 / 100.0, charging: s.BatteryFlag & 8 != 0 }),
         saver: s.SystemStatusFlag == 1,
     }
 }

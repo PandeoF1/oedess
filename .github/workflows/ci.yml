@@ -25,11 +25,10 @@ jobs:
             ~/.cargo/registry
             target
           key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
-      - name: Lint
+      - name: Toolchain
         run: |
           rustup update stable --no-self-update
           rustup default stable
-          cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Test
         run: cargo test --workspace --locked
       - name: Build
@@ -49,3 +48,6 @@ jobs:
           path: |
             target/release/oedess.exe
             config.example.toml
+      - name: Lint
+        if: always()
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
