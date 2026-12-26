@@ -5,7 +5,7 @@ use oedess_core::text::Lang;
 use windows::core::Result;
 
 use crate::gfx::atlas::Atlas;
-use crate::gfx::draw::{Draw, Target};
+use crate::gfx::draw::{Draw, Pane, Target};
 use crate::gfx::icons::Icons;
 use crate::gfx::{Backdrop, Gfx};
 use crate::ui::{Fades, Input, Node, Ui};
@@ -27,6 +27,15 @@ pub struct Env<'a> {
     pub picture: f32,
 }
 
+pub struct Frame {
+    /// What can be interacted with.
+    pub nodes: Vec<Node>,
+    /// Where the system has to blur what is behind the window.
+    pub panes: Vec<Pane>,
+    /// Another frame is wanted.
+    pub moving: bool,
+}
+
 impl Painter {
     pub fn new(font: &str, text_scale: f32) -> Result<Self> {
         let gfx = Gfx::new()?;
@@ -34,8 +43,8 @@ impl Painter {
         Ok(Self { gfx, atlas, icons: Icons::default(), backdrop: None })
     }
 
-    /// Runs `view` and draws the result. Returns what can be interacted with, and whether another frame is wanted.
-    pub fn paint(&mut self, target: &Target, env: Env, mut view: impl FnMut(&mut Ui)) -> Result<(Vec<Node>, bool)> {
+    /// Runs `view` and draws the result.
+    pub fn paint(&mut self, target: &Target, env: Env, mut view: impl FnMut(&mut Ui)) -> Result<Frame> {
         let Env { theme, lang, input, fades, mut dt, still, picture } = env;
         let mut moving = false;
         // The atlas may fill up halfway through a frame; what was laid out before that points to erased glyphs. Start over
@@ -47,10 +56,11 @@ impl Painter {
             let mut ui = Ui { d: draw, t: theme, lang, input, fades, nodes: Vec::new(), dt, still, moving: false, picture };
             view(&mut ui);
             moving |= ui.moving;
-            let Ui { d, nodes, .. } = ui;
+            let Ui { mut d, nodes, .. } = ui;
             if d.atlas.generation == generation || attempt == 1 {
+                let panes = std::mem::take(&mut d.panes);
                 d.finish(target, self.backdrop.as_ref())?;
-                return Ok((nodes, moving));
+                return Ok(Frame { nodes, panes, moving });
             }
             dt = 0.0;
         }

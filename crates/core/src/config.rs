@@ -211,11 +211,8 @@ pub fn edit(src: &str, path: &str, value: Option<Value>) -> Result<String, Strin
     };
     let mut table: &mut Table = doc.as_table_mut();
     for p in parents.into_iter().flat_map(|p| p.split('.')) {
-        table = table
-            .entry(p)
-            .or_insert_with(|| Item::Table(Table::new()))
-            .as_table_mut()
-            .ok_or_else(|| format!("`{p}` is not a table"))?;
+        table =
+            table.entry(p).or_insert_with(|| Item::Table(Table::new())).as_table_mut().ok_or_else(|| format!("`{p}` is not a table"))?;
     }
     match (value, table.get_mut(key)) {
         (Some(v), Some(Item::Value(old))) => {

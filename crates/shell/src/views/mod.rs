@@ -15,21 +15,26 @@ use crate::ui::Ui;
 /// Room around a floating pane for its shadow.
 pub const MARGIN: f32 = 32.0;
 
-/// The opening motion shared by every popup: it drops a few pixels into place while fading in.
-pub struct Reveal(Spring);
+/// The opening motion shared by every popup: it slides a few pixels into place while fading in.
+pub struct Reveal(Spring, f32);
 
 impl Default for Reveal {
     fn default() -> Self {
         let mut s = Spring::new(0.0, 0.26, 0.86);
         s.target = 1.0;
-        Self(s)
+        Self(s, -12.0)
     }
 }
 
 impl Reveal {
     /// Skips the motion.
     pub fn done() -> Self {
-        Self(Spring::new(1.0, 0.26, 0.86))
+        Self(Spring::new(1.0, 0.26, 0.86), 0.0)
+    }
+
+    /// For what opens above the dock.
+    pub fn rising() -> Self {
+        Self(Self::default().0, 12.0)
     }
 
     pub fn close(&mut self) {
@@ -50,7 +55,7 @@ impl Reveal {
         ui.moving |= self.0.step(ui.dt);
         let k = self.0.value;
         ui.d.opacity = (k * 1.4).clamp(0.0, 1.0);
-        ui.d.offset = (0.0, (k - 1.0) * 12.0);
+        ui.d.offset = (0.0, (1.0 - k) * self.1);
         let t = ui.t;
         ui.d.glass(GlassSpec {
             rect: r,

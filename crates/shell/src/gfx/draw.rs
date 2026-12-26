@@ -6,11 +6,11 @@ use oedess_core::style::Optics;
 use windows::Win32::Graphics::Direct3D11::ID3D11RenderTargetView;
 use windows::core::Result;
 
+use super::Backdrop;
 use super::atlas::{Atlas, TextStyle};
 use super::device::{Gfx, Pass};
 use super::glyphs::Glyph;
 use super::icons::{IconId, Icons};
-use super::Backdrop;
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -29,6 +29,13 @@ const SHADOW: f32 = 2.0;
 const TEXT: f32 = 3.0;
 const ICON: f32 = 4.0;
 const GLASS: f32 = 5.0;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pane {
+    pub rect: [f32; 4],
+    pub radius: f32,
+    pub opacity: f32,
+}
 
 pub struct Target<'a> {
     pub rtv: &'a ID3D11RenderTargetView,
@@ -84,6 +91,8 @@ pub struct Draw<'a> {
     pub scale: f32,
     insts: Vec<Inst>,
     runs: Vec<(Pass, u32)>,
+    /// Glass bodies whose background is left to the system: rectangle and radius in pixels, and how visible it must be.
+    pub panes: Vec<Pane>,
     /// Multiplies the opacity of everything that follows.
     pub opacity: f32,
     pub offset: (f32, f32),
@@ -91,7 +100,17 @@ pub struct Draw<'a> {
 
 impl<'a> Draw<'a> {
     pub fn new(gfx: &'a Gfx, atlas: &'a mut Atlas, icons: &'a Icons, scale: f32) -> Self {
-        Self { gfx, atlas, icons, scale, insts: Vec::with_capacity(128), runs: Vec::new(), opacity: 1.0, offset: (0.0, 0.0) }
+        Self {
+            gfx,
+            atlas,
+            icons,
+            scale,
+            insts: Vec::with_capacity(128),
+            runs: Vec::new(),
+            panes: Vec::new(),
+            opacity: 1.0,
+            offset: (0.0, 0.0),
+        }
     }
 
     fn px(&self, r: Rect) -> [f32; 4] {
@@ -171,6 +190,11 @@ impl<'a> Draw<'a> {
             self.shadow(g.rect, g.second, g.radius, 1.2, 0.0, g.reach, Color::BLACK.alpha(g.shadow * 0.55 * g.opacity));
         }
         let o = g.optics;
+        if g.picture < 1.0 && o.tint.a < 1.0 {
+            for r in std::iter::once(g.rect).chain(g.second) {
+                self.panes.push(Pane { rect: self.px(r), radius: g.radius * s, opacity: (1.0 - g.picture) * g.opacity * self.opacity });
+            }
+        }
         let i = Inst {
             rect: self.px(g.rect),
             aux: g.second.map_or([0.0; 4], |b| self.px(b)),
@@ -246,12 +270,7 @@ impl<'a> Draw<'a> {
     }
 
     pub fn finish(self, target: &Target, backdrop: Option<&Backdrop>) -> Result<()> {
-        let views = [
-            backdrop.map(|b| b.sharp.srv.clone()),
-            backdrop.map(|b| b.soft.srv.clone()),
-            Some(self.atlas.srv()),
-            self.icons.srv(),
-        ];
+        let views = [backdrop.map(|b| b.sharp.srv.clone()), backdrop.map(|b| b.soft.srv.clone()), Some(self.atlas.srv()), self.icons.srv()];
         self.gfx.submit(target, &self.insts, &self.runs, views)
     }
 }

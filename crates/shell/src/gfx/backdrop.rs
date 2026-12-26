@@ -23,7 +23,7 @@ pub struct Backdrop {
 
 impl Backdrop {
     pub fn resolution(screen: (u32, u32)) -> (u32, u32) {
-        let w = screen.0.min(MAX_WIDTH).max(1);
+        let w = screen.0.clamp(1, MAX_WIDTH);
         (w, (screen.1 * w / screen.0.max(1)).max(1))
     }
 

@@ -17,12 +17,7 @@ impl Color {
     }
 
     pub const fn hex(v: u32) -> Self {
-        Self::rgba(
-            ((v >> 16) & 0xff) as f32 / 255.0,
-            ((v >> 8) & 0xff) as f32 / 255.0,
-            (v & 0xff) as f32 / 255.0,
-            1.0,
-        )
+        Self::rgba(((v >> 16) & 0xff) as f32 / 255.0, ((v >> 8) & 0xff) as f32 / 255.0, (v & 0xff) as f32 / 255.0, 1.0)
     }
 
     /// Parses `#rgb`, `#rrggbb` or `#rrggbbaa`.
@@ -35,7 +30,7 @@ impl Color {
         match h.len() {
             3 => {
                 let (r, g, b) = (v >> 8 & 0xf, v >> 4 & 0xf, v & 0xf);
-                Some(Self::hex(r * 0x11 << 16 | g * 0x11 << 8 | b * 0x11))
+                Some(Self::hex((r * 0x11) << 16 | (g * 0x11) << 8 | (b * 0x11)))
             }
             6 => Some(Self::hex(v)),
             8 => Some(Self::hex(v >> 8).alpha((v & 0xff) as f32 / 255.0)),

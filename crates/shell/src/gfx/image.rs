@@ -36,8 +36,7 @@ fn factory() -> Result<IWICImagingFactory> {
 pub fn load(path: &Path, screen: (u32, u32), (w, h): (u32, u32), fit: Fit, background: [u8; 3]) -> Result<Image> {
     unsafe {
         let f = factory()?;
-        let decoder =
-            f.CreateDecoderFromFilename(&HSTRING::from(path), None, GENERIC_READ, WICDecodeMetadataCacheOnDemand)?;
+        let decoder = f.CreateDecoderFromFilename(&HSTRING::from(path), None, GENERIC_READ, WICDecodeMetadataCacheOnDemand)?;
         let frame = decoder.GetFrame(0)?;
         let (mut iw, mut ih) = (0, 0);
         frame.GetSize(&mut iw, &mut ih)?;
@@ -79,7 +78,7 @@ fn place(img: (f32, f32), screen: (f32, f32), out: (f32, f32), fit: Fit) -> ([i3
     };
     // Per axis: what part of the picture is visible, and where it lands.
     let axis = |i: f32, s: f32, k: f32, o: f32| {
-        let shown = (s / k).min(i).max(1.0);
+        let shown = (s / k).round().min(i).max(1.0);
         let size = (shown * k / s * o).round().clamp(1.0, o);
         (((i - shown) * 0.5) as i32, shown as i32, ((o - size) * 0.5) as i32, size as i32)
     };

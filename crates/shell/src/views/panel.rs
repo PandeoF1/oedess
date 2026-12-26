@@ -161,13 +161,8 @@ fn memory(ui: &mut Ui, a: Rect, m: &Model) {
     let title = ui.tr(S::Memory);
     let of = if l == Lang::Fr { "sur" } else { "of" };
     let kind = s.modules.first().map_or("", |m| m.kind);
-    let h = Hero {
-        glyph: Glyph::Memory,
-        title,
-        detail: kind,
-        value: value.to_owned(),
-        unit: format!("{unit} {of} {}", bytes(s.mem_total, l)),
-    };
+    let h =
+        Hero { glyph: Glyph::Memory, title, detail: kind, value: value.to_owned(), unit: format!("{unit} {of} {}", bytes(s.mem_total, l)) };
     let y = hero(ui, a, h, s.mem.iter());
     let y = processes(ui, a, y + GAP, &s.by_memory, |p| bytes(p.memory, l));
     if s.modules.is_empty() {
@@ -204,7 +199,13 @@ fn volume(ui: &mut Ui, a: Rect, m: &Model) {
     ui.d.text(&v, BODY, Rect::new(a.x, a.y, a.w - 2.0, 20.0), Align::Right, t.text_dim);
     let mute = ui.tr(S::Mute);
     ui.icon_button(id("mute"), Rect::new(a.x - 4.0, a.y + 28.0, 32.0, 32.0), speaker(m), 19.0, mute, Action::ToggleMute);
-    ui.slider(id("volume"), Rect::new(a.x + 38.0, a.y + 30.0, a.w - 44.0, 28.0), title, Range { value: sound.level, min: 0.0, max: 1.0 }, Action::Volume);
+    ui.slider(
+        id("volume"),
+        Rect::new(a.x + 38.0, a.y + 30.0, a.w - 44.0, 28.0),
+        title,
+        Range { value: sound.level, min: 0.0, max: 1.0 },
+        Action::Volume,
+    );
     let r = Rect::new(a.x - 6.0, a.y + 68.0, a.w + 12.0, 28.0);
     let s = ui.tr(S::SoundSettings);
     let nid = id("sound-settings");
@@ -225,8 +226,14 @@ fn tray(ui: &mut Ui, a: Rect, m: &Model) {
         let r = Rect::new(a.x + (i % TRAY_COLS) as f32 * TRAY_CELL, a.y + (i / TRAY_COLS) as f32 * TRAY_CELL, TRAY_CELL, TRAY_CELL);
         let nid = id(("tray", i));
         let touch = ui.node(Node {
-            id: nid, rect: r, role: Role::Button, label: t.tip.clone(), action: Some(Action::TrayClick(i, false)),
-            alt: Some(Action::TrayClick(i, true)), checked: None, range: None,
+            id: nid,
+            rect: r,
+            role: Role::Button,
+            label: t.tip.clone(),
+            action: Some(Action::TrayClick(i, false)),
+            alt: Some(Action::TrayClick(i, true)),
+            checked: None,
+            range: None,
         });
         ui.wash(r.inset(2.0), 11.0, touch, ui.t.text);
         let ic = r.inset((TRAY_CELL - 20.0) * 0.5);

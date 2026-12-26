@@ -111,17 +111,14 @@ impl BarView<'_> {
     }
 
     fn measure(&self, ui: &mut Ui, k: Module, m: &Model) -> Vec<Piece> {
-        let mut one = |width: f32| vec![Piece { what: What::Module(k), width: width + 2.0 * PAD }];
+        let one = |width: f32| vec![Piece { what: What::Module(k), width: width + 2.0 * PAD }];
         match k {
             Module::Logo => one(18.0),
             Module::App => one(ui.d.measure(&m.bar.app, STRONG, 220.0).ceil()),
             Module::Menus if !m.bar.has_window => vec![],
             Module::Menus => MENUS
                 .iter()
-                .map(|&(kind, s)| Piece {
-                    what: What::Menu(kind, s),
-                    width: ui.d.measure(s.get(ui.lang), BODY, 200.0).ceil() + 2.0 * PAD,
-                })
+                .map(|&(kind, s)| Piece { what: What::Menu(kind, s), width: ui.d.measure(s.get(ui.lang), BODY, 200.0).ceil() + 2.0 * PAD })
                 .collect(),
             Module::Tray => one(GLYPH - 2.0),
             Module::Cpu | Module::Memory => one(GLYPH + 5.0 + SPARK_W),

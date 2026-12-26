@@ -321,9 +321,17 @@ impl DockView {
                 ItemKind::App => (Action::Activate(s.item.key.clone()), Action::DockMenu(s.item.key.clone())),
                 ItemKind::Trash => (Action::OpenTrash, Action::DockMenu(s.item.key.clone())),
             };
-            let label = if s.item.running { format!("{}, {}", s.item.name, ui.tr(S::Running)) } else { s.item.name.clone() };
+            let app = s.item.kind == ItemKind::App;
+            let label = if app && s.item.running { format!("{}, {}", s.item.name, ui.tr(S::Running)) } else { s.item.name.clone() };
             let touch = ui.node(Node {
-                id: nid, rect: cell, role: Role::Button, label, action: Some(action), alt: Some(alt), checked: None, range: None,
+                id: nid,
+                rect: cell,
+                role: Role::Button,
+                label,
+                action: Some(action),
+                alt: Some(alt),
+                checked: None,
+                range: None,
             });
             if hit == Some(ci) && dragged.is_none() {
                 hovered = Some((s.item.key.clone(), s.item.name.clone(), cx, rect.y));
@@ -332,7 +340,7 @@ impl DockView {
             ui.d.opacity = s.presence.value.clamp(0.0, 1.0);
             let r = if touch.press && dragged.is_none() { rect.inset(size * 0.025) } else { rect };
             draw_icon(ui, &s.item, r);
-            if s.active.value > 0.01 {
+            if app && s.active.value > 0.01 {
                 let iw = t.indicator * if s.item.active { 1.0 } else { 4.0 / t.indicator.max(4.0) };
                 let k = s.active.value;
                 let y = base - t.dock_pad * 0.5 - 1.5;
@@ -397,9 +405,18 @@ fn draw_icon(ui: &mut Ui, item: &DockItem, r: Rect) {
     let info = item.icon.and_then(|i| ui.d.icons.info(i));
     let (Some(id), Some(info)) = (item.icon, info) else {
         // No picture (yet): the trash has its own drawing, anything else gets a neutral tile.
-        let glyph = if item.kind == ItemKind::Trash { Glyph::Bin } else { Glyph::App };
-        tile(ui, r, radius, t.dark);
-        let ink = if t.dark { Color::WHITE.alpha(0.88) } else { Color::hex(0x3a4250) };
+        let glyph = match item.kind {
+            ItemKind::Trash if item.running => Glyph::BinFull,
+            ItemKind::Trash => Glyph::Bin,
+            ItemKind::App => Glyph::App,
+        };
+        let ink = if matches!(t.icon_look, IconLook::Mono | IconLook::Tinted) {
+            pane(ui, r, radius)
+        } else {
+            tile(ui, r, radius, t.dark);
+            if t.dark { Color::WHITE.alpha(0.88) } else { Color::hex(0x3a4250) }
+        };
+        sheen(ui, r, radius);
         ui.d.glyph(glyph, r.inset(r.w * 0.21), ink);
         return;
     };
@@ -419,15 +436,21 @@ fn draw_icon(ui: &mut Ui, item: &DockItem, r: Rect) {
             sheen(ui, r, radius);
         }
         IconLook::Mono | IconLook::Tinted => {
-            let tinted = t.icon_look == IconLook::Tinted;
-            let base = if tinted { t.accent } else { t.text.alpha(1.0) };
-            ui.d.gradient(r, radius, base.alpha(if tinted { 0.34 } else { 0.17 }), base.alpha(if tinted { 0.20 } else { 0.08 }));
+            let ink = pane(ui, r, radius);
             sheen(ui, r, radius);
-            let ink = if tinted && t.dark { t.accent.mix(Color::WHITE, 0.72) } else { t.text.alpha(1.0) };
             let inner = if info.full_bleed { r } else { r.inset(r.w * 0.19) };
             glyph(ink, ui, inner);
         }
     }
+}
+
+/// A small pane of clear or tinted glass, for the monochrome looks. Returns the colour to draw on it.
+fn pane(ui: &mut Ui, r: Rect, radius: f32) -> Color {
+    let t = ui.t;
+    let tinted = t.icon_look == IconLook::Tinted;
+    let base = if tinted { t.accent } else { t.text.alpha(1.0) };
+    ui.d.gradient(r, radius, base.alpha(if tinted { 0.34 } else { 0.17 }), base.alpha(if tinted { 0.20 } else { 0.08 }));
+    if tinted && t.dark { t.accent.mix(Color::WHITE, 0.72) } else { t.text.alpha(1.0) }
 }
 
 fn tile(ui: &mut Ui, r: Rect, radius: f32, dark: bool) {

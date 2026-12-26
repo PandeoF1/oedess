@@ -140,8 +140,14 @@ pub fn draw(ui: &mut Ui, reveal: &mut Reveal, size: (f32, f32), entries: &[Entry
         let waiting = armed == Some(i);
         let label = if waiting { ui.tr(S::Confirm).to_owned() } else { e.label.clone() };
         let touch = ui.node(Node {
-            id: nid, rect: r, role: Role::MenuItem, label: label.clone(), action: Some(action.clone()), alt: None,
-            checked: e.checked.then_some(true), range: None,
+            id: nid,
+            rect: r,
+            role: Role::MenuItem,
+            label: label.clone(),
+            action: Some(action.clone()),
+            alt: None,
+            checked: e.checked.then_some(true),
+            range: None,
         });
         // The keyboard and the mouse light the row the same way.
         let lit = touch.hover.max((ui.input.keyboard && ui.input.focus == Some(nid)) as u8 as f32);

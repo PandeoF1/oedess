@@ -64,8 +64,7 @@ impl Icons {
                 level = halve(&level, side);
             }
         }
-        self.slots[slot] =
-            Some(IconInfo { uv: shape.crop, full_bleed: shape.full_bleed, edge: shape.edge, lightness: shape.lightness });
+        self.slots[slot] = Some(IconInfo { uv: shape.crop, full_bleed: shape.full_bleed, edge: shape.edge, lightness: shape.lightness });
         Ok(IconId(slot as u16))
     }
 

@@ -106,7 +106,18 @@ fn draw(a: &Args) -> Result<()> {
     let canvas = p.gfx.texture(w, h, Some(&load((w, h))?.px), true)?;
     let rtv = canvas.rtv.clone().unwrap();
 
-    let mut shot = Shot { p: &mut p, rtv: &rtv, screen: a.size, scale: a.scale, theme: &theme, lang: a.lang, solid: a.config.glass.mode == GlassMode::Solid };
+    if a.scene == "wallpaper" {
+        return image::save_png(&image::read_back(&p.gfx, &canvas.tex)?, &a.out);
+    }
+    let mut shot = Shot {
+        p: &mut p,
+        rtv: &rtv,
+        screen: a.size,
+        scale: a.scale,
+        theme: &theme,
+        lang: a.lang,
+        solid: a.config.glass.mode == GlassMode::Solid,
+    };
 
     // Menu bar
     let open = match a.scene.as_str() {
@@ -139,7 +150,7 @@ fn draw(a: &Args) -> Result<()> {
     shot.settle(at, input, |ui| dock.draw(ui, size, a.size.0, true))?;
 
     // Popups
-    let mut popup = |shot: &mut Shot, kind: PanelKind, x: f32| -> Result<f32> {
+    let popup = |shot: &mut Shot, kind: PanelKind, x: f32| -> Result<f32> {
         let s = panel::size(kind, &model);
         let x = x.min(a.size.0 - s.0 + crate::views::MARGIN - 10.0);
         let r = Rect::new(x - crate::views::MARGIN, below - crate::views::MARGIN, s.0, s.1);
@@ -210,7 +221,7 @@ impl Shot<'_> {
         let rtv = self.rtv.clone();
         let target = Target { rtv: &rtv, ..self.target(r) };
         let env = Env { theme: self.theme, lang: self.lang, input, fades, dt, still: false, picture: if self.solid { 0.0 } else { 1.0 } };
-        Ok(self.p.paint(&target, env, view)?.0)
+        Ok(self.p.paint(&target, env, view)?.nodes)
     }
 
     /// Lets every animation finish on a scratch texture, then draws the resting frame.
@@ -222,7 +233,7 @@ impl Shot<'_> {
         for _ in 0..60 {
             let target = Target { rtv: &rtv, origin: (0.0, 0.0), ..self.target(r) };
             let env = Env { theme: self.theme, lang: self.lang, input: &input, fades: &mut fades, dt: 0.05, still: false, picture: 1.0 };
-            if !self.p.paint(&target, env, &mut view)?.1 {
+            if !self.p.paint(&target, env, &mut view)?.moving {
                 break;
             }
         }
@@ -276,9 +287,18 @@ fn demo(p: &mut Painter) -> Result<Model> {
         let side = SIDE as u32;
         let tex = p.gfx.texture(side, side, None, true)?;
         let rtv = tex.rtv.clone().unwrap();
-        let target = Target { rtv: &rtv, size: (SIDE as f32, SIDE as f32), origin: (0.0, 0.0), scale: 1.0, clear: true, backdrop: [0.0; 4] };
+        let target =
+            Target { rtv: &rtv, size: (SIDE as f32, SIDE as f32), origin: (0.0, 0.0), scale: 1.0, clear: true, backdrop: [0.0; 4] };
         let theme = Theme::resolve(&Config::default(), &System::default());
-        let env = Env { theme: &theme, lang: Lang::Fr, input: &Input::default(), fades: &mut Fades::default(), dt: 0.0, still: true, picture: 0.0 };
+        let env = Env {
+            theme: &theme,
+            lang: Lang::Fr,
+            input: &Input::default(),
+            fades: &mut Fades::default(),
+            dt: 0.0,
+            still: true,
+            picture: 0.0,
+        };
         p.paint(&target, env, |ui| {
             let r = Rect::new(0.0, 0.0, SIDE as f32, SIDE as f32);
             if let Some((a, b)) = tile {
@@ -297,25 +317,41 @@ fn demo(p: &mut Painter) -> Result<Model> {
         cpu_name: "Ryzen 7 9800X3D".into(),
         cores: (0..16).map(|i| 0.10 + 0.35 * (i as f32 * 2.3).sin().abs() + if i == 14 { 0.45 } else { 0.0 }).collect(),
         by_cpu: vec![
-            process(1, "Navigateur", 0.037, 0), process(6, "Studio", 0.024, 0), process(3, "Messages", 0.016, 0),
-            process(2, "Terminal", 0.014, 0), process(0, "Explorateur", 0.004, 0),
+            process(1, "Navigateur", 0.037, 0),
+            process(6, "Studio", 0.024, 0),
+            process(3, "Messages", 0.016, 0),
+            process(2, "Terminal", 0.014, 0),
+            process(0, "Explorateur", 0.004, 0),
         ],
         mem_used: 11_210_000_000,
         mem_total: 64 << 30,
         by_memory: vec![
-            process(1, "Navigateur", 0.0, 1430), process(6, "Studio", 0.0, 812), process(3, "Messages", 0.0, 550),
-            process(4, "Musique", 0.0, 359), process(0, "Explorateur", 0.0, 238),
+            process(1, "Navigateur", 0.0, 1430),
+            process(6, "Studio", 0.0, 812),
+            process(3, "Messages", 0.0, 550),
+            process(4, "Musique", 0.0, 359),
+            process(0, "Explorateur", 0.0, 238),
         ],
         modules: ["G.Skill", "G.Skill"].map(|v| MemoryModule { vendor: v.into(), size_mb: 32768, speed: 6000, kind: "DDR5" }).to_vec(),
         ..Default::default()
     };
     for i in 0..SAMPLES {
         let t = i as f32;
-        stats.cpu.push((0.16 + 0.14 * (t * 0.31).sin() + 0.12 * (t * 0.83).sin() + 0.40 * (-(t - 27.0).powi(2) / 7.0).exp()).clamp(0.04, 1.0));
+        stats
+            .cpu
+            .push((0.16 + 0.14 * (t * 0.31).sin() + 0.12 * (t * 0.83).sin() + 0.40 * (-(t - 27.0).powi(2) / 7.0).exp()).clamp(0.04, 1.0));
         stats.mem.push(0.150 + 0.018 * (t * 0.12).sin());
     }
     stats.cpu.push(0.11);
-    dock.push(DockItem { key: "trash".into(), name: "Corbeille".into(), icon: None, kind: ItemKind::Trash, pinned: true, running: false, active: false });
+    dock.push(DockItem {
+        key: "trash".into(),
+        name: "Corbeille".into(),
+        icon: None,
+        kind: ItemKind::Trash,
+        pinned: true,
+        running: false,
+        active: false,
+    });
     Ok(Model {
         dock,
         bar: Bar {

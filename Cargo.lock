@@ -86,6 +86,7 @@ dependencies = [
  "accesskit_windows",
  "embed-manifest",
  "oedess-core",
+ "toml_edit",
  "windows",
  "windows-core",
  "windows-numerics",

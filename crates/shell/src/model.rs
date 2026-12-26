@@ -36,7 +36,6 @@ pub enum Action {
     Autostart(bool),
     OpenConfig,
     OpenSettings,
-    ClosePopup,
     CloseSettings,
     Quit,
 }
@@ -46,7 +45,6 @@ pub enum Setting {
     Text(String),
     Number(f32),
     Flag(bool),
-    Unset,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -117,7 +115,9 @@ pub struct DockItem {
     pub icon: Option<IconId>,
     pub kind: ItemKind,
     pub pinned: bool,
+    /// Has a window open; for the trash, holds something.
     pub running: bool,
+    /// Owns the window in front.
     pub active: bool,
 }
 

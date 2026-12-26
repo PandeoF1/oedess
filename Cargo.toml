@@ -7,6 +7,11 @@ version = "0.1.0"
 edition = "2024"
 license = "MIT"
 
+[workspace.lints.clippy]
+chunks_exact_to_as_chunks = "allow" # same code, harder to read
+too_many_arguments = "allow"
+enum_variant_names = "allow"
+
 [profile.release]
 opt-level = "s"
 lto = "fat"

@@ -11,6 +11,7 @@ oedess-core = { path = "../core" }
 [target.'cfg(windows)'.dependencies]
 accesskit = "0.25"
 accesskit_windows = "0.35"
+toml_edit = { version = "0.23", default-features = false }
 windows-core = "0.62"
 windows-numerics = "0.3"
 windows = { version = "0.62", features = [
@@ -28,10 +29,12 @@ windows = { version = "0.62", features = [
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Dxgi_Common",
     "Win32_Graphics_Gdi",
+    "Win32_Globalization",
     "Win32_Graphics_Imaging",
     "Win32_Media_Audio_Endpoints",
     "Win32_NetworkManagement_IpHelper",
     "Win32_NetworkManagement_Ndis",
+    "Win32_NetworkManagement_WiFi",
     "Win32_Networking_WinSock",
     "Win32_Security",
     "Win32_Storage_EnhancedStorage",
@@ -40,6 +43,7 @@ windows = { version = "0.62", features = [
     "Win32_System_Com_StructuredStorage",
     "Win32_System_Console",
     "Win32_System_DataExchange",
+    "Win32_System_Environment",
     "Win32_System_LibraryLoader",
     "Win32_System_Ole",
     "Win32_System_Power",
@@ -61,3 +65,6 @@ windows = { version = "0.62", features = [
 
 [build-dependencies]
 embed-manifest = "1"
+
+[lints]
+workspace = true

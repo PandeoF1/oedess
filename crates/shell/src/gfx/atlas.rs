@@ -26,7 +26,6 @@ pub enum Weight {
     Regular = 400,
     Medium = 500,
     Semibold = 600,
-    Bold = 700,
 }
 
 /// Size in quarter pixels, to stay hashable.
@@ -177,7 +176,10 @@ impl Atlas {
     fn run(&mut self, gfx: &Gfx, text: &str, style: TextStyle, scale: f32, max: f32, wrap: bool) -> Option<Entry> {
         // Cached without the width first: most text fits, and its look does not depend on the space it was offered.
         let key = |w: u32| hash(&(text, style, scale.to_bits(), wrap, w));
-        if !wrap && let Some(e) = self.entries.get(&key(0)) && e.advance <= max + 0.5 {
+        if !wrap
+            && let Some(e) = self.entries.get(&key(0))
+            && e.advance <= max + 0.5
+        {
             return Some(*e);
         }
         if let Some(e) = self.entries.get(&key(max.to_bits())) {

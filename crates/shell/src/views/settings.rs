@@ -40,8 +40,14 @@ const TABS: [(Tab, Glyph, S); 5] = [
 ];
 
 const ACCENTS: [(&str, u32); 8] = [
-    ("#3d8bff", 0x3d8bff), ("#7a6cff", 0x7a6cff), ("#d65cc6", 0xd65cc6), ("#ff5a5f", 0xff5a5f),
-    ("#ff8f3d", 0xff8f3d), ("#e8b931", 0xe8b931), ("#34b56a", 0x34b56a), ("#8a93a3", 0x8a93a3),
+    ("#3d8bff", 0x3d8bff),
+    ("#7a6cff", 0x7a6cff),
+    ("#d65cc6", 0xd65cc6),
+    ("#ff5a5f", 0xff5a5f),
+    ("#ff8f3d", 0xff8f3d),
+    ("#e8b931", 0xe8b931),
+    ("#34b56a", 0x34b56a),
+    ("#8a93a3", 0x8a93a3),
 ];
 
 fn text(path: &'static str, v: &str) -> Action {
@@ -63,8 +69,14 @@ impl SettingsView {
             let label = ui.tr(name);
             let nid = id(("tab", i));
             let touch = ui.node(Node {
-                id: nid, rect: r, role: Role::Choice, label: label.into(), action: Some(Action::Tab(tab)), alt: None,
-                checked: Some(on), range: None,
+                id: nid,
+                rect: r,
+                role: Role::Choice,
+                label: label.into(),
+                action: Some(Action::Tab(tab)),
+                alt: None,
+                checked: Some(on),
+                range: None,
             });
             if on {
                 ui.d.fill(r, 11.0, t.press);
@@ -82,7 +94,14 @@ impl SettingsView {
         let title = ui.tr(TABS.iter().find(|x| x.0 == self.tab).unwrap().2);
         ui.d.text(title, TITLE, Rect::new(area.x + 2.0, area.y + 15.0, 300.0, 30.0), Align::Left, t.text);
         let close = ui.tr(S::Close);
-        ui.icon_button(id("close"), Rect::new(area.right() - 30.0, area.y + 15.0, 30.0, 30.0), Glyph::Close, 16.0, close, Action::CloseSettings);
+        ui.icon_button(
+            id("close"),
+            Rect::new(area.right() - 30.0, area.y + 15.0, 30.0, 30.0),
+            Glyph::Close,
+            16.0,
+            close,
+            Action::CloseSettings,
+        );
         let mut p = Page { a: area, y: area.y + GRIP + 10.0, thumbs: &mut self.thumbs };
         match self.tab {
             Tab::Appearance => appearance(ui, &mut p, c),
@@ -165,8 +184,14 @@ fn appearance(ui: &mut Ui, p: &mut Page, c: &Config) {
         };
         let nid = id(("style", i));
         let touch = ui.node(Node {
-            id: nid, rect: r, role: Role::Choice, label: name.into(), action: Some(text("style", style.key())), alt: None,
-            checked: Some(on), range: None,
+            id: nid,
+            rect: r,
+            role: Role::Choice,
+            label: name.into(),
+            action: Some(text("style", style.key())),
+            alt: None,
+            checked: Some(on),
+            range: None,
         });
         ui.d.fill(r, 14.0, ui.t.card);
         ui.wash(r, 14.0, touch, ui.t.text);
@@ -180,9 +205,15 @@ fn appearance(ui: &mut Ui, p: &mut Page, c: &Config) {
     p.y += 140.0;
     let g = p.group(ui, 3);
     let theme = |s, v: Appearance| (s, c.appearance == v, text("appearance", v.key()));
-    p.choice(ui, g, 0, S::Theme, "theme", 270.0, vec![
-        theme(S::Auto, Appearance::Auto), theme(S::Light, Appearance::Light), theme(S::Dark, Appearance::Dark),
-    ]);
+    p.choice(
+        ui,
+        g,
+        0,
+        S::Theme,
+        "theme",
+        270.0,
+        vec![theme(S::Auto, Appearance::Auto), theme(S::Light, Appearance::Light), theme(S::Dark, Appearance::Dark)],
+    );
     let (r, _) = p.row(ui, g, 1, S::Accent, 9.0 * 28.0);
     let auto = ui.t.accent;
     for (i, (key, color)) in std::iter::once(("auto", None)).chain(ACCENTS.map(|(k, v)| (k, Some(Color::hex(v))))).enumerate() {
@@ -191,8 +222,14 @@ fn appearance(ui: &mut Ui, p: &mut Page, c: &Config) {
         let nid = id(("accent", i));
         let label = if key == "auto" { ui.tr(S::Auto) } else { key };
         ui.node(Node {
-            id: nid, rect: b.inset(-4.0), role: Role::Choice, label: label.into(), action: Some(text("accent", key)), alt: None,
-            checked: Some(on), range: None,
+            id: nid,
+            rect: b.inset(-4.0),
+            role: Role::Choice,
+            label: label.into(),
+            action: Some(text("accent", key)),
+            alt: None,
+            checked: Some(on),
+            range: None,
         });
         match color {
             Some(c) => ui.d.fill(b, 10.0, c),
@@ -207,9 +244,15 @@ fn appearance(ui: &mut Ui, p: &mut Page, c: &Config) {
         ui.focus_ring(nid, b.inset(-1.5), 11.5);
     }
     let motion = |s, v: Motion| (s, c.motion.mode == v, text("motion.mode", v.key()));
-    p.choice(ui, g, 2, S::Animations, "motion", 270.0, vec![
-        motion(S::Auto, Motion::Auto), motion(S::Full, Motion::Full), motion(S::Reduced, Motion::Reduced),
-    ]);
+    p.choice(
+        ui,
+        g,
+        2,
+        S::Animations,
+        "motion",
+        270.0,
+        vec![motion(S::Auto, Motion::Auto), motion(S::Full, Motion::Full), motion(S::Reduced, Motion::Reduced)],
+    );
 }
 
 fn miniature(ui: &mut Ui, r: Rect, style: Style, c: &Config) {
@@ -255,9 +298,15 @@ fn unit(v: f32) -> Range {
 fn glass(ui: &mut Ui, p: &mut Page, c: &Config) {
     let g = p.group(ui, 1);
     let mode = |s, v: GlassMode| (s, c.glass.mode == v, text("glass.mode", v.key()));
-    p.choice(ui, g, 0, S::Background, "glass", 300.0, vec![
-        mode(S::Hybrid, GlassMode::Hybrid), mode(S::Live, GlassMode::Live), mode(S::Solid, GlassMode::Solid),
-    ]);
+    p.choice(
+        ui,
+        g,
+        0,
+        S::Background,
+        "glass",
+        300.0,
+        vec![mode(S::Hybrid, GlassMode::Hybrid), mode(S::Live, GlassMode::Live), mode(S::Solid, GlassMode::Solid)],
+    );
     let hint = ui.tr(match c.glass.mode {
         GlassMode::Hybrid => S::HybridHint,
         GlassMode::Live => S::LiveHint,
@@ -287,14 +336,30 @@ fn dock(ui: &mut Ui, p: &mut Page, c: &Config) {
     });
     let g = p.group(ui, 2);
     let icons = |s, v: IconLook| (s, look == v, text("dock.icons", v.key()));
-    p.choice(ui, g, 0, S::Icons, "icons", 350.0, vec![
-        icons(S::IconTile, IconLook::Tile), icons(S::IconNatural, IconLook::Natural), icons(S::IconMono, IconLook::Mono),
-        icons(S::IconTinted, IconLook::Tinted),
-    ]);
+    p.choice(
+        ui,
+        g,
+        0,
+        S::Icons,
+        "icons",
+        350.0,
+        vec![
+            icons(S::IconTile, IconLook::Tile),
+            icons(S::IconNatural, IconLook::Natural),
+            icons(S::IconMono, IconLook::Mono),
+            icons(S::IconTinted, IconLook::Tinted),
+        ],
+    );
     let vis = |s, v: Visibility| (s, c.dock.visibility == v, text("dock.visibility", v.key()));
-    p.choice(ui, g, 1, S::Visibility, "visibility", 350.0, vec![
-        vis(S::Always, Visibility::Always), vis(S::Overlay, Visibility::Overlay), vis(S::AutoHide, Visibility::AutoHide),
-    ]);
+    p.choice(
+        ui,
+        g,
+        1,
+        S::Visibility,
+        "visibility",
+        350.0,
+        vec![vis(S::Always, Visibility::Always), vis(S::Overlay, Visibility::Overlay), vis(S::AutoHide, Visibility::AutoHide)],
+    );
     let g = p.group(ui, 3);
     p.switch(ui, g, 0, S::ShowDock, c.dock.enabled, Action::Set("dock.enabled", Setting::Flag(!c.dock.enabled)));
     p.switch(ui, g, 1, S::Labels, c.dock.labels, Action::Set("dock.labels", Setting::Flag(!c.dock.labels)));

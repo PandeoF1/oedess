@@ -127,14 +127,26 @@ impl Theme {
             dark,
             high_contrast: sys.high_contrast,
             text: ink.alpha(if sys.high_contrast { 1.0 } else { 0.96 }),
-            text_dim: ink.alpha(if sys.high_contrast { 1.0 } else if dark { 0.68 } else { 0.70 }),
+            text_dim: ink.alpha(if sys.high_contrast {
+                1.0
+            } else if dark {
+                0.68
+            } else {
+                0.70
+            }),
             accent,
             on_accent: if accent.contrast(Color::WHITE) >= 3.0 { Color::WHITE } else { Color::hex(0x101216) },
             hover: ink.alpha(if dark { 0.12 } else { 0.08 }),
             press: ink.alpha(if dark { 0.20 } else { 0.14 }),
             card: if dark { Color::WHITE.alpha(0.055) } else { Color::WHITE.alpha(0.42) },
             track: ink.alpha(if dark { 0.16 } else { 0.13 }),
-            hairline: ink.alpha(if sys.high_contrast { 1.0 } else if dark { 0.13 } else { 0.10 }),
+            hairline: ink.alpha(if sys.high_contrast {
+                1.0
+            } else if dark {
+                0.13
+            } else {
+                0.10
+            }),
             shadow: if dark { 0.42 } else { 0.24 },
             panel: optics(1.9, 0.9),
             dock: optics(1.0, 1.0),
@@ -166,9 +178,7 @@ mod tests {
 
     fn all() -> impl Iterator<Item = (Config, System)> {
         Style::ALL.iter().flat_map(|&style| {
-            [true, false].into_iter().map(move |dark| {
-                (Config { style, ..Config::default() }, System { dark, ..System::default() })
-            })
+            [true, false].into_iter().map(move |dark| (Config { style, ..Config::default() }, System { dark, ..System::default() }))
         })
     }
 

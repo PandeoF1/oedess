@@ -170,7 +170,14 @@ impl Ui<'_> {
 
     pub fn toggle(&mut self, id: Id, r: Rect, label: &str, on: bool, action: Action) {
         let t = self.node(Node {
-            id, rect: r, role: Role::Toggle, label: label.into(), action: Some(action), alt: None, checked: Some(on), range: None,
+            id,
+            rect: r,
+            role: Role::Toggle,
+            label: label.into(),
+            action: Some(action),
+            alt: None,
+            checked: Some(on),
+            range: None,
         });
         let k = self.fades.get(id ^ 1 << 40, on, self.dt, self.still, &mut self.moving);
         let track = self.t.track.mix(self.t.accent, k);
@@ -211,8 +218,14 @@ impl Ui<'_> {
             let cell = Rect::new(r.x + w * i as f32, r.y, w, r.h);
             let nid = id((key, i));
             let t = self.node(Node {
-                id: nid, rect: cell, role: Role::Choice, label: (*label).into(), action: Some(action.clone()), alt: None,
-                checked: Some(*on), range: None,
+                id: nid,
+                rect: cell,
+                role: Role::Choice,
+                label: (*label).into(),
+                action: Some(action.clone()),
+                alt: None,
+                checked: Some(*on),
+                range: None,
             });
             if !on {
                 self.wash(cell.inset(2.0), 7.0, t, self.t.text);
@@ -225,7 +238,13 @@ impl Ui<'_> {
 
     pub fn slider(&mut self, nid: Id, r: Rect, label: &str, range: Range, on: OnSlide) {
         let t = self.node(Node {
-            id: nid, rect: r.inset_xy(-4.0, 0.0), role: Role::Slider, label: label.into(), action: None, alt: None, checked: None,
+            id: nid,
+            rect: r.inset_xy(-4.0, 0.0),
+            role: Role::Slider,
+            label: label.into(),
+            action: None,
+            alt: None,
+            checked: None,
             range: Some((range, on)),
         });
         let k = ((range.value - range.min) / (range.max - range.min)).clamp(0.0, 1.0);

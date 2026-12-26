@@ -13,3 +13,4 @@ pub mod path;
 pub mod smbios;
 pub mod style;
 pub mod text;
+pub mod tray;

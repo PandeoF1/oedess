@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use windows::Win32::Foundation::HMODULE;
 use windows::Win32::Graphics::Direct2D::{
-    D2D1_DEVICE_CONTEXT_OPTIONS_NONE, D2D1CreateFactory, D2D1_FACTORY_TYPE_SINGLE_THREADED, ID2D1DeviceContext, ID2D1Factory1,
+    D2D1_DEVICE_CONTEXT_OPTIONS_NONE, D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1CreateFactory, ID2D1DeviceContext, ID2D1Factory1,
 };
 use windows::Win32::Graphics::Direct3D::Fxc::{D3DCOMPILE_OPTIMIZATION_LEVEL3, D3DCOMPILE_PACK_MATRIX_ROW_MAJOR};
 use windows::Win32::Graphics::Direct3D::*;
@@ -78,8 +78,8 @@ impl Gfx {
             device.CreatePixelShader(&code.0[4], None, Some(&mut ps_blur))?;
 
             let names = [s!("RECT"), s!("AUX"), s!("COLORA"), s!("COLORB"), s!("PARAMA"), s!("PARAMB")];
-            let elements = names.map(|SemanticName| D3D11_INPUT_ELEMENT_DESC {
-                SemanticName,
+            let elements = names.map(|name| D3D11_INPUT_ELEMENT_DESC {
+                SemanticName: name,
                 Format: DXGI_FORMAT_R32G32B32A32_FLOAT,
                 AlignedByteOffset: D3D11_APPEND_ALIGNED_ELEMENT,
                 InputSlotClass: D3D11_INPUT_PER_INSTANCE_DATA,
@@ -182,14 +182,18 @@ impl Gfx {
     }
 
     /// Draws `runs` of instances into `rtv`.
-    pub(super) fn submit(&self, target: &super::draw::Target, insts: &[Inst], runs: &[(Pass, u32)], views: [Option<ID3D11ShaderResourceView>; 4]) -> Result<()> {
+    pub(super) fn submit(
+        &self,
+        target: &super::draw::Target,
+        insts: &[Inst],
+        runs: &[(Pass, u32)],
+        views: [Option<ID3D11ShaderResourceView>; 4],
+    ) -> Result<()> {
         unsafe {
             let c = &self.ctx;
             let (w, h) = target.size;
-            let frame: [f32; 8] = [
-                2.0 / w, 2.0 / h, 0.0, target.scale,
-                target.backdrop[0], target.backdrop[1], target.backdrop[2], target.backdrop[3],
-            ];
+            let frame: [f32; 8] =
+                [2.0 / w, 2.0 / h, 0.0, target.scale, target.backdrop[0], target.backdrop[1], target.backdrop[2], target.backdrop[3]];
             self.write(&self.frame_cb, &frame)?;
 
             c.OMSetRenderTargets(Some(&[Some(target.rtv.clone())]), None);
@@ -285,11 +289,7 @@ unsafe fn create_device() -> Result<(ID3D11Device, ID3D11DeviceContext)> {
         let adapter = CreateDXGIFactory1::<IDXGIFactory6>()
             .and_then(|f| f.EnumAdapterByGpuPreference::<IDXGIAdapter>(0, DXGI_GPU_PREFERENCE_MINIMUM_POWER))
             .ok();
-        let attempts = [
-            (adapter, D3D_DRIVER_TYPE_UNKNOWN),
-            (None, D3D_DRIVER_TYPE_HARDWARE),
-            (None, D3D_DRIVER_TYPE_WARP),
-        ];
+        let attempts = [(adapter, D3D_DRIVER_TYPE_UNKNOWN), (None, D3D_DRIVER_TYPE_HARDWARE), (None, D3D_DRIVER_TYPE_WARP)];
         let mut last = windows::core::Error::from_hresult(DXGI_ERROR_UNSUPPORTED);
         for (adapter, kind) in attempts {
             if kind == D3D_DRIVER_TYPE_UNKNOWN && adapter.is_none() {
@@ -388,8 +388,17 @@ impl Bytecode {
 }
 
 type D3DCompileFn = unsafe extern "system" fn(
-    *const core::ffi::c_void, usize, PCSTR, *const core::ffi::c_void, *const core::ffi::c_void, PCSTR, PCSTR, u32, u32,
-    *mut *mut core::ffi::c_void, *mut *mut core::ffi::c_void,
+    *const core::ffi::c_void,
+    usize,
+    PCSTR,
+    *const core::ffi::c_void,
+    *const core::ffi::c_void,
+    PCSTR,
+    PCSTR,
+    u32,
+    u32,
+    *mut *mut core::ffi::c_void,
+    *mut *mut core::ffi::c_void,
 ) -> windows::core::HRESULT;
 
 fn compile(entry: PCSTR, model: PCSTR) -> Result<Vec<u8>> {
@@ -402,8 +411,17 @@ fn compile(entry: PCSTR, model: PCSTR) -> Result<Vec<u8>> {
         let f: D3DCompileFn = std::mem::transmute(f);
         let (mut code, mut errors) = (std::ptr::null_mut(), std::ptr::null_mut());
         let hr = f(
-            SOURCE.as_ptr().cast(), SOURCE.len(), PCSTR::null(), std::ptr::null(), std::ptr::null(), entry, model,
-            D3DCOMPILE_OPTIMIZATION_LEVEL3 | D3DCOMPILE_PACK_MATRIX_ROW_MAJOR, 0, &mut code, &mut errors,
+            SOURCE.as_ptr().cast(),
+            SOURCE.len(),
+            PCSTR::null(),
+            std::ptr::null(),
+            std::ptr::null(),
+            entry,
+            model,
+            D3DCOMPILE_OPTIMIZATION_LEVEL3 | D3DCOMPILE_PACK_MATRIX_ROW_MAJOR,
+            0,
+            &mut code,
+            &mut errors,
         );
         let take = |p: *mut core::ffi::c_void| {
             (!p.is_null()).then(|| {

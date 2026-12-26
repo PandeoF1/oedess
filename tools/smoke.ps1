@@ -1,0 +1,186 @@
+# Runs oedess on a real desktop, uses it like a person would, and measures what it costs.
+# Needs an interactive session (GitHub's Windows runners have one).
+param([string]$Exe = 'target/release/oedess.exe', [string]$Out = 'shots')
+
+$ErrorActionPreference = 'Stop'
+New-Item -ItemType Directory -Force $Out | Out-Null
+$Exe = (Resolve-Path $Exe).Path
+$Out = (Resolve-Path $Out).Path
+$config = "$env:APPDATA\oedess\config.toml"
+$failures = @()
+
+Add-Type -AssemblyName System.Drawing, System.Windows.Forms, UIAutomationClient, UIAutomationTypes
+Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class Win {
+    [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+    [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] public static extern void mouse_event(uint f, int dx, int dy, uint d, UIntPtr e);
+    [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint f, UIntPtr e);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr p, IntPtr a, string c, string t);
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool SystemParametersInfo(uint a, uint b, string c, uint d);
+    [DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint a, uint b, ref RECT c, uint d);
+    public struct RECT { public int L, T, R, B; }
+    // Visibility of the taskbar that belongs to Explorer, not to us.
+    public static bool Taskbar(uint notPid) {
+        IntPtr h = IntPtr.Zero;
+        while ((h = FindWindowEx(IntPtr.Zero, h, "Shell_TrayWnd", null)) != IntPtr.Zero) {
+            uint pid; GetWindowThreadProcessId(h, out pid);
+            if (pid != notPid && IsWindowVisible(h)) return true;
+        }
+        return false;
+    }
+    public static string WorkArea() { var r = new RECT(); SystemParametersInfo(0x30, 0, ref r, 0); return r.L + "," + r.T + "," + r.R + "," + r.B; }
+}
+'@
+[void][Win]::SetProcessDPIAware()
+
+function Check($name, $ok) {
+    Write-Host ("{0}  {1}" -f $(if ($ok) { 'ok    ' } else { 'FAILED' }), $name)
+    if (-not $ok) { $script:failures += $name }
+}
+function Shot($name) {
+    $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
+    $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+    $g = [System.Drawing.Graphics]::FromImage($bmp)
+    $g.CopyFromScreen($b.Left, $b.Top, 0, 0, $bmp.Size)
+    $bmp.Save("$Out\$name.png")
+    $g.Dispose(); $bmp.Dispose()
+}
+function Click($x, $y, [switch]$Right) {
+    [void][Win]::SetCursorPos($x, $y); Start-Sleep -Milliseconds 250
+    $d, $u = if ($Right) { 8, 16 } else { 2, 4 }
+    [Win]::mouse_event($d, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 60
+    [Win]::mouse_event($u, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 900
+}
+function Find($window, $name) {
+    # The accessibility tree is how the test finds its way around: if a screen reader could not, neither can we.
+    $root = [System.Windows.Automation.AutomationElement]::RootElement
+    $byPid = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::ProcessIdProperty), $script:p.Id
+    foreach ($w in $root.FindAll('Children', $byPid)) {
+        if ($w.Current.Name -notmatch $window) { continue }
+        foreach ($e in $w.FindAll('Descendants', [System.Windows.Automation.Condition]::TrueCondition)) {
+            if ($e.Current.Name -match $name) { return $e }
+        }
+    }
+}
+function Middle($e) { $r = $e.Current.BoundingRectangle; [int]($r.X + $r.Width / 2), [int]($r.Y + $r.Height / 2) }
+function Measure-Idle($label, $seconds) {
+    $script:p.Refresh(); $c0 = $script:p.TotalProcessorTime
+    Start-Sleep $seconds
+    $script:p.Refresh()
+    $cpu = ($script:p.TotalProcessorTime - $c0).TotalMilliseconds / ($seconds * 10)
+    $private = (Get-CimInstance Win32_PerfFormattedData_PerfProc_Process -Filter "IDProcess=$($script:p.Id)").WorkingSetPrivate / 1MB
+    Write-Host ("{0}: cpu {1:N3} % of one core, private working set {2:N1} MB, commit {3:N1} MB, threads {4}, handles {5}" -f `
+        $label, $cpu, $private, ($script:p.PrivateMemorySize64 / 1MB), $script:p.Threads.Count, $script:p.HandleCount)
+    return $cpu
+}
+function Start-Oedess {
+    $script:p = Start-Process $Exe -PassThru
+    Start-Sleep 5
+    if ($script:p.HasExited) {
+        Get-Content "$env:LOCALAPPDATA\oedess\oedess.log" -ErrorAction SilentlyContinue | Write-Host
+        throw 'oedess stopped right after starting'
+    }
+}
+
+try { Set-DisplayResolution -Width 1920 -Height 1080 -Force } catch { Write-Host "resolution unchanged: $_" }
+Start-Sleep 2
+Get-CimInstance Win32_VideoController | ForEach-Object { Write-Host "display: $($_.Name) $($_.CurrentHorizontalResolution)x$($_.CurrentVerticalResolution)" }
+
+# Pictures of every style, drawn without the desktop ------------------------------------------------------------------
+foreach ($a in @(
+        @('wallpaper', '--scene', 'wallpaper'), @('onde', '--style', 'onde', '--pointer', '0.45'), @('cupertino', '--style', 'cupertino', '--scene', 'menu'),
+        @('ilots', '--style', 'ilots', '--scene', 'memory'), @('settings', '--scene', 'settings'), @('light', '--theme', 'light', '--scene', 'settings', '--tab', 'dock'))) {
+    $file = "$Out\preview-$($a[0]).png"
+    $r = Start-Process $Exe -ArgumentList (@('--preview', "`"$file`"") + $a[1..($a.Length - 1)]) -PassThru -Wait
+    Check "preview $($a[0])" ($r.ExitCode -eq 0 -and (Test-Path $file))
+}
+[void][Win]::SystemParametersInfo(20, 0, "$Out\preview-wallpaper.png", 3)
+
+# The real thing -------------------------------------------------------------------------------------------------------
+$before = [Win]::WorkArea()
+Start-Oedess
+[void][Win]::SetCursorPos(960, 400)
+Start-Sleep 1
+Shot '1-desktop'
+Check 'the Windows taskbar is hidden' (-not [Win]::Taskbar($p.Id))
+Write-Host "work area: $before -> $([Win]::WorkArea())"
+Check 'space is reserved for the bar and the dock' ([Win]::WorkArea() -ne $before)
+
+$cpu = Measure-Idle 'idle' 20
+Check 'idle costs less than 0.5 % of one core' ($cpu -lt 0.5)
+
+$notepad = Start-Process notepad -PassThru
+Start-Sleep 3
+Shot '2-window'
+$trash = Find 'Dock' 'Recycle Bin|Corbeille'
+Check 'the dock is readable by a screen reader' ($null -ne $trash)
+if ($trash) {
+    $x, $y = Middle $trash
+    for ($i = 500; $i -ge 0; $i -= 20) { [void][Win]::SetCursorPos($x - $i, $y); Start-Sleep -Milliseconds 16 }
+    [void][Win]::SetCursorPos($x - 180, $y)
+    Start-Sleep -Milliseconds 700
+    Shot '3-magnification'
+    Click $x $y -Right
+    Shot '4-dock-menu'
+    [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
+    Start-Sleep -Milliseconds 500
+}
+foreach ($t in @(@('5-cpu', 'Processor|Processeur'), @('6-memory', 'Memory|M.moire'), @('7-edit-menu', '^(Edit|.dition)$'), @('8-tray', 'Background|arri.re-plan'))) {
+    $e = Find 'Menu Bar|Barre des menus' $t[1]
+    Check "the menu bar has $($t[0])" ($null -ne $e)
+    if ($e) {
+        $x, $y = Middle $e
+        Click $x $y
+        Start-Sleep -Milliseconds 1500
+        Shot $t[0]
+        [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
+        Start-Sleep -Milliseconds 600
+    }
+}
+
+# Starting it again opens the settings
+Start-Process $Exe -Wait
+Start-Sleep 2
+Shot '9-settings'
+$glass = Find 'Settings|R.glages' '^(Glass|Verre)$'
+Check 'the settings window opens and is readable' ($null -ne $glass)
+[System.Windows.Forms.SendKeys]::SendWait('{ESC}')
+Start-Sleep 1
+
+# The other styles, applied by editing the file while it runs
+foreach ($style in 'cupertino', 'ilots') {
+    (Get-Content $config -Raw) -replace '(?m)^style = "\w+"', "style = `"$style`"" | Set-Content $config -NoNewline
+    Start-Sleep 2
+    Shot "style-$style"
+    Check "$style survives" (-not $p.HasExited)
+}
+(Get-Content $config -Raw) -replace '(?m)^mode = "hybrid"', 'mode = "live"' | Set-Content $config -NoNewline
+Start-Sleep 3
+Check 'live mode survives' (-not $p.HasExited)
+[void](Measure-Idle 'live, still desktop' 8)
+(Get-Content $config -Raw) -replace '(?m)^mode = "live"', 'mode = "hybrid"' -replace '(?m)^style = "\w+"', 'style = "onde"' | Set-Content $config -NoNewline
+Start-Sleep 2
+$cpu = Measure-Idle 'after use' 20
+Check 'still idle after use' ($cpu -lt 0.5)
+
+# Leaving, politely and otherwise ----------------------------------------------------------------------------------------
+Start-Process $Exe -ArgumentList '--quit' -Wait
+Check 'quits when asked' ($p.WaitForExit(5000))
+Start-Sleep 2
+Check 'the taskbar is back after quitting' ([Win]::Taskbar(0))
+Check 'the work area is back after quitting' ([Win]::WorkArea() -eq $before)
+Start-Oedess
+Stop-Process $p -Force
+Start-Sleep 3
+Check 'the taskbar is back after a crash' ([Win]::Taskbar(0))
+Shot 'end'
+
+$notepad | Stop-Process -ErrorAction SilentlyContinue
+if (Test-Path "$env:LOCALAPPDATA\oedess\oedess.log") { Write-Host '--- log'; Get-Content "$env:LOCALAPPDATA\oedess\oedess.log" | Write-Host }
+if ($failures) { Write-Host "`n$($failures.Count) failed"; exit 1 }

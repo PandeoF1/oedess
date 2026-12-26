@@ -1,0 +1,41 @@
+use windows::Win32::Foundation::RECT;
+use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance, CoTaskMemFree};
+use windows::Win32::UI::Shell::{DWPOS_CENTER, DWPOS_FIT, DWPOS_STRETCH, DWPOS_TILE, DesktopWallpaper, IDesktopWallpaper};
+use windows::core::{PCWSTR, Result};
+
+use super::pictures::Job;
+use crate::gfx::image::Fit;
+
+/// How to load what the desktop shows on the monitor covering `screen`.
+pub fn job(screen: RECT, size: (u32, u32)) -> Job {
+    let (w, h) = ((screen.right - screen.left) as u32, (screen.bottom - screen.top) as u32);
+    match current(screen) {
+        Ok((path, fit, background)) if !path.is_empty() => Job::Wallpaper { path: path.into(), screen: (w, h), size, fit, background },
+        Ok((_, _, background)) => Job::Plain { size, background },
+        Err(_) => Job::Plain { size, background: [24, 28, 34] },
+    }
+}
+
+fn current(screen: RECT) -> Result<(String, Fit, [u8; 3])> {
+    unsafe {
+        let d: IDesktopWallpaper = CoCreateInstance(&DesktopWallpaper, None, CLSCTX_ALL)?;
+        let mut path = String::new();
+        for i in 0..d.GetMonitorDevicePathCount()? {
+            let id = d.GetMonitorDevicePathAt(i)?;
+            let here = d.GetMonitorRECT(PCWSTR(id.0)).is_ok_and(|r| (r.left, r.top) == (screen.left, screen.top));
+            if here && let Ok(p) = d.GetWallpaper(PCWSTR(id.0)) {
+                path = p.to_string().unwrap_or_default();
+                CoTaskMemFree(Some(p.0.cast()));
+            }
+            CoTaskMemFree(Some(id.0.cast()));
+        }
+        let fit = match d.GetPosition()? {
+            DWPOS_CENTER | DWPOS_TILE => Fit::Center,
+            DWPOS_FIT => Fit::Fit,
+            DWPOS_STRETCH => Fit::Stretch,
+            _ => Fit::Fill,
+        };
+        let c = d.GetBackgroundColor()?.0;
+        Ok((path, fit, [c as u8, (c >> 8) as u8, (c >> 16) as u8]))
+    }
+}

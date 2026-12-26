@@ -1,0 +1,310 @@
+//! Open windows, the applications they belong to, and the icons pinned to the dock.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, MAX_PATH};
+use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
+use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID;
+use windows::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW};
+use windows::Win32::Storage::Packaging::Appx::GetApplicationUserModelId;
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree, IPersistFile, STGM_READ};
+use windows::Win32::System::Threading::*;
+use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
+use windows::Win32::UI::Shell::*;
+use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::{BOOL, Interface, PWSTR, w};
+
+use super::{from_wide, wide};
+
+const APPS_FOLDER: &str = "shell:AppsFolder\\";
+
+#[derive(Clone, Debug)]
+pub struct Win {
+    pub hwnd: isize,
+    /// Identifies the application: a lower-case path, or `shell:AppsFolder\...` for packaged ones.
+    pub key: String,
+}
+
+/// Remembers which application a window belongs to: finding out means opening its process.
+#[derive(Default)]
+pub struct Windows {
+    keys: HashMap<isize, String>,
+    names: HashMap<String, String>,
+}
+
+pub fn title(hwnd: isize) -> String {
+    let mut b = [0u16; 256];
+    let n = unsafe { GetWindowTextW(HWND(hwnd as _), &mut b) };
+    String::from_utf16_lossy(&b[..n.max(0) as usize])
+}
+
+impl Windows {
+    /// Windows a user would recognise as such, front to back.
+    pub fn list(&mut self) -> Vec<Win> {
+        unsafe extern "system" fn each(h: HWND, l: LPARAM) -> BOOL {
+            unsafe {
+                if is_app_window(h) {
+                    (*(l.0 as *mut Vec<isize>)).push(h.0 as isize);
+                }
+            }
+            true.into()
+        }
+        let mut found: Vec<isize> = Vec::with_capacity(32);
+        let _ = unsafe { EnumWindows(Some(each), LPARAM(&mut found as *mut _ as isize)) };
+        self.keys.retain(|h, _| found.contains(h));
+        found
+            .into_iter()
+            .filter_map(|hwnd| {
+                let key = match self.keys.get(&hwnd) {
+                    Some(k) => k.clone(),
+                    None => {
+                        let k = app_of(HWND(hwnd as _))?;
+                        self.keys.insert(hwnd, k.clone());
+                        k
+                    }
+                };
+                Some(Win { hwnd, key })
+            })
+            .collect()
+    }
+
+    pub fn name(&mut self, key: &str) -> String {
+        self.names.entry(key.to_owned()).or_insert_with(|| display_name(key)).clone()
+    }
+
+    pub fn set_name(&mut self, key: &str, name: String) {
+        self.names.insert(key.to_owned(), name);
+    }
+}
+
+/// The same rule Alt+Tab follows, more or less.
+pub fn is_app_window(h: HWND) -> bool {
+    unsafe {
+        if !IsWindowVisible(h).as_bool() || GetWindowTextLengthW(h) == 0 {
+            return false;
+        }
+        let ex = WINDOW_EX_STYLE(GetWindowLongPtrW(h, GWL_EXSTYLE) as u32);
+        if !ex.contains(WS_EX_APPWINDOW)
+            && (ex & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE) != WINDOW_EX_STYLE(0) || GetWindow(h, GW_OWNER).is_ok_and(|o| !o.is_invalid()))
+        {
+            return false;
+        }
+        let mut pid = 0;
+        GetWindowThreadProcessId(h, Some(&mut pid));
+        pid != std::process::id() && !cloaked(h)
+    }
+}
+
+/// Suspended store applications and windows on other virtual desktops exist but are not shown.
+pub fn cloaked(h: HWND) -> bool {
+    let mut c = 0u32;
+    unsafe { DwmGetWindowAttribute(h, DWMWA_CLOAKED, (&mut c as *mut u32).cast(), 4).is_ok() && c != 0 }
+}
+
+pub fn exe_of(pid: u32) -> Option<PathBuf> {
+    unsafe {
+        let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut buf = [0u16; 1024];
+        let mut n = buf.len() as u32;
+        let r = QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut n);
+        let _ = CloseHandle(p);
+        r.ok()?;
+        Some(PathBuf::from(String::from_utf16_lossy(&buf[..n as usize])))
+    }
+}
+
+fn app_of(h: HWND) -> Option<String> {
+    unsafe {
+        let mut pid = 0;
+        GetWindowThreadProcessId(h, Some(&mut pid));
+        let exe = exe_of(pid)?;
+        // Store applications live inside a shared host process; the window itself says who it is.
+        if exe.file_name().is_some_and(|n| n.eq_ignore_ascii_case("ApplicationFrameHost.exe")) {
+            let store: IPropertyStore = SHGetPropertyStoreForWindow(h).ok()?;
+            let id = store.GetValue(&PKEY_AppUserModel_ID).ok()?.to_string();
+            return (!id.is_empty()).then(|| format!("{APPS_FOLDER}{id}"));
+        }
+        if let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) {
+            let mut buf = [0u16; 256];
+            let mut n = buf.len() as u32;
+            let r = GetApplicationUserModelId(p, &mut n, Some(PWSTR(buf.as_mut_ptr())));
+            let _ = CloseHandle(p);
+            if r.is_ok() {
+                return Some(format!("{APPS_FOLDER}{}", from_wide(&buf)));
+            }
+        }
+        Some(key_of(&exe))
+    }
+}
+
+pub fn key_of(p: &Path) -> String {
+    p.to_string_lossy().to_lowercase()
+}
+
+fn display_name(key: &str) -> String {
+    if key.starts_with(APPS_FOLDER) {
+        return shell_name(key).unwrap_or_else(|| key[APPS_FOLDER.len()..].to_owned());
+    }
+    if let Some(d) = description(key) {
+        return d;
+    }
+    let stem = Path::new(key).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let mut c = stem.chars();
+    c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+}
+
+fn shell_name(key: &str) -> Option<String> {
+    unsafe {
+        let item: IShellItem = SHCreateItemFromParsingName(&wide(key), None).ok()?;
+        let p = item.GetDisplayName(SIGDN_NORMALDISPLAY).ok()?;
+        let s = p.to_string().ok();
+        CoTaskMemFree(Some(p.0.cast()));
+        s
+    }
+}
+
+/// "File description" from the version resource: what the Task Manager calls the program.
+fn description(path: &str) -> Option<String> {
+    unsafe {
+        let p = wide(path);
+        let size = GetFileVersionInfoSizeW(&p, None);
+        if size == 0 {
+            return None;
+        }
+        let mut buf = vec![0u8; size as usize];
+        GetFileVersionInfoW(&p, None, size, buf.as_mut_ptr().cast()).ok()?;
+        let query = |sub: &str| {
+            let (mut ptr, mut len) = (std::ptr::null_mut(), 0u32);
+            VerQueryValueW(buf.as_ptr().cast(), &wide(sub), &mut ptr, &mut len).as_bool().then_some((ptr, len))
+        };
+        let (t, n) = query("\\VarFileInfo\\Translation")?;
+        if n < 4 {
+            return None;
+        }
+        let t = std::slice::from_raw_parts(t.cast::<u16>(), 2);
+        let (s, n) = query(&format!("\\StringFileInfo\\{:04x}{:04x}\\FileDescription", t[0], t[1]))?;
+        let s = from_wide(std::slice::from_raw_parts(s.cast::<u16>(), n as usize));
+        let s = s.trim();
+        (!s.is_empty()).then(|| s.to_owned())
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Pin {
+    pub key: String,
+    /// What to open: may be a shortcut, which carries arguments the executable alone would lose.
+    pub target: String,
+    pub name: Option<String>,
+}
+
+/// Turns a line of `dock.pinned` into something that can be matched with windows and launched.
+pub fn resolve(entry: &str) -> Option<Pin> {
+    if entry.to_ascii_lowercase().starts_with(&APPS_FOLDER.to_ascii_lowercase()) {
+        return Some(Pin { key: format!("{APPS_FOLDER}{}", &entry[APPS_FOLDER.len()..]), target: entry.to_owned(), name: None });
+    }
+    let path = PathBuf::from(expand(entry));
+    if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk")) {
+        let exe = shortcut_target(&path)?;
+        return Some(Pin {
+            key: key_of(&exe),
+            target: path.to_string_lossy().into_owned(),
+            name: path.file_stem().map(|s| s.to_string_lossy().into_owned()),
+        });
+    }
+    path.exists().then(|| Pin { key: key_of(&path), target: path.to_string_lossy().into_owned(), name: None })
+}
+
+fn expand(s: &str) -> String {
+    use windows::Win32::System::Environment::ExpandEnvironmentStringsW;
+    let mut b = [0u16; 1024];
+    let n = unsafe { ExpandEnvironmentStringsW(&wide(s), Some(&mut b)) };
+    if n == 0 || n as usize > b.len() { s.to_owned() } else { from_wide(&b) }
+}
+
+fn shortcut_target(lnk: &Path) -> Option<PathBuf> {
+    unsafe {
+        let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
+        link.cast::<IPersistFile>().ok()?.Load(&wide(lnk), STGM_READ).ok()?;
+        let mut b = [0u16; MAX_PATH as usize];
+        link.GetPath(&mut b, std::ptr::null_mut(), 0).ok()?;
+        let s = from_wide(&b);
+        (!s.is_empty()).then(|| PathBuf::from(s))
+    }
+}
+
+/// First start: begin with what the user already keeps on the Windows taskbar.
+pub fn import_pins() -> Vec<String> {
+    let dir = PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default())
+        .join("Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\TaskBar");
+    let mut pins: Vec<String> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk")))
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect();
+    pins.sort_by_key(|p| p.to_lowercase());
+    let explorer = expand("%SystemRoot%\\explorer.exe");
+    if !pins.iter().any(|p| resolve(p).is_some_and(|p| p.key == explorer.to_lowercase())) {
+        pins.insert(0, explorer);
+    }
+    pins
+}
+
+pub fn open(target: &str) {
+    unsafe {
+        ShellExecuteW(None, w!("open"), &wide(target), None, None, SW_SHOWNORMAL);
+    }
+}
+
+pub fn focus(hwnd: isize) {
+    let h = HWND(hwnd as _);
+    unsafe {
+        if IsIconic(h).as_bool() {
+            let _ = ShowWindowAsync(h, SW_RESTORE);
+        }
+        let _ = SetForegroundWindow(h);
+    }
+}
+
+pub fn minimize(hwnd: isize) {
+    let _ = unsafe { ShowWindowAsync(HWND(hwnd as _), SW_MINIMIZE) };
+}
+
+/// Asks politely: the application may still offer to save.
+pub fn close(hwnd: isize) {
+    let _ = unsafe { PostMessageW(Some(HWND(hwnd as _)), WM_CLOSE, Default::default(), Default::default()) };
+}
+
+/// None when the recycle bin cannot be read, otherwise whether it holds something.
+pub fn trash_full() -> bool {
+    let mut i = SHQUERYRBINFO { cbSize: size_of::<SHQUERYRBINFO>() as u32, ..Default::default() };
+    unsafe { SHQueryRecycleBinW(None, &mut i).is_ok() && i.i64NumItems > 0 }
+}
+
+pub fn empty_trash() {
+    // The confirmation already happened in the menu.
+    std::thread::spawn(|| unsafe {
+        let _ = SHEmptyRecycleBinW(None, None, SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI);
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_path_and_its_window_share_the_same_key() {
+        let exe = std::env::current_exe().unwrap();
+        assert_eq!(resolve(&exe.to_string_lossy()).unwrap().key, key_of(&exe_of(std::process::id()).unwrap()));
+        assert!(resolve("C:\\nowhere\\nothing.exe").is_none());
+    }
+
+    #[test]
+    fn packaged_ids_are_normalised() {
+        let p = resolve("SHELL:appsfolder\\Vendor.App_1!Main").unwrap();
+        assert_eq!(p.key, "shell:AppsFolder\\Vendor.App_1!Main");
+    }
+}

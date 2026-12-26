@@ -1,0 +1,28 @@
+//! Everything that talks to Windows outside of drawing.
+
+pub mod apps;
+pub mod audio;
+pub mod commands;
+pub mod look;
+pub mod net;
+pub mod pictures;
+pub mod stats;
+pub mod taskbar;
+pub mod tray;
+pub mod wallpaper;
+
+use windows::core::HSTRING;
+
+/// Text up to the first NUL.
+pub fn from_wide(b: &[u16]) -> String {
+    String::from_utf16_lossy(&b[..b.iter().position(|c| *c == 0).unwrap_or(b.len())])
+}
+
+pub fn wide(s: impl AsRef<std::ffi::OsStr>) -> HSTRING {
+    HSTRING::from(s.as_ref())
+}
+
+/// `%APPDATA%\oedess`
+pub fn config_dir() -> std::path::PathBuf {
+    std::path::PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("oedess")
+}
