@@ -449,6 +449,7 @@ impl App {
             // Not when it closes: it still has to fade away with its pictures on.
             if self.panel() != Some(PanelKind::Launcher) {
                 self.forget_programs();
+                self.loader.rest();
             }
             self.p.icons.shrink(&self.p.gfx);
             self.p.gfx.trim();
@@ -597,6 +598,13 @@ impl App {
         self.cfg.widgets.enabled && self.cfg.widgets.items.contains(&w)
     }
 
+    fn load(&mut self, jobs: Vec<Job>) {
+        if !jobs.is_empty() {
+            self.loader.load(jobs);
+            self.trim_at.get_or_insert(Instant::now() + Duration::from_secs(3));
+        }
+    }
+
     fn load_wallpapers(&mut self) {
         let mut wanted: Vec<(Source, Vec<isize>)> = Vec::new();
         for s in &self.screens {
@@ -607,7 +615,7 @@ impl App {
                 None => wanted.push((source, vec![s.at.monitor])),
             }
         }
-        self.loader.load(wanted.into_iter().map(|(source, screens)| Job::Wallpaper { source, screens }).collect());
+        self.load(wanted.into_iter().map(|(source, screens)| Job::Wallpaper { source, screens }).collect());
     }
 
     /// Brings every surface and service in line with the configuration. Safe to call at any time.
@@ -913,7 +921,7 @@ impl App {
                 active: false,
             });
         }
-        self.loader.load(jobs);
+        self.load(jobs);
         self.model.dock = items;
         self.sync_dock();
 
@@ -1153,7 +1161,7 @@ impl App {
         rows.sort_by_key(|r| std::cmp::Reverse(r.memory));
         let by_memory = pick(self, &rows);
         (self.model.stats.by_cpu, self.model.stats.by_memory) = (by_cpu, by_memory);
-        self.loader.load(jobs);
+        self.load(jobs);
     }
 
     /// Lets go of everything that only an open panel needs.

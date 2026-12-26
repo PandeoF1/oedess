@@ -174,7 +174,7 @@ impl App {
         l.query.clear();
         self.search();
         // What was installed since last time will slip in when the new list arrives.
-        self.loader.load(vec![Job::Programs]);
+        self.load(vec![Job::Programs]);
     }
 
     /// Finds what answers the query, and asks for the pictures of the page on display.
@@ -194,7 +194,7 @@ impl App {
         let page = l.found.iter().skip(l.page * launcher::PAGE).take(launcher::PAGE);
         let missing: Vec<Job> =
             page.map(|i| &l.programs[*i].target).filter(|t| self.asked.insert((*t).clone())).map(|t| Job::ProgramIcon(t.clone())).collect();
-        self.loader.load(missing);
+        self.load(missing);
         self.redraw_popup();
     }
 

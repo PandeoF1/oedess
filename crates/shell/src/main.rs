@@ -86,6 +86,7 @@ mod imp {
                     sys::taskbar::guard(pid, state);
                 }
             }
+            Some("--clerk") => sys::pictures::clerk(),
             Some("--after") => {
                 sys::taskbar::wait_for(args.get(1).and_then(|a| a.parse().ok()).unwrap_or(0));
                 start();

@@ -1,13 +1,18 @@
-//! Icons and wallpapers are read on a short-lived thread: the shell may take its time to answer, a frame may not.
+//! Icons and wallpapers are read away from the interface: the shell may take its time to answer, a frame may not.
 
+use std::io::{Read, Write};
 use std::path::PathBuf;
+use std::process::{ChildStdin, Command, Stdio};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use windows::Win32::Foundation::{HWND, LPARAM, SIZE, WPARAM};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
+use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 use windows::Win32::UI::Shell::{IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY};
 use windows::Win32::UI::WindowsAndMessaging::{DI_NORMAL, DrawIconEx, HICON, PostMessageW};
+
+use oedess_core::search;
 
 use super::wide;
 use crate::gfx::icons::SIDE;
@@ -47,47 +52,184 @@ pub enum Done {
     ProgramIcon { target: String, px: Vec<u8> },
 }
 
+/// Asking the shell for icons makes it load what other programs plug into it: cloud drives, archivers, version control. They
+/// weigh megabytes and never leave. So a second copy of oedess asks, and takes all of it away when it ends.
 pub struct Loader {
     tx: Sender<Done>,
     pub rx: Receiver<Done>,
     window: isize,
     message: u32,
+    clerk: Option<ChildStdin>,
 }
 
 impl Loader {
     /// `message` is posted to `window` when results are waiting in `rx`.
     pub fn new(window: HWND, message: u32) -> Self {
         let (tx, rx) = channel();
-        Self { tx, rx, window: window.0 as isize, message }
+        Self { tx, rx, window: window.0 as isize, message, clerk: None }
     }
 
-    pub fn load(&self, jobs: Vec<Job>) {
+    pub fn load(&mut self, jobs: Vec<Job>) {
+        let (ours, shell): (Vec<Job>, Vec<Job>) = jobs.into_iter().partition(|j| matches!(j, Job::Wallpaper { .. }));
+        self.here(ours);
+        if shell.is_empty() {
+            return;
+        }
+        let lines: String = shell.iter().map(line).collect();
+        // The clerk may have been killed, or taken down by what it loaded: a second one gets a chance.
+        for _ in 0..2 {
+            if self.clerk.is_none() {
+                self.clerk = self.hire();
+            }
+            let Some(c) = &mut self.clerk else { break };
+            if c.write_all(lines.as_bytes()).is_ok() {
+                return;
+            }
+            self.clerk = None;
+        }
+        self.here(shell);
+    }
+
+    /// Lets the second process go, once it is done with what it was asked.
+    pub fn rest(&mut self) {
+        self.clerk = None;
+    }
+
+    fn hire(&self) -> Option<ChildStdin> {
+        use std::os::windows::process::CommandExt;
+        let mut child = Command::new(std::env::current_exe().ok()?)
+            .arg("--clerk")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW.0)
+            .spawn()
+            .ok()?;
+        let (stdin, mut stdout) = (child.stdin.take()?, child.stdout.take()?);
+        let send = self.sender();
+        std::thread::spawn(move || {
+            while let Some(d) = receive(&mut stdout) {
+                if !send(d) {
+                    break;
+                }
+            }
+            let _ = child.wait();
+        });
+        Some(stdin)
+    }
+
+    fn sender(&self) -> impl Fn(Done) -> bool + Send + 'static {
+        let (tx, window, message) = (self.tx.clone(), self.window, self.message);
+        move |d| {
+            let ok = tx.send(d).is_ok();
+            let _ = unsafe { PostMessageW(Some(HWND(window as _)), message, WPARAM(0), LPARAM(0)) };
+            ok
+        }
+    }
+
+    fn here(&self, jobs: Vec<Job>) {
         if jobs.is_empty() {
             return;
         }
-        let (tx, window, message) = (self.tx.clone(), self.window, self.message);
-        std::thread::spawn(move || unsafe {
-            let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
-            for job in jobs {
-                let done = match job {
-                    Job::Icon { key, target } => icon(&target).map(|px| Done::Icon { key, px }),
-                    Job::Wallpaper { source: s, screens } => {
-                        let image = s.path.and_then(|p| image::load(&p, s.screen, s.size, s.fit, s.background).ok());
-                        Some(Done::Wallpaper { image: image.unwrap_or_else(|| plain(s.size, s.background)), screens })
-                    }
-                    Job::Programs => Some(Done::Programs(super::apps::installed())),
-                    Job::ProgramIcon(target) => icon(&target).map(|px| Done::ProgramIcon { target, px }),
-                };
-                if let Some(d) = done
-                    && tx.send(d).is_ok()
-                {
-                    let _ = PostMessageW(Some(HWND(window as _)), message, WPARAM(0), LPARAM(0));
-                }
-            }
+        let send = self.sender();
+        std::thread::spawn(move || {
+            let com = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok();
+            jobs.into_iter().filter_map(perform).all(send);
             if com {
-                CoUninitialize();
+                unsafe { CoUninitialize() };
             }
         });
+    }
+}
+
+fn perform(j: Job) -> Option<Done> {
+    match j {
+        Job::Icon { key, target } => icon(&target).map(|px| Done::Icon { key, px }),
+        Job::Wallpaper { source: s, screens } => {
+            let image = s.path.and_then(|p| image::load(&p, s.screen, s.size, s.fit, s.background).ok());
+            Some(Done::Wallpaper { image: image.unwrap_or_else(|| plain(s.size, s.background)), screens })
+        }
+        Job::Programs => Some(Done::Programs(super::apps::installed())),
+        Job::ProgramIcon(target) => icon(&target).map(|px| Done::ProgramIcon { target, px }),
+    }
+}
+
+/// The second process: answers each line it reads, and ends when nobody is left to ask.
+pub fn clerk() {
+    let mut out = std::io::stdout().lock();
+    for l in std::io::stdin().lines().map_while(Result::ok) {
+        if let Some(d) = job(&l).and_then(perform)
+            && send(&mut out, &d).is_err()
+        {
+            break;
+        }
+    }
+}
+
+// Neither names nor paths can hold a tab or a line break on Windows.
+fn line(j: &Job) -> String {
+    match j {
+        Job::Icon { key, target } => format!("icon\t{key}\t{target}\n"),
+        Job::ProgramIcon(target) => format!("program\t{target}\n"),
+        Job::Programs => "programs\n".into(),
+        Job::Wallpaper { .. } => String::new(),
+    }
+}
+
+fn job(line: &str) -> Option<Job> {
+    let mut p = line.split('\t');
+    match (p.next()?, p.next(), p.next()) {
+        ("icon", Some(k), Some(t)) => Some(Job::Icon { key: k.into(), target: t.into() }),
+        ("program", Some(t), None) => Some(Job::ProgramIcon(t.into())),
+        ("programs", None, None) => Some(Job::Programs),
+        _ => None,
+    }
+}
+
+/// An answer: a letter, then two pieces of data preceded by their length.
+fn send(out: &mut impl Write, d: &Done) -> std::io::Result<()> {
+    let list: String;
+    let (kind, name, data) = match d {
+        Done::Icon { key, px } => (b'i', key.as_str(), px.as_slice()),
+        Done::ProgramIcon { target, px } => (b'p', target.as_str(), px.as_slice()),
+        Done::Programs(all) => {
+            list = all.iter().map(|p| format!("{}\t{}\n", p.name, p.target)).collect();
+            (b'l', "", list.as_bytes())
+        }
+        Done::Wallpaper { .. } => return Ok(()),
+    };
+    out.write_all(&[kind])?;
+    for piece in [name.as_bytes(), data] {
+        out.write_all(&(piece.len() as u32).to_le_bytes())?;
+        out.write_all(piece)?;
+    }
+    out.flush()
+}
+
+fn receive(from: &mut impl Read) -> Option<Done> {
+    let mut kind = [0];
+    from.read_exact(&mut kind).ok()?;
+    let mut piece = || {
+        let mut n = [0; 4];
+        from.read_exact(&mut n).ok()?;
+        let n = u32::from_le_bytes(n) as usize;
+        let mut data = vec![0; if n <= 1 << 24 { n } else { return None }];
+        from.read_exact(&mut data).ok()?;
+        Some(data)
+    };
+    let (name, data) = (String::from_utf8(piece()?).ok()?, piece()?);
+    let picture = data.len() == SIDE * SIDE * 4;
+    match kind[0] {
+        b'i' if picture => Some(Done::Icon { key: name, px: data }),
+        b'p' if picture => Some(Done::ProgramIcon { target: name, px: data }),
+        b'l' => {
+            let program = |l: &str| {
+                let (name, target) = l.split_once('\t')?;
+                Some(Program { folded: search::fold(name), name: name.into(), target: target.into() })
+            };
+            Some(Done::Programs(String::from_utf8(data).ok()?.lines().filter_map(program).collect()))
+        }
+        _ => None,
     }
 }
 
@@ -260,5 +402,27 @@ mod tests {
         };
         assert!(adrift(&square(n / 5, false)) && adrift(&square(n / 5, true)));
         assert!(!adrift(&square(n * 3 / 4, false)) && !adrift(&square(n, false)));
+    }
+
+    #[test]
+    fn answers_survive_the_trip_between_processes() {
+        let p = Program { name: "Éditeur".into(), target: "shell:AppsFolder\\x!y".into(), folded: "editeur".into() };
+        let mut wire = Vec::new();
+        send(&mut wire, &Done::Programs(vec![p])).unwrap();
+        send(&mut wire, &Done::Icon { key: "a".into(), px: vec![7; SIDE * SIDE * 4] }).unwrap();
+        let mut from = wire.as_slice();
+        let Some(Done::Programs(l)) = receive(&mut from) else { panic!() };
+        assert_eq!((l[0].name.as_str(), l[0].target.as_str(), l[0].folded.as_str()), ("Éditeur", "shell:AppsFolder\\x!y", "editeur"));
+        assert!(matches!(receive(&mut from), Some(Done::Icon { key, px }) if key == "a" && px[9] == 7));
+        assert!(receive(&mut from).is_none());
+        assert!(receive(&mut [b'i', 255, 255, 255, 255].as_slice()).is_none());
+    }
+
+    #[test]
+    fn requests_survive_it_too() {
+        let same = |j: Job| line(&j) == line(&job(line(&j).trim_end()).unwrap());
+        assert!(same(Job::Programs) && same(Job::ProgramIcon("a b".into())));
+        assert!(same(Job::Icon { key: "k".into(), target: "c:\\x y.exe".into() }));
+        assert!(job("format\tc:").is_none());
     }
 }
