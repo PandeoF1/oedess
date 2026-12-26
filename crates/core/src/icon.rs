@@ -12,13 +12,22 @@ pub struct IconShape {
     pub edge: Color,
     /// Mean lightness of the visible pixels.
     pub lightness: f32,
+    /// Drawn in shades of grey only.
+    pub gray: bool,
+}
+
+impl IconShape {
+    /// A plain white symbol on light glass, or a black one on dark glass: made for another background.
+    pub fn lost_on(&self, dark: bool) -> bool {
+        self.gray && !self.full_bleed && if dark { self.lightness < 0.3 } else { self.lightness > 0.7 }
+    }
 }
 
 /// `px` is premultiplied BGRA, `size` x `size`.
 pub fn analyze(px: &[u8], size: usize) -> IconShape {
     let alpha = |x: usize, y: usize| px[(y * size + x) * 4 + 3];
     let (mut x0, mut y0, mut x1, mut y1) = (size, size, 0, 0);
-    let (mut opaque, mut weight, mut light) = (0usize, 0.0f32, 0.0f32);
+    let (mut opaque, mut weight, mut light, mut chroma) = (0usize, 0.0f32, 0.0f32, 0.0f32);
     for y in 0..size {
         for x in 0..size {
             let a = alpha(x, y);
@@ -29,10 +38,11 @@ pub fn analyze(px: &[u8], size: usize) -> IconShape {
             let p = &px[(y * size + x) * 4..][..4];
             weight += a as f32;
             light += 0.0722 * p[0] as f32 + 0.7152 * p[1] as f32 + 0.2126 * p[2] as f32;
+            chroma += (p[0].max(p[1]).max(p[2]) - p[0].min(p[1]).min(p[2])) as f32;
         }
     }
     if x1 <= x0 {
-        return IconShape { full_bleed: false, crop: [0.0, 0.0, 1.0, 1.0], edge: Color::CLEAR, lightness: 0.5 };
+        return IconShape { full_bleed: false, crop: [0.0, 0.0, 1.0, 1.0], edge: Color::CLEAR, lightness: 0.5, gray: true };
     }
     let (w, h) = (x1 - x0, y1 - y0);
     let coverage = opaque as f32 / (w * h) as f32;
@@ -71,6 +81,7 @@ pub fn analyze(px: &[u8], size: usize) -> IconShape {
         crop: [(cx - side * 0.5) / s, (cy - side * 0.5) / s, side / s, side / s],
         edge,
         lightness: if weight > 0.0 { light / weight } else { 0.5 },
+        gray: chroma < 0.06 * weight,
     }
 }
 
@@ -109,6 +120,14 @@ mod tests {
         let s = analyze(&draw(64, |x, y| ((0.25..0.75).contains(&x) && (0.25..0.75).contains(&y)).then_some([9; 3])), 64);
         assert!(s.full_bleed);
         assert_eq!(s.crop, [0.25, 0.25, 0.5, 0.5]);
+    }
+
+    #[test]
+    fn symbols_made_for_another_background_are_spotted() {
+        let ring = |c| analyze(&draw(64, move |x, y| ((0.3..0.5).contains(&(x - 0.5).hypot(y - 0.5))).then_some(c)), 64);
+        assert!(ring([255; 3]).lost_on(false) && !ring([255; 3]).lost_on(true));
+        assert!(ring([20; 3]).lost_on(true) && !ring([20; 3]).lost_on(false));
+        assert!(!ring([255, 230, 120]).lost_on(false));
     }
 
     #[test]

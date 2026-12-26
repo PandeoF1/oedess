@@ -37,7 +37,7 @@ impl Backdrop {
     /// An empty backdrop for live capture, at full resolution.
     pub fn blank(gfx: &Gfx, w: u32, h: u32, like: Option<&Backdrop>) -> Result<Self> {
         let lum = like.map_or_else(|| vec![0.2; THUMB * THUMB], |b| b.lum.clone());
-        Self::around(gfx, gfx.texture(w, h, None, false)?, lum)
+        Self::around(gfx, gfx.shared(w, h)?, lum)
     }
 
     fn around(gfx: &Gfx, sharp: Texture, lum: Vec<f32>) -> Result<Self> {

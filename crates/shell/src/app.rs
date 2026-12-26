@@ -114,7 +114,10 @@ pub struct App {
     settings: Option<(Surface, SettingsView)>,
     gesture: Gesture,
 
-    _watch: taskbar::Strip,
+    /// Tells us about full-screen applications, even with both fixtures off.
+    watch: Option<taskbar::Strip>,
+    /// The Explorer whose taskbar we keep hidden, and the hook that notices it coming back.
+    explorer: (u32, HWINEVENTHOOK),
     loader: Loader,
     audio: Option<Audio>,
     tray: Option<Tray>,
@@ -219,7 +222,8 @@ impl App {
             closing: Vec::new(),
             settings: None,
             gesture: Gesture::None,
-            _watch: taskbar::Strip::new(ctl, true),
+            watch: Some(taskbar::Strip::new(ctl, true)),
+            explorer: Default::default(),
             loader: Loader::new(ctl, WM_LOADED),
             audio: Audio::new(ctl, WM_AUDIO).ok(),
             tray: None,
@@ -261,16 +265,27 @@ impl App {
         ] {
             hook(r, 0, 0);
         }
-        if let Some(h) = taskbar::main_bar() {
-            let mut pid = 0;
-            let thread = unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
-            hook(EVENT_OBJECT_SHOW..=EVENT_OBJECT_SHOW, pid, thread);
-        }
+        me.follow_explorer();
         me.find_monitor();
         me.load_pins();
         me.refresh();
         me.configure(true)?;
         Ok(me)
+    }
+
+    /// Hooks the current Explorer. Returns true if it is not the one we knew.
+    fn follow_explorer(&mut self) -> bool {
+        let Some(h) = taskbar::main_bar() else { return false };
+        let mut pid = 0;
+        let thread = unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
+        if pid == self.explorer.0 {
+            return false;
+        }
+        if !self.explorer.1.is_invalid() {
+            let _ = unsafe { UnhookWinEvent(self.explorer.1) };
+        }
+        self.explorer = (pid, hook(EVENT_OBJECT_SHOW..=EVENT_OBJECT_SHOW, pid, thread));
+        true
     }
 
     // ---------------------------------------------------------------------------------------------------------- main loop
@@ -501,7 +516,6 @@ impl App {
             let at = [self.screen.left, self.screen.top, sw, to_px(t.bar_height + t.bar_margin + below)];
             if self.bar.is_none() {
                 self.bar = Some(Surface::new(&self.p.gfx, &self.comp, S::MenuBar.get(self.lang), Level::Fixture, at, k)?);
-                self.bar_strip = self.bar.as_ref().map(|s| taskbar::Strip::new(s.hwnd, true));
             }
             let s = self.bar.as_mut().unwrap();
             s.scale = k;
@@ -512,9 +526,8 @@ impl App {
                 sw as f32 / k,
                 t.bar_height + t.bar_margin + if t.bar_shape == BarShape::Clear { 0.0 } else { 14.0 },
             ));
-            if let Some(strip) = &self.bar_strip {
-                strip.reserve(self.screen, to_px(t.bar_height + t.bar_margin));
-            }
+            let strip = self.bar_strip.get_or_insert_with(|| taskbar::Strip::new(s.hwnd, true));
+            strip.reserve(self.screen, to_px(t.bar_height + t.bar_margin));
         } else {
             self.bar_strip = None;
             self.bar = None;
@@ -785,8 +798,11 @@ impl App {
     /// Decides, for each surface, whether the glass shows the refracted wallpaper or lets the system blur a window.
     fn covered(&mut self) {
         let live = self.live_picture.is_some();
+        // Windows stops blurring to save the battery, and never does without a graphics card. Glass that keeps showing the
+        // blurred wallpaper beats a grey hole.
+        let blur = !self.saver && !self.p.gfx.software;
         let mut rects: Vec<RECT> = Vec::new();
-        if !live {
+        if !live && blur {
             for w in &self.wins {
                 let h = HWND(w.hwnd as _);
                 let mut r = RECT::default();
@@ -814,7 +830,7 @@ impl App {
                 (r.left, r.top) = (s.pos.0 + g.x as i32, s.pos.1 + g.y as i32);
                 (r.right, r.bottom) = (r.left + g.w as i32, r.top + g.h as i32);
             }
-            let hidden = rects.iter().any(|w| overlap(w, &r)) || settings.is_some_and(|(h, w)| h != s.hwnd && overlap(&w, &r));
+            let hidden = rects.iter().any(|w| overlap(w, &r)) || blur && settings.is_some_and(|(h, w)| h != s.hwnd && overlap(&w, &r));
             let target = if hidden { 0.0 } else { 1.0 };
             if s.picture.target != target {
                 s.picture.target = target;
@@ -959,7 +975,7 @@ impl App {
         }
         if p.saver != self.saver {
             self.saver = p.saver;
-            if self.cfg.glass.mode == GlassMode::Live && self.bar.is_some() {
+            if self.bar.is_some() || self.dock.is_some() {
                 let _ = self.configure(false);
             }
         }
@@ -1692,6 +1708,12 @@ impl App {
                 }
                 if let Some(t) = &self.tray {
                     t.raise();
+                }
+                if self.follow_explorer() {
+                    // The reserved strips lived in the old one.
+                    (self.watch, self.bar_strip, self.dock_strip) = (None, None, None);
+                    self.watch = Some(taskbar::Strip::new(self.ctl, true));
+                    self.configure(false)?;
                 }
             }
             // A second copy was started: that is how one reaches the settings when the menu bar is off.

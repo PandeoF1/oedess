@@ -211,7 +211,7 @@ impl<'a> Draw<'a> {
         let e = info.edge;
         let i = Inst {
             rect: self.px(d.rect),
-            aux: info.uv,
+            aux: info.crop,
             c0: d.ink.alpha(d.opacity * self.opacity).array(),
             c1: [e.r, e.g, e.b, if info.full_bleed { 1.0 } else { 0.0 }],
             p: [d.radius * self.scale, d.glyph, 0.0, 0.0],

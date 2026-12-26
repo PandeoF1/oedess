@@ -238,7 +238,12 @@ fn tray(ui: &mut Ui, a: Rect, m: &Model) {
         ui.wash(r.inset(2.0), 11.0, touch, ui.t.text);
         let ic = r.inset((TRAY_CELL - 20.0) * 0.5);
         match t.icon {
-            Some(icon) => ui.d.icon(IconDraw { id: icon, rect: ic, radius: 0.0, glyph: 0.0, ink: Color::WHITE, opacity: 1.0 }),
+            Some(icon) => {
+                // Windows expects these to sit on a taskbar, whose colour is not ours.
+                let lost = ui.d.icons.info(icon).is_some_and(|i| i.lost_on(ui.t.dark));
+                let (glyph, ink) = if lost { (1.0, ui.t.text) } else { (0.0, Color::WHITE) };
+                ui.d.icon(IconDraw { id: icon, rect: ic, radius: 0.0, glyph, ink, opacity: 1.0 })
+            }
             None => ui.d.glyph(Glyph::App, ic, ui.t.text_dim),
         }
         ui.focus_ring(nid, r.inset(2.0), 11.0);

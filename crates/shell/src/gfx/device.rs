@@ -38,6 +38,8 @@ pub struct Gfx {
     raster: ID3D11RasterizerState,
     raster_scissor: ID3D11RasterizerState,
     sampler: ID3D11SamplerState,
+    /// Everything is drawn by the processor: a virtual machine, or a missing driver.
+    pub software: bool,
 }
 
 /// A texture that shaders can read, and optionally draw into.
@@ -143,6 +145,8 @@ impl Gfx {
                 raster: raster.unwrap(),
                 raster_scissor: raster_scissor.unwrap(),
                 sampler: sampler.unwrap(),
+                // Microsoft's basic renderer has a fixed identity.
+                software: dxgi.GetAdapter()?.GetDesc()?.VendorId == 0x1414,
                 device,
                 ctx,
                 d2d,
@@ -154,6 +158,15 @@ impl Gfx {
 
     /// A BGRA texture; `pixels` is premultiplied and tightly packed.
     pub fn texture(&self, w: u32, h: u32, pixels: Option<&[u8]>, target: bool) -> Result<Texture> {
+        self.texture_with(w, h, pixels, target, 0)
+    }
+
+    /// A texture that another device can open and write to.
+    pub fn shared(&self, w: u32, h: u32) -> Result<Texture> {
+        self.texture_with(w, h, None, true, D3D11_RESOURCE_MISC_SHARED.0 as u32)
+    }
+
+    fn texture_with(&self, w: u32, h: u32, pixels: Option<&[u8]>, target: bool, misc: u32) -> Result<Texture> {
         let desc = D3D11_TEXTURE2D_DESC {
             Width: w,
             Height: h,
@@ -163,6 +176,7 @@ impl Gfx {
             SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
             Usage: D3D11_USAGE_DEFAULT,
             BindFlags: (D3D11_BIND_SHADER_RESOURCE.0 | if target { D3D11_BIND_RENDER_TARGET.0 } else { 0 }) as u32,
+            MiscFlags: misc,
             ..Default::default()
         };
         let init = pixels.map(|p| {
@@ -295,24 +309,31 @@ unsafe fn create_device() -> Result<(ID3D11Device, ID3D11DeviceContext)> {
             if kind == D3D_DRIVER_TYPE_UNKNOWN && adapter.is_none() {
                 continue;
             }
-            let (mut device, mut ctx) = (None, None);
-            match D3D11CreateDevice(
-                adapter.as_ref(),
-                kind,
-                HMODULE::default(),
-                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
-                Some(&[D3D_FEATURE_LEVEL_11_0]),
-                D3D11_SDK_VERSION,
-                Some(&mut device),
-                None,
-                Some(&mut ctx),
-            ) {
-                Ok(()) => return Ok((device.unwrap(), ctx.unwrap())),
+            match device_on(adapter.as_ref(), kind) {
+                Ok(d) => return Ok(d),
                 Err(e) => last = e,
             }
         }
         Err(last)
     }
+}
+
+pub fn device_on(adapter: Option<&IDXGIAdapter>, kind: D3D_DRIVER_TYPE) -> Result<(ID3D11Device, ID3D11DeviceContext)> {
+    let (mut device, mut ctx) = (None, None);
+    unsafe {
+        D3D11CreateDevice(
+            adapter,
+            kind,
+            HMODULE::default(),
+            D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+            Some(&[D3D_FEATURE_LEVEL_11_0]),
+            D3D11_SDK_VERSION,
+            Some(&mut device),
+            None,
+            Some(&mut ctx),
+        )?
+    };
+    Ok((device.unwrap(), ctx.unwrap()))
 }
 
 unsafe fn dynamic_buffer(device: &ID3D11Device, size: usize, bind: D3D11_BIND_FLAG) -> Result<ID3D11Buffer> {

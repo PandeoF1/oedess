@@ -1,7 +1,6 @@
 //! Application icons: one texture array with mip levels, so a whole dock is a single draw call at any size.
 
-use oedess_core::color::Color;
-use oedess_core::icon;
+use oedess_core::icon::{self, IconShape};
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::core::Result;
@@ -14,18 +13,10 @@ const MIPS: u32 = 5;
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct IconId(pub u16);
 
-#[derive(Clone, Copy)]
-pub struct IconInfo {
-    pub uv: [f32; 4],
-    pub full_bleed: bool,
-    pub edge: Color,
-    pub lightness: f32,
-}
-
 #[derive(Default)]
 pub struct Icons {
     array: Option<(ID3D11Texture2D, ID3D11ShaderResourceView)>,
-    slots: Vec<Option<IconInfo>>,
+    slots: Vec<Option<IconShape>>,
 }
 
 impl Icons {
@@ -33,7 +24,7 @@ impl Icons {
         self.array.as_ref().map(|a| a.1.clone())
     }
 
-    pub fn info(&self, id: IconId) -> Option<IconInfo> {
+    pub fn info(&self, id: IconId) -> Option<IconShape> {
         self.slots.get(id.0 as usize).copied().flatten()
     }
 
@@ -64,7 +55,7 @@ impl Icons {
                 level = halve(&level, side);
             }
         }
-        self.slots[slot] = Some(IconInfo { uv: shape.crop, full_bleed: shape.full_bleed, edge: shape.edge, lightness: shape.lightness });
+        self.slots[slot] = Some(shape);
         Ok(IconId(slot as u16))
     }
 

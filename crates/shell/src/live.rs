@@ -11,13 +11,14 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
+use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_UNKNOWN;
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::*;
 use windows::Win32::Graphics::Gdi::HMONITOR;
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 use windows::core::{Interface, Result};
 
-use crate::gfx::Gfx;
+use crate::gfx::{Gfx, device_on};
 use crate::window::WM_LIVE;
 
 #[derive(Default)]
@@ -34,25 +35,51 @@ pub struct Live {
     shared: Arc<Mutex<Shared>>,
 }
 
-/// COM pointers the thread needs. The device is switched to multithread-protected mode before they cross over, and the
-/// thread only issues copies, which do not depend on the state of the pipeline.
+/// What the thread works with. It has a device of its own: waiting for the next frame holds the device's lock, and on a
+/// shared one that would freeze the interface. The picture itself is a texture both devices can see.
 struct Remote {
     device: ID3D11Device,
     ctx: ID3D11DeviceContext,
     into: ID3D11Texture2D,
     output: IDXGIOutput1,
+    done: ID3D11Query,
 }
+// Built on the main thread, then used by the capture thread alone.
 unsafe impl Send for Remote {}
+
+impl Remote {
+    /// Sends the copies off and waits for them, so that the picture is complete before anyone hears about it.
+    unsafe fn finish(&self) {
+        unsafe {
+            self.ctx.End(&self.done);
+            self.ctx.Flush();
+            for _ in 0..200 {
+                let mut over = 0i32;
+                let size = size_of::<i32>() as u32;
+                // Not ready is a success code, so the value tells.
+                if self.ctx.GetData(&self.done, Some((&mut over as *mut i32).cast()), size, 0).is_err() || over != 0 {
+                    break;
+                }
+                std::thread::sleep(Duration::from_micros(200));
+            }
+        }
+    }
+}
 
 impl Live {
     pub fn start(gfx: &Gfx, monitor: HMONITOR, into: &ID3D11Texture2D, window: HWND) -> Result<Self> {
         unsafe {
-            let output = find_output(gfx, monitor)?;
+            let adapter = gfx.device.cast::<IDXGIDevice>()?.GetAdapter()?;
+            let output = find_output(&adapter, monitor)?;
+            let (device, ctx) = device_on(Some(&adapter), D3D_DRIVER_TYPE_UNKNOWN)?;
             // Fails early, on this thread, when the desktop cannot be duplicated (remote session, another adapter).
-            drop(output.DuplicateOutput(&gfx.device)?);
-            let _ = gfx.ctx.cast::<ID3D11Multithread>()?.SetMultithreadProtected(true);
+            drop(output.DuplicateOutput(&device)?);
+            let mut shared_into: Option<ID3D11Texture2D> = None;
+            device.OpenSharedResource(into.cast::<IDXGIResource>()?.GetSharedHandle()?, &mut shared_into)?;
+            let mut done = None;
+            device.CreateQuery(&D3D11_QUERY_DESC { Query: D3D11_QUERY_EVENT, MiscFlags: 0 }, Some(&mut done))?;
             let me = Self { stop: Arc::default(), pending: Arc::default(), shared: Arc::default() };
-            let remote = Remote { device: gfx.device.clone(), ctx: gfx.ctx.clone(), into: into.clone(), output };
+            let remote = Remote { device, ctx, into: shared_into.unwrap(), output, done: done.unwrap() };
             let (stop, pending, shared, window) = (me.stop.clone(), me.pending.clone(), me.shared.clone(), window.0 as isize);
             std::thread::spawn(move || run(remote, &stop, &pending, &shared, window));
             Ok(me)
@@ -79,9 +106,8 @@ impl Drop for Live {
     }
 }
 
-unsafe fn find_output(gfx: &Gfx, monitor: HMONITOR) -> Result<IDXGIOutput1> {
+unsafe fn find_output(adapter: &IDXGIAdapter, monitor: HMONITOR) -> Result<IDXGIOutput1> {
     unsafe {
-        let adapter = gfx.device.cast::<IDXGIDevice>()?.GetAdapter()?;
         let mut i = 0;
         loop {
             let o = adapter.EnumOutputs(i)?;
@@ -123,6 +149,7 @@ unsafe fn duplicate(r: &Remote, stop: &AtomicBool, pending: &AtomicBool, shared:
                 if first || fresh {
                     // Everything, once: a menu that opens later must not start from a black picture.
                     r.ctx.CopySubresourceRegion(&r.into, 0, 0, 0, 0, &desk, 0, None);
+                    r.finish();
                     first = false;
                     notify(pending, window);
                 } else if touched(&dup, &info, &mut rects, &regions) {
@@ -137,6 +164,7 @@ unsafe fn duplicate(r: &Remote, stop: &AtomicBool, pending: &AtomicBool, shared:
                         };
                         r.ctx.CopySubresourceRegion(&r.into, 0, b.left, b.top, 0, &desk, 0, Some(&b));
                     }
+                    r.finish();
                     notify(pending, window);
                 }
             }

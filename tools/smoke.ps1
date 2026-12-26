@@ -24,6 +24,11 @@ public static class Win {
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool SystemParametersInfo(uint a, uint b, string c, uint d);
     [DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint a, uint b, ref RECT c, uint d);
+    [DllImport("user32.dll")] static extern IntPtr SendMessageTimeout(IntPtr h, uint m, IntPtr w, IntPtr l, uint f, uint ms, out IntPtr r);
+    public static bool Answers() {
+        IntPtr r, h = FindWindowEx(IntPtr.Zero, IntPtr.Zero, "oedess.controller", null);
+        return h != IntPtr.Zero && SendMessageTimeout(h, 0, IntPtr.Zero, IntPtr.Zero, 2, 2000, out r) != IntPtr.Zero;
+    }
     public struct RECT { public int L, T, R, B; }
     // Visibility of the taskbar that belongs to Explorer, not to us.
     public static bool Taskbar(uint notPid) {
@@ -77,6 +82,11 @@ function Measure-Idle($label, $seconds) {
     $private = (Get-CimInstance Win32_PerfFormattedData_PerfProc_Process -Filter "IDProcess=$($script:p.Id)").WorkingSetPrivate / 1MB
     Write-Host ("{0}: cpu {1:N3} % of one core, private working set {2:N1} MB, commit {3:N1} MB, threads {4}, handles {5}" -f `
         $label, $cpu, $private, ($script:p.PrivateMemorySize64 / 1MB), $script:p.Threads.Count, $script:p.HandleCount)
+    # The guard that puts the taskbar back after a crash is ours too, so it counts.
+    foreach ($g in Get-Process oedess -ErrorAction SilentlyContinue | Where-Object Id -ne $script:p.Id) {
+        $own = (Get-CimInstance Win32_PerfFormattedData_PerfProc_Process -Filter "IDProcess=$($g.Id)").WorkingSetPrivate / 1MB
+        Write-Host ("{0}: guard process, private working set {1:N1} MB" -f $label, $own)
+    }
     return $cpu
 }
 function Start-Oedess {
@@ -105,6 +115,8 @@ foreach ($a in @(
 # The real thing -------------------------------------------------------------------------------------------------------
 $before = [Win]::WorkArea()
 Start-Oedess
+# Server editions turn animations off, and oedess follows. Here we want to see them.
+(Get-Content $config -Raw) -replace '(?m)^mode = "auto"', 'mode = "full"' | Set-Content $config -NoNewline
 [void][Win]::SetCursorPos(960, 400)
 Start-Sleep 1
 Shot '1-desktop'
@@ -158,20 +170,31 @@ foreach ($style in 'cupertino', 'ilots') {
     (Get-Content $config -Raw) -replace '(?m)^style = "\w+"', "style = `"$style`"" | Set-Content $config -NoNewline
     Start-Sleep 2
     Shot "style-$style"
-    Check "$style survives" (-not $p.HasExited)
+    Check "$style is applied" ([Win]::Answers())
 }
 (Get-Content $config -Raw) -replace '(?m)^mode = "hybrid"', 'mode = "live"' | Set-Content $config -NoNewline
 Start-Sleep 3
-Check 'live mode survives' (-not $p.HasExited)
+Check 'live mode keeps answering' ([Win]::Answers())
 [void](Measure-Idle 'live, still desktop' 8)
 (Get-Content $config -Raw) -replace '(?m)^mode = "live"', 'mode = "hybrid"' -replace '(?m)^style = "\w+"', 'style = "onde"' | Set-Content $config -NoNewline
 Start-Sleep 2
 $cpu = Measure-Idle 'after use' 20
 Check 'still idle after use' ($cpu -lt 0.5)
+Check 'still answering' ([Win]::Answers())
+
+# Explorer crashes and comes back: it must not bring its taskbar with it, nor lose the space we reserved.
+$area = [Win]::WorkArea()
+Stop-Process -Name explorer -Force
+Start-Sleep 6
+if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer; Start-Sleep 6 }
+Check 'Explorer restarting does not bring the taskbar back' (-not [Win]::Taskbar($p.Id))
+Check 'the reserved space survives Explorer restarting' ([Win]::WorkArea() -eq $area)
 
 # Leaving, politely and otherwise ----------------------------------------------------------------------------------------
 Start-Process $Exe -ArgumentList '--quit' -Wait
-Check 'quits when asked' ($p.WaitForExit(5000))
+$left = $p.WaitForExit(5000)
+Check 'quits when asked' $left
+if (-not $left) { Stop-Process $p -Force }
 Start-Sleep 2
 Check 'the taskbar is back after quitting' ([Win]::Taskbar(0))
 Check 'the work area is back after quitting' ([Win]::WorkArea() -eq $before)

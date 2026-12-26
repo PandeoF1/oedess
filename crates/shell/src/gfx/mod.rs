@@ -9,5 +9,5 @@ pub mod icons;
 pub mod image;
 
 pub use backdrop::Backdrop;
-pub use device::Gfx;
+pub use device::{Gfx, device_on};
 pub use draw::{Draw, GlassSpec};
