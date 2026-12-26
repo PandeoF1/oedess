@@ -102,6 +102,14 @@ function Measure-Idle($label, $seconds) {
     }
     return $cpu
 }
+function Weigh($after) {
+    # What is left once a panel has closed and the memory it used was given back.
+    Start-Sleep 3
+    $script:p.Refresh()
+    $private = (Get-CimInstance Win32_PerfFormattedData_PerfProc_Process -Filter "IDProcess=$($script:p.Id)").WorkingSetPrivate / 1MB
+    Write-Host ("        memory after {0}: {1:N1} MB, commit {2:N1} MB, {3} handles, {4} modules" -f `
+        $after, $private, ($script:p.PrivateMemorySize64 / 1MB), $script:p.HandleCount, $script:p.Modules.Count)
+}
 function Start-Oedess {
     $script:p = Start-Process $Exe -PassThru
     Start-Sleep 5
@@ -170,7 +178,7 @@ foreach ($t in @(@('5-cpu', 'Processor|Processeur'), @('6-memory', 'Memory|M.moi
         Start-Sleep -Milliseconds 1500
         Shot $t[0]
         [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
-        Start-Sleep -Milliseconds 600
+        Weigh $t[0]
     }
 }
 
@@ -184,6 +192,7 @@ if ($e) {
     Shot '14-about'
     Check 'it knows the processor' ($null -ne (Find 'About This PC|propos de ce PC' '^(Processor|Processeur): \w'))
     Send '{ESC}'
+    Weigh 'about'
 }
 
 # The launcher: open, type, start something
@@ -203,6 +212,7 @@ for ($i = 0; $i -lt 10; $i++) {
 }
 Check 'Enter starts the first answer' ($new.Count -gt 0)
 $new | Stop-Process -Force -ErrorAction SilentlyContinue
+Weigh 'the launcher'
 Start-Sleep 1
 
 # An application with a menu bar of its own: its real menus take the place of the generic ones
@@ -235,6 +245,8 @@ Check 'its commands run' (Test-Path $mark)
 $classic | Stop-Process -Force -ErrorAction SilentlyContinue
 Start-Sleep 1
 
+Weigh 'the menus of an application'
+
 # Widgets, and a dock on the side
 $area = [Win]::WorkArea()
 Edit-Config '(\[widgets\]\s*enabled = )false' '${1}true'
@@ -250,6 +262,7 @@ Edit-Config '(?m)^position = "left"' 'position = "bottom"'
 Edit-Config '(\[widgets\]\s*enabled = )true' '${1}false'
 Start-Sleep 1
 Check 'and gives it back' ([Win]::WorkArea() -eq $area)
+Weigh 'widgets'
 $notepad = Start-Process notepad -PassThru
 Start-Sleep 2
 

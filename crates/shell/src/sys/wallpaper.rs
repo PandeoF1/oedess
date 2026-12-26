@@ -17,16 +17,23 @@ pub fn source(screen: RECT, size: (u32, u32)) -> Source {
 fn current(screen: RECT) -> Result<(String, Fit, [u8; 3])> {
     unsafe {
         let d: IDesktopWallpaper = CoCreateInstance(&DesktopWallpaper, None, CLSCTX_ALL)?;
-        let mut path = String::new();
+        let take = |id: PCWSTR| {
+            let Ok(p) = d.GetWallpaper(id) else { return String::new() };
+            let path = p.to_string().unwrap_or_default();
+            CoTaskMemFree(Some(p.0.cast()));
+            path
+        };
+        let mut path = None;
         for i in 0..d.GetMonitorDevicePathCount()? {
             let id = d.GetMonitorDevicePathAt(i)?;
             let here = d.GetMonitorRECT(PCWSTR(id.0)).is_ok_and(|r| (r.left, r.top) == (screen.left, screen.top));
-            if here && let Ok(p) = d.GetWallpaper(PCWSTR(id.0)) {
-                path = p.to_string().unwrap_or_default();
-                CoTaskMemFree(Some(p.0.cast()));
+            if here {
+                path = Some(take(PCWSTR(id.0)));
             }
             CoTaskMemFree(Some(id.0.cast()));
         }
+        // A monitor Windows places elsewhere than we do: take the picture they all share.
+        let path = path.unwrap_or_else(|| take(PCWSTR::null()));
         let fit = match d.GetPosition()? {
             DWPOS_CENTER | DWPOS_TILE => Fit::Center,
             DWPOS_FIT => Fit::Fit,

@@ -99,12 +99,26 @@ fn plain((w, h): (u32, u32), [r, g, b]: [u8; 3]) -> Image {
 fn icon(target: &str) -> Option<Vec<u8>> {
     unsafe {
         let f: IShellItemImageFactory = SHCreateItemFromParsingName(&wide(target), None).ok()?;
+        let at = |side: i32, flags| {
+            let bmp = f.GetImage(SIZE { cx: side, cy: side }, flags).ok()?;
+            let r = from_bitmap(bmp);
+            let _ = DeleteObject(bmp.into());
+            r
+        };
         // Ask for the largest size: scaling 256 down beats scaling 48 up.
-        let bmp = f.GetImage(SIZE { cx: 256, cy: 256 }, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK).ok()?;
-        let r = from_bitmap(bmp);
-        let _ = DeleteObject(bmp.into());
-        r
+        let px = at(256, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK)?;
+        if adrift(&px) { at(48, SIIGBF_ICONONLY).or(Some(px)) } else { Some(px) }
     }
+}
+
+/// Old programs only have small icons. Asked for a large one, Windows leaves them in the middle of an empty square, with
+/// sometimes a thin frame around it.
+fn adrift(px: &[u8]) -> bool {
+    let n = SIDE;
+    let from_middle = |i: usize| (2 * i + 1).abs_diff(n);
+    let ring = |x, y| (n * 3 / 8..n * 7 / 8).contains(&from_middle(x).max(from_middle(y)));
+    let empty = |x: usize, y: usize| px[(y * n + x) * 4 + 3] < 24;
+    (0..n).all(|y| (0..n).all(|x| !ring(x, y) || empty(x, y)))
 }
 
 unsafe fn from_bitmap(bmp: HBITMAP) -> Option<Vec<u8>> {
@@ -229,5 +243,22 @@ mod tests {
     fn missing_alpha_is_rebuilt() {
         assert_eq!(fix_alpha(vec![1, 2, 3, 0, 0, 0, 0, 0]), [1, 2, 3, 255, 0, 0, 0, 0]);
         assert_eq!(fix_alpha(vec![200, 0, 0, 128]), [100, 0, 0, 128]);
+    }
+
+    #[test]
+    fn small_icons_lost_in_a_large_square_are_noticed() {
+        let n = SIDE;
+        let square = |inner: usize, frame: bool| {
+            let mut px = vec![0u8; n * n * 4];
+            for (i, p) in px.chunks_exact_mut(4).enumerate() {
+                let far = (2 * (i % n) + 1).abs_diff(n).max((2 * (i / n) + 1).abs_diff(n));
+                if far < inner || frame && far + 2 >= n {
+                    p.fill(255);
+                }
+            }
+            px
+        };
+        assert!(adrift(&square(n / 5, false)) && adrift(&square(n / 5, true)));
+        assert!(!adrift(&square(n * 3 / 4, false)) && !adrift(&square(n, false)));
     }
 }
