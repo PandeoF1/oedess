@@ -118,6 +118,8 @@ pub struct App {
     watch: Option<taskbar::Strip>,
     /// The Explorer whose taskbar we keep hidden, and the hook that notices it coming back.
     explorer: (u32, HWINEVENTHOOK),
+    /// Our own `TaskbarCreated` broadcast is about to reach us.
+    echo: bool,
     loader: Loader,
     audio: Option<Audio>,
     tray: Option<Tray>,
@@ -163,7 +165,7 @@ fn hook(event: std::ops::RangeInclusive<u32>, pid: u32, thread: u32) -> HWINEVEN
     }
 }
 
-fn overlap(a: &RECT, b: &RECT) -> bool {
+pub fn overlap(a: &RECT, b: &RECT) -> bool {
     a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
 }
 
@@ -224,6 +226,7 @@ impl App {
             gesture: Gesture::None,
             watch: Some(taskbar::Strip::new(ctl, true)),
             explorer: Default::default(),
+            echo: false,
             loader: Loader::new(ctl, WM_LOADED),
             audio: Audio::new(ctl, WM_AUDIO).ok(),
             tray: None,
@@ -286,6 +289,19 @@ impl App {
         }
         self.explorer = (pid, hook(EVENT_OBJECT_SHOW..=EVENT_OBJECT_SHOW, pid, thread));
         true
+    }
+
+    /// Explorer started over: its taskbar is back and the space we had reserved is forgotten.
+    fn explorer_restarted(&mut self) -> Result<()> {
+        if self.taskbar_state.is_some() {
+            taskbar::rehide();
+        }
+        if let Some(t) = &self.tray {
+            t.raise();
+        }
+        (self.watch, self.bar_strip, self.dock_strip) = (None, None, None);
+        self.watch = Some(taskbar::Strip::new(self.ctl, true));
+        self.configure(false)
     }
 
     // ---------------------------------------------------------------------------------------------------------- main loop
@@ -351,6 +367,10 @@ impl App {
         if due(self.refresh_at) {
             self.refresh_at = None;
             self.refresh();
+            // It normally says so itself, but only once it is completely up.
+            if self.follow_explorer() {
+                self.explorer_restarted()?;
+            }
         }
         if due(self.save_at) {
             self.save_at = None;
@@ -558,6 +578,7 @@ impl App {
             && [&self.cfg.bar.left, &self.cfg.bar.center, &self.cfg.bar.right].iter().any(|m| m.contains(&Module::Tray));
         if wanted != self.tray.is_some() {
             self.tray = if wanted { Tray::new(self.ctl, WM_TRAY).ok() } else { None };
+            self.echo = self.tray.is_some();
         }
 
         // Live refraction, unless Windows is trying to save the battery.
@@ -1702,18 +1723,9 @@ impl App {
                 _ => {}
             },
             _ if m == TASKBAR.with(|t| *t) => {
-                // Explorer restarted and brought its taskbar back.
-                if self.taskbar_state.is_some() {
-                    taskbar::rehide();
-                }
-                if let Some(t) = &self.tray {
-                    t.raise();
-                }
-                if self.follow_explorer() {
-                    // The reserved strips lived in the old one.
-                    (self.watch, self.bar_strip, self.dock_strip) = (None, None, None);
-                    self.watch = Some(taskbar::Strip::new(self.ctl, true));
-                    self.configure(false)?;
+                if !std::mem::take(&mut self.echo) {
+                    self.follow_explorer();
+                    self.explorer_restarted()?;
                 }
             }
             // A second copy was started: that is how one reaches the settings when the menu bar is off.

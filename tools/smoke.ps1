@@ -175,7 +175,8 @@ foreach ($style in 'cupertino', 'ilots') {
 (Get-Content $config -Raw) -replace '(?m)^mode = "hybrid"', 'mode = "live"' | Set-Content $config -NoNewline
 Start-Sleep 3
 Check 'live mode keeps answering' ([Win]::Answers())
-[void](Measure-Idle 'live, still desktop' 8)
+$cpu = Measure-Idle 'live, still desktop' 10
+Check 'live mode rests when nothing moves' ($cpu -lt 2)
 (Get-Content $config -Raw) -replace '(?m)^mode = "live"', 'mode = "hybrid"' -replace '(?m)^style = "\w+"', 'style = "onde"' | Set-Content $config -NoNewline
 Start-Sleep 2
 $cpu = Measure-Idle 'after use' 20

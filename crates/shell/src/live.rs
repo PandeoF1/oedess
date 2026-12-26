@@ -1,7 +1,7 @@
 //! Live mode: refracts whatever is on screen, by duplicating the desktop.
 //!
-//! A thread sleeps until the compositor reports a change, ignores it unless it happened under our glass, and copies just
-//! those regions. A still desktop costs nothing; a video playing behind the dock costs one small copy per frame.
+//! A thread sleeps until the compositor reports a change, ignores it unless pixels under our glass really are different,
+//! and copies just those regions. A still desktop costs nothing; a video behind the dock costs one small copy per frame.
 //!
 //! Our own windows must stay out of the picture, or the glass would refract itself. That is why they are excluded from
 //! every capture in this mode, screenshots included.
@@ -18,6 +18,7 @@ use windows::Win32::Graphics::Gdi::HMONITOR;
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 use windows::core::{Interface, Result};
 
+use crate::app::overlap;
 use crate::gfx::{Gfx, device_on};
 use crate::window::WM_LIVE;
 
@@ -131,6 +132,7 @@ unsafe fn duplicate(r: &Remote, stop: &AtomicBool, pending: &AtomicBool, shared:
     unsafe {
         let dup = r.output.DuplicateOutput(&r.device)?;
         let mut rects: Vec<u8> = Vec::new();
+        let mut probes: Vec<Probe> = Vec::new();
         let mut first = true;
         while !stop.load(Ordering::Acquire) {
             let (mut info, mut res) = (DXGI_OUTDUPL_FRAME_INFO::default(), None);
@@ -141,31 +143,39 @@ unsafe fn duplicate(r: &Remote, stop: &AtomicBool, pending: &AtomicBool, shared:
             }
             // 0 means that only the pointer moved.
             if info.LastPresentTime != 0 || first {
-                let (regions, fresh) = {
-                    let mut s = shared.lock().unwrap();
-                    (s.regions.clone(), std::mem::take(&mut s.fresh))
-                };
                 let desk: ID3D11Texture2D = res.as_ref().unwrap().cast()?;
+                let mut size = D3D11_TEXTURE2D_DESC::default();
+                desk.GetDesc(&mut size);
+                let moved = {
+                    let mut s = shared.lock().unwrap();
+                    std::mem::take(&mut s.fresh).then(|| s.regions.clone())
+                };
+                let fresh = moved.is_some();
+                if let Some(regions) = moved {
+                    probes = regions.iter().filter_map(|a| Probe::new(r, a, &size).transpose()).collect::<Result<_>>()?;
+                }
                 if first || fresh {
                     // Everything, once: a menu that opens later must not start from a black picture.
                     r.ctx.CopySubresourceRegion(&r.into, 0, 0, 0, 0, &desk, 0, None);
+                    for p in &mut probes {
+                        p.changed(r, &desk)?;
+                    }
                     r.finish();
                     first = false;
                     notify(pending, window);
-                } else if touched(&dup, &info, &mut rects, &regions) {
-                    for a in &regions {
-                        let b = D3D11_BOX {
-                            left: a.left.max(0) as u32,
-                            top: a.top.max(0) as u32,
-                            front: 0,
-                            right: a.right.max(0) as u32,
-                            bottom: a.bottom.max(0) as u32,
-                            back: 1,
-                        };
-                        r.ctx.CopySubresourceRegion(&r.into, 0, b.left, b.top, 0, &desk, 0, Some(&b));
+                } else if let Some(dirty) = dirty(&dup, &info, &mut rects) {
+                    let mut any = false;
+                    for p in probes.iter_mut().filter(|p| dirty.iter().any(|d| overlap(d, &p.area))) {
+                        if p.changed(r, &desk)? {
+                            let (x, y) = (p.area.left as u32, p.area.top as u32);
+                            r.ctx.CopySubresourceRegion(&r.into, 0, x, y, 0, &p.copy, 0, None);
+                            any = true;
+                        }
                     }
-                    r.finish();
-                    notify(pending, window);
+                    if any {
+                        r.finish();
+                        notify(pending, window);
+                    }
                 }
             }
             drop(res);
@@ -175,38 +185,101 @@ unsafe fn duplicate(r: &Remote, stop: &AtomicBool, pending: &AtomicBool, shared:
     }
 }
 
+/// One piece of desktop under our glass, and what it looked like last time.
+///
+/// The system reports our own frames as changes too, although we are not in the picture. Reacting to them would never
+/// end, and their rectangles cannot be told apart from a video playing behind us. The pixels can.
+struct Probe {
+    area: RECT,
+    copy: ID3D11Texture2D,
+    seen: u64,
+}
+
+impl Probe {
+    unsafe fn new(r: &Remote, a: &RECT, desk: &D3D11_TEXTURE2D_DESC) -> Result<Option<Self>> {
+        let area = RECT {
+            left: a.left.max(0),
+            top: a.top.max(0),
+            right: a.right.min(desk.Width as i32),
+            bottom: a.bottom.min(desk.Height as i32),
+        };
+        if area.left >= area.right || area.top >= area.bottom {
+            return Ok(None);
+        }
+        let desc = D3D11_TEXTURE2D_DESC {
+            Width: (area.right - area.left) as u32,
+            Height: (area.bottom - area.top) as u32,
+            MipLevels: 1,
+            ArraySize: 1,
+            Format: desk.Format,
+            SampleDesc: desk.SampleDesc,
+            Usage: D3D11_USAGE_STAGING,
+            CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
+            ..Default::default()
+        };
+        let mut copy = None;
+        unsafe { r.device.CreateTexture2D(&desc, None, Some(&mut copy))? };
+        Ok(Some(Self { area, copy: copy.unwrap(), seen: 0 }))
+    }
+
+    /// Fetches the pixels and tells whether they differ from the previous ones.
+    unsafe fn changed(&mut self, r: &Remote, desk: &ID3D11Texture2D) -> Result<bool> {
+        let a = self.area;
+        let from = D3D11_BOX { left: a.left as u32, top: a.top as u32, front: 0, right: a.right as u32, bottom: a.bottom as u32, back: 1 };
+        let mut m = D3D11_MAPPED_SUBRESOURCE::default();
+        let now = unsafe {
+            r.ctx.CopySubresourceRegion(&self.copy, 0, 0, 0, 0, desk, 0, Some(&from));
+            r.ctx.Map(&self.copy, 0, D3D11_MAP_READ, 0, Some(&mut m))?;
+            let width = (a.right - a.left) as usize * 4;
+            let now = (0..(a.bottom - a.top) as usize).fold(1, |h, y| {
+                let row = std::slice::from_raw_parts(m.pData.cast::<u8>().add(y * m.RowPitch as usize), width);
+                digest(h, row)
+            });
+            r.ctx.Unmap(&self.copy, 0);
+            now
+        };
+        Ok(std::mem::replace(&mut self.seen, now) != now)
+    }
+}
+
+/// A fast fingerprint. Nobody is trying to fool it; it only has to notice that pixels moved.
+fn digest(mut h: u64, bytes: &[u8]) -> u64 {
+    const K: u64 = 0x9e37_79b9_7f4a_7c15;
+    let mut words = bytes.chunks_exact(8);
+    for w in &mut words {
+        h = (h.rotate_left(5) ^ u64::from_le_bytes(w.try_into().unwrap())).wrapping_mul(K);
+    }
+    for b in words.remainder() {
+        h = (h.rotate_left(5) ^ *b as u64).wrapping_mul(K);
+    }
+    h
+}
+
 fn notify(pending: &AtomicBool, window: isize) {
     if !pending.swap(true, Ordering::AcqRel) {
         let _ = unsafe { PostMessageW(Some(HWND(window as _)), WM_LIVE, WPARAM(0), LPARAM(0)) };
     }
 }
 
-/// Did something other than ourselves change under the glass?
-unsafe fn touched(dup: &IDXGIOutputDuplication, info: &DXGI_OUTDUPL_FRAME_INFO, buf: &mut Vec<u8>, regions: &[RECT]) -> bool {
+/// Where the desktop changed. `None` if nothing did, the whole screen if the system would not say.
+unsafe fn dirty(dup: &IDXGIOutputDuplication, info: &DXGI_OUTDUPL_FRAME_INFO, buf: &mut Vec<u8>) -> Option<Vec<RECT>> {
+    let everything = Some(vec![RECT { left: 0, top: 0, right: i32::MAX, bottom: i32::MAX }]);
     buf.resize(info.TotalMetadataBufferSize as usize, 0);
     let mut size = 0u32;
     let len = buf.len() as u32;
+    let mut out = Vec::new();
     unsafe {
         if dup.GetFrameMoveRects(len, buf.as_mut_ptr().cast(), &mut size).is_err() {
-            return true;
+            return everything;
         }
         let moves = buf[..size as usize].chunks_exact(size_of::<DXGI_OUTDUPL_MOVE_RECT>());
-        if moves.map(|c| c.as_ptr().cast::<DXGI_OUTDUPL_MOVE_RECT>().read_unaligned().DestinationRect).any(|m| relevant(&m, regions)) {
-            return true;
-        }
+        out.extend(moves.map(|c| c.as_ptr().cast::<DXGI_OUTDUPL_MOVE_RECT>().read_unaligned().DestinationRect));
         if dup.GetFrameDirtyRects(len, buf.as_mut_ptr().cast(), &mut size).is_err() {
-            return true;
+            return everything;
         }
-        let dirty = buf[..size as usize].chunks_exact(size_of::<RECT>());
-        dirty.map(|c| c.as_ptr().cast::<RECT>().read_unaligned()).any(|d| relevant(&d, regions))
+        out.extend(buf[..size as usize].chunks_exact(size_of::<RECT>()).map(|c| c.as_ptr().cast::<RECT>().read_unaligned()));
     }
-}
-
-fn relevant(d: &RECT, regions: &[RECT]) -> bool {
-    let close = |a: i32, b: i32| (a - b).abs() <= 2;
-    // Our own frames are reported too, as a change of exactly one of our windows. Reacting to them would never end.
-    let own = |r: &RECT| close(d.left, r.left) && close(d.top, r.top) && close(d.right, r.right) && close(d.bottom, r.bottom);
-    !regions.iter().any(own) && regions.iter().any(|r| d.left < r.right && r.left < d.right && d.top < r.bottom && r.top < d.bottom)
+    (!out.is_empty()).then_some(out)
 }
 
 #[cfg(test)]
@@ -214,12 +287,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_foreign_changes_under_the_glass_count() {
-        let r = |left, top, right, bottom| RECT { left, top, right, bottom };
-        let glass = [r(500, 900, 1400, 1080)];
-        assert!(!relevant(&r(500, 900, 1400, 1080), &glass));
-        assert!(!relevant(&r(0, 0, 400, 400), &glass));
-        assert!(relevant(&r(0, 0, 1920, 1080), &glass));
-        assert!(relevant(&r(600, 1000, 640, 1010), &glass));
+    fn one_changed_pixel_is_noticed() {
+        let mut row = vec![200u8; 4 * 301];
+        let before = digest(1, &row);
+        assert_eq!(before, digest(1, &row));
+        for i in [0, 7, 640, row.len() - 1] {
+            row[i] ^= 1;
+            assert_ne!(before, digest(1, &row));
+            row[i] ^= 1;
+        }
+    }
+
+    #[test]
+    fn rows_are_not_interchangeable() {
+        let (a, b) = ([1u8; 16], [2u8; 16]);
+        assert_ne!(digest(digest(1, &a), &b), digest(digest(1, &b), &a));
     }
 }

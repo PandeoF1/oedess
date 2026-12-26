@@ -2,8 +2,8 @@
 name = "oedess"
 description = "A liquid glass dock and menu bar for Windows 11."
 version.workspace = true
+publish = false
 edition.workspace = true
-license.workspace = true
 
 [dependencies]
 oedess-core = { path = "../core" }

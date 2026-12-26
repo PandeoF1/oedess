@@ -62,6 +62,8 @@ impl Tray {
                 Some(instance),
                 None,
             )?;
+            // Icons arrive as WM_COPYDATA, including from programs with fewer rights than us.
+            let _ = ChangeWindowMessageFilterEx(hwnd, WM_COPYDATA, MSGFLT_ALLOW, None);
             let me = Self { hwnd };
             me.raise();
             // Well-behaved applications answer this by adding their icon again, which is how we learn about the existing ones.

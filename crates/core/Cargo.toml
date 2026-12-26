@@ -2,8 +2,8 @@
 name = "oedess-core"
 description = "Platform-free logic of the oedess shell: configuration, motion, layout, parsers."
 version.workspace = true
+publish = false
 edition.workspace = true
-license.workspace = true
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }

@@ -109,7 +109,25 @@ pub fn controller() -> Result<HWND> {
             RegisterClassW(&class);
         }
         // Top-level, not message-only: broadcasts such as WM_SETTINGCHANGE skip message-only windows.
-        CreateWindowExW(WS_EX_TOOLWINDOW, w!("oedess.controller"), w!("oedess"), WS_POPUP, 0, 0, 0, 0, None, None, Some(instance), None)
+        let h = CreateWindowExW(
+            WS_EX_TOOLWINDOW,
+            w!("oedess.controller"),
+            w!("oedess"),
+            WS_POPUP,
+            0,
+            0,
+            0,
+            0,
+            None,
+            None,
+            Some(instance),
+            None,
+        )?;
+        // When we run as administrator, ordinary programs may only send us what we agree to receive.
+        for m in [RegisterWindowMessageW(w!("TaskbarCreated")), crate::OPEN_SETTINGS, WM_CLOSE] {
+            let _ = ChangeWindowMessageFilterEx(h, m, MSGFLT_ALLOW, None);
+        }
+        Ok(h)
     }
 }
 
