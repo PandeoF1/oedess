@@ -49,8 +49,13 @@ impl App {
             Event::Down(h, right) => self.pointer_down(h, right),
             Event::Up(h, right) => self.pointer_up(h, right)?,
             Event::Wheel(h, d) if self.popup.as_ref().is_some_and(|p| p.surface.hwnd.0 as isize == h) && self.leafs() => {
-                let by = if d > 0.0 { -1 } else { 1 };
-                self.act(if self.panel() == Some(PanelKind::Launcher) { Action::Page(by) } else { Action::Month(by) })?;
+                // A touchpad sends dozens of small steps where a wheel sends one.
+                self.wheel += d;
+                if self.wheel.abs() >= 1.0 {
+                    let by = -self.wheel.signum() as i32;
+                    self.wheel = 0.0;
+                    self.act(if self.panel() == Some(PanelKind::Launcher) { Action::Page(by) } else { Action::Month(by) })?;
+                }
             }
             Event::Wheel(h, d) => {
                 let over = self.surface(h).and_then(|s| {

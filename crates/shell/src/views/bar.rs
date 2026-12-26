@@ -68,13 +68,19 @@ impl BarView<'_> {
         }
         let edge = if clear { 10.0 } else { self.margin };
         let (from, to) = self.zone;
-        for (modules, side) in [(self.left, 0), (self.center, 1), (self.right, 2)] {
-            let mut pieces: Vec<Piece> = modules.iter().flat_map(|&k| self.measure(ui, k, m)).collect();
-            let mut total: f32 = pieces.iter().map(|p| p.width).sum();
-            // On a narrow screen the menus go first: they are shortcuts, not information.
-            while side == 0 && total > (to - from) * 0.5 && pieces.len() > 1 {
-                total -= pieces.pop().map_or(0.0, |p| p.width);
-            }
+        let width = |p: &[Piece]| p.iter().map(|p| p.width).sum::<f32>();
+        let mut sides = [self.left, self.center, self.right]
+            .map(|modules| modules.iter().flat_map(|&k| self.measure(ui, k, m)).collect::<Vec<Piece>>());
+        // On a narrow screen the menus go first: they are shortcuts, not information.
+        let mut room = to - from - width(&sides[2]) - 2.0 * edge - 36.0;
+        if !sides[1].is_empty() {
+            room = room.min((to - from - width(&sides[1])) * 0.5 - edge - 18.0);
+        }
+        while width(&sides[0]) > room && sides[0].len() > 1 {
+            sides[0].pop();
+        }
+        for (side, pieces) in sides.into_iter().enumerate() {
+            let total = width(&pieces);
             if pieces.is_empty() {
                 continue;
             }

@@ -77,9 +77,6 @@ impl App {
             let _ = unsafe { SetForegroundWindow(HWND(self.front as _)) };
         }
         let detail = matches!(p.content, Content::Panel(PanelKind::Cpu | PanelKind::Memory));
-        if matches!(p.content, Content::Panel(PanelKind::Launcher)) {
-            self.forget_programs();
-        }
         self.helper = None;
         if self.month != 0 {
             self.month = 0;
@@ -259,8 +256,10 @@ impl App {
             }
             // The first answer, unless something else was picked.
             VK_RETURN if on.is_none() || on == Some(launcher::query()) => {
-                if let Some(a) = programs.first().and_then(|n| n.action.clone()) {
-                    self.act(a)?;
+                // From the list rather than from the screen, which a fast typist is ahead of.
+                let l = &self.model.launcher;
+                if let Some(i) = l.found.get(l.page * launcher::PAGE) {
+                    self.act(Action::Open(l.programs[*i].target.clone()))?;
                 }
                 return Ok(true);
             }

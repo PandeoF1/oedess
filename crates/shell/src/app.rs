@@ -135,6 +135,8 @@ pub struct App {
     asked: std::collections::HashSet<String>,
     /// Months between today and the calendar page on display.
     month: i32,
+    /// Wheel movement that has not turned a page yet.
+    wheel: f32,
     saver: bool,
     sampler: stats::Sampler,
     taskbar_state: Option<u32>,
@@ -262,6 +264,7 @@ impl App {
             helper: None,
             asked: Default::default(),
             month: 0,
+            wheel: 0.0,
             saver: false,
             sampler: stats::Sampler::default(),
             taskbar_state: None,
@@ -443,6 +446,10 @@ impl App {
         }
         if due(self.trim_at) {
             self.trim_at = None;
+            // Not when it closes: it still has to fade away with its pictures on.
+            if self.panel() != Some(PanelKind::Launcher) {
+                self.forget_programs();
+            }
             self.p.icons.shrink(&self.p.gfx);
             self.p.gfx.trim();
         }

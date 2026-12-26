@@ -5,6 +5,8 @@ sans service en arrière-plan.
 
 ![Le bureau en style Onde](docs/onde.jpg)
 
+![Écran 21:9 avec le lanceur et les widgets](docs/ultrawide.jpg)
+
 | Cupertino | Îlots |
 | --- | --- |
 | ![Style Cupertino avec le menu Édition ouvert](docs/cupertino.jpg) | ![Style Îlots avec le panneau mémoire](docs/ilots.jpg) |
@@ -13,13 +15,28 @@ sans service en arrière-plan.
 
 ## Ce qu'il y a dedans
 
-- **Dock** : agrandissement continu au survol, épinglage, réorganisation à la souris, fenêtres ouvertes, corbeille.
-  Icônes en tuiles, d'origine, en verre monochrome ou teintées.
+- **Dock** : agrandissement continu au survol, épinglage, réorganisation à la souris, fenêtres ouvertes, corbeille. En
+  bas, à gauche ou à droite. Icônes en tuiles, d'origine, en verre monochrome ou teintées.
 - **Barre de menus** : application active et ses menus, zone de notification, mémoire, processeur, volume, réseau,
   batterie, clavier, horloge. L'ordre et la liste se choisissent dans le fichier de configuration.
-- **Panneaux** : processeur (historique, cœurs, processus) et mémoire (historique, processus, barrettes), volume.
+- **Menus des applications** : les vrais, avec leurs cases cochées et leurs entrées grisées, quand l'application a une
+  barre de menus Windows classique. Sinon, les raccourcis habituels (Fichier, Édition, Présentation, Fenêtre).
+- **Lanceur** : tous les programmes installés, en grille, filtrés pendant la frappe (`vsc` trouve Visual Studio Code).
+- **[Centre de contrôle](docs/control.jpg)** : Wi-Fi, Bluetooth, mode sombre, capture, volume, luminosité, lecture en cours.
+- **Panneaux** : calendrier, réseau (débits et réseaux à portée), batterie, processeur, mémoire, volume, langue de saisie,
+  description du PC.
+- **Widgets** sur le bureau : horloge, calendrier, système. Désactivés par défaut.
 - **Trois styles** : `onde` (le sien), `cupertino` (proche de macOS), `ilots` (barres flottantes façon Linux).
 - [**Réglages**](docs/settings.jpg) dans une fenêtre, ou dans un fichier TOML appliqué dès l'enregistrement, commentaires conservés.
+
+## Plusieurs écrans et ultra-large
+
+Chaque écran a sa barre, son dock, son verre, son échelle et son propre passage en plein écran : un film sur l'un ne
+masque rien sur l'autre. `bar.screens` et `dock.screens` limitent chacun à l'écran principal. Brancher ou débrancher un
+écran est pris en compte sans relancer.
+
+Au-delà de 2:1, le menu Fenêtre propose des tiers et une largeur centrée, et `bar.ultrawide = "center"` rassemble la
+barre au-dessus du milieu de l'écran plutôt que dans des coins à un mètre l'un de l'autre.
 
 ## Démarrer
 
@@ -31,7 +48,7 @@ oedess --quit       quitter
 oedess --restore    rendre la barre des tâches, en dernier recours
 ```
 
-Au clavier : `Ctrl+Alt+D` va au dock, `Ctrl+Alt+B` à la barre. Ensuite flèches, `Tab`, `Entrée`, `Maj+F10` pour le menu,
+Au clavier : `Ctrl+Alt+Espace` ouvre le lanceur, `Ctrl+Alt+D` va au dock, `Ctrl+Alt+B` à la barre. Ensuite flèches, `Tab`, `Entrée`, `Maj+F10` pour le menu,
 `Échap` pour revenir.
 
 ## Le verre
@@ -71,9 +88,13 @@ suivies depuis Windows, contraste du texte testé sur fond clair et sombre.
 
 ## Limites
 
-- Écran principal seulement, dock en bas seulement.
-- Les menus Fichier, Édition, etc. envoient les raccourcis standards à l'application : ils ne lisent pas ses vrais menus.
-- La recherche, les réglages rapides et le calendrier ouvrent ceux de Windows.
+- Les applications qui dessinent leurs menus elles-mêmes (navigateurs, Electron, applications du Store) n'en donnent pas
+  accès : elles gardent les raccourcis standards.
+- Depuis Windows 11 24H2, la liste des réseaux Wi-Fi exige l'accès à la localisation. Le panneau le dit et mène au réglage.
+- La luminosité d'un écran externe demande qu'il accepte DDC/CI ; sinon le curseur n'apparaît pas.
+- Les notifications restent celles de Windows.
+- Essayé en CI avec deux écrans simulés, mais pas encore avec deux vrais. Wi-Fi, Bluetooth, luminosité, batterie et
+  lecture en cours n'existent pas sur ces machines : ce code n'a pas encore rencontré de matériel.
 - Le flou système derrière les fenêtres et le rendu du mode `live` n'ont pas encore été vus sur une machine avec GPU : la
   CI n'en a pas, et ce mode est par nature invisible sur ses captures.
 - L'exécutable n'est pas signé : SmartScreen préviendra au premier lancement.

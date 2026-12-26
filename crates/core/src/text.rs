@@ -74,7 +74,6 @@ strings! {
     Desktop: "Desktop", "Bureau";
     MenuBar: "Menu Bar", "Barre des menus";
     Dock: "Dock", "Dock";
-    Applications: "Applications", "Applications";
     Launcher: "Launcher", "Lanceur";
     SearchApps: "Search applications", "Rechercher une application";
     NoResult: "No application matches", "Aucune application ne correspond";
@@ -87,7 +86,6 @@ strings! {
     Graphics: "Graphics", "Graphismes";
     Screen: "Display", "Écran";
     ScreensLabel: "Displays", "Écrans";
-    Windows: "Windows", "Windows";
     Storage: "Storage", "Stockage";
     ChooseArea: "Pick an area", "Choisir une zone";
     Displays: "Project to a Display…", "Projeter sur un écran…";
@@ -105,11 +103,8 @@ strings! {
     On: "On", "Activé";
     Off: "Off", "Désactivé";
     Unavailable: "Unavailable", "Indisponible";
-    NothingPlaying: "Nothing playing", "Aucune lecture en cours";
     WindowsQuickSettings: "Windows Quick Settings…", "Réglages rapides de Windows…";
     Notifications: "Notifications…", "Notifications…";
-    Today: "Today", "Aujourd’hui";
-    Week: "Week", "Semaine";
     PreviousMonth: "Previous month", "Mois précédent";
     NextMonth: "Next month", "Mois suivant";
     Networks: "Networks", "Réseaux à portée";
@@ -165,14 +160,12 @@ strings! {
     NoIcons: "No background app", "Aucune application en arrière-plan";
     Processor: "Processor", "Processeur";
     Memory: "Memory", "Mémoire";
-    Used: "Used", "Utilisé";
     Processes: "Processes", "Processus";
     Cores: "Cores", "Cœurs";
     Modules: "Modules", "Barrettes";
     Appearance: "Appearance", "Apparence";
     Glass: "Glass", "Verre";
     General: "General", "Général";
-    Style: "Style", "Style";
     Theme: "Theme", "Thème";
     Auto: "Auto", "Auto";
     Dark: "Dark", "Sombre";
