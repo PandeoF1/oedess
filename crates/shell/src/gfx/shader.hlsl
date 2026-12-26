@@ -131,7 +131,7 @@ float4 ps_ui(Varying i) : SV_Target
         return premul(i.c0, saturate(cover - saturate(0.5 - d - i.p.y)));
     if (kind == KIND_ICON)
     {
-        // p: radius (0 = keep the icon's own outline), glyph amount; q: slice, 1 / slice scale; c1: colour of the icon's own tile
+        // p: radius (0 = keep the icon's own outline), glyph amount (negative: repaint the greys); q: slice, 1 / slice scale; c1: colour of the icon's own tile
         float2 t = (i.px - i.rect.xy) / i.rect.zw;
         float4 c = t_icons.Sample(s_linear, float3(i.aux.xy + t * i.aux.zw, i.q.x));
         c *= all(t >= 0) && all(t <= 1);
@@ -142,6 +142,13 @@ float4 ps_ui(Varying i) : SV_Target
             float glyph = i.c1.a > 0 ? smoothstep(0.10, 0.42, distance(flat, i.c1.rgb)) : 0.55 + 0.45 * smoothstep(0.1, 0.9, luma(flat));
             float4 light = float4(i.c0.rgb, 1) * (c.a * glyph);
             c = lerp(c, light, i.p.y);
+        }
+        else if (i.p.y < 0)
+        {
+            // Repaint the greys and leave the colours alone: a white symbol turns dark, its red badge stays red.
+            float3 flat = c.rgb / max(c.a, 0.001);
+            float chroma = max(flat.r, max(flat.g, flat.b)) - min(flat.r, min(flat.g, flat.b));
+            c.rgb = lerp(i.c0.rgb, flat, smoothstep(0.10, 0.35, chroma)) * c.a;
         }
         return c * (i.c0.a * (i.p.x > 0 ? cover : 1));
     }

@@ -241,7 +241,7 @@ fn tray(ui: &mut Ui, a: Rect, m: &Model) {
             Some(icon) => {
                 // Windows expects these to sit on a taskbar, whose colour is not ours.
                 let lost = ui.d.icons.info(icon).is_some_and(|i| i.lost_on(ui.t.dark));
-                let (glyph, ink) = if lost { (1.0, ui.t.text) } else { (0.0, Color::WHITE) };
+                let (glyph, ink) = if lost { (-1.0, ui.t.text) } else { (0.0, Color::WHITE) };
                 ui.d.icon(IconDraw { id: icon, rect: ic, radius: 0.0, glyph, ink, opacity: 1.0 })
             }
             None => ui.d.glyph(Glyph::App, ic, ui.t.text_dim),

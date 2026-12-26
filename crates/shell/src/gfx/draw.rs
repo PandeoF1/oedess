@@ -78,7 +78,7 @@ pub struct IconDraw {
     pub rect: Rect,
     /// 0 keeps the icon's own outline.
     pub radius: f32,
-    /// 0 = original colours, 1 = only the glyph, painted with `ink`.
+    /// 0 = original colours, 1 = only the glyph, painted with `ink`, -1 = original colours, but greys turned into `ink`.
     pub glyph: f32,
     pub ink: Color,
     pub opacity: f32,

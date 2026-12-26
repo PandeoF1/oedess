@@ -43,14 +43,18 @@ pub fn hide() -> u32 {
     }
 }
 
+/// In auto-hide mode the taskbar gives its strip of the screen back to the windows.
+pub fn give_space_back() {
+    let mut d = data(main_bar().unwrap_or_default());
+    d.lParam = LPARAM(ABS_AUTOHIDE as isize);
+    unsafe { SHAppBarMessage(ABM_SETSTATE, &mut d) };
+}
+
 /// Explorer brings its taskbar back now and then; this sends it away again.
 pub fn rehide() {
     unsafe {
-        // In auto-hide mode the taskbar gives its strip of the screen back to the windows.
-        let mut d = data(main_bar().unwrap_or_default());
-        if SHAppBarMessage(ABM_GETSTATE, &mut d) as u32 & ABS_AUTOHIDE == 0 {
-            d.lParam = LPARAM(ABS_AUTOHIDE as isize);
-            SHAppBarMessage(ABM_SETSTATE, &mut d);
+        if SHAppBarMessage(ABM_GETSTATE, &mut data(HWND::default())) as u32 & ABS_AUTOHIDE == 0 {
+            give_space_back();
         }
         for h in bars() {
             if IsWindowVisible(h).as_bool() {
@@ -101,6 +105,7 @@ pub fn wait_for(pid: u32) {
 pub struct Strip {
     hwnd: HWND,
     edge: u32,
+    pub thickness: i32,
 }
 
 pub const NOTIFY: u32 = WM_APP + 1;
@@ -110,11 +115,12 @@ impl Strip {
         let mut d = data(hwnd);
         d.uCallbackMessage = NOTIFY;
         unsafe { SHAppBarMessage(ABM_NEW, &mut d) };
-        Self { hwnd, edge: if top { ABE_TOP } else { ABE_BOTTOM } }
+        Self { hwnd, edge: if top { ABE_TOP } else { ABE_BOTTOM }, thickness: 0 }
     }
 
     /// Reserves `thickness` pixels of `monitor`.
-    pub fn reserve(&self, monitor: RECT, thickness: i32) {
+    pub fn reserve(&mut self, monitor: RECT, thickness: i32) {
+        self.thickness = thickness;
         let mut d = data(self.hwnd);
         d.uEdge = self.edge;
         d.rc = monitor;

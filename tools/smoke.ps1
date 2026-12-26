@@ -189,7 +189,10 @@ Stop-Process -Name explorer -Force
 Start-Sleep 6
 if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer; Start-Sleep 6 }
 Check 'Explorer restarting does not bring the taskbar back' (-not [Win]::Taskbar($p.Id))
+for ($i = 0; $i -lt 10 -and [Win]::WorkArea() -ne $area; $i++) { Start-Sleep 1 }
+Write-Host "work area: $area -> $([Win]::WorkArea()) after $i s"
 Check 'the reserved space survives Explorer restarting' ([Win]::WorkArea() -eq $area)
+Shot 'explorer-restarted'
 
 # Leaving, politely and otherwise ----------------------------------------------------------------------------------------
 Start-Process $Exe -ArgumentList '--quit' -Wait

@@ -136,8 +136,11 @@ impl Drop for Tray {
 }
 
 unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    thread_local!(static CREATED: u32 = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) });
     unsafe {
         match m {
+            // Explorer announcing itself, or us: no need to tell it.
+            _ if m == CREATED.with(|c| *c) => LRESULT(0),
             WM_COPYDATA => {
                 let c = &*(lp.0 as *const COPYDATASTRUCT);
                 // 1 = Shell_NotifyIcon; the others are appbar requests and icon lookups, which are none of our business.

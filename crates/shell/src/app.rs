@@ -118,6 +118,9 @@ pub struct App {
     watch: Option<taskbar::Strip>,
     /// The Explorer whose taskbar we keep hidden, and the hook that notices it coming back.
     explorer: (u32, HWINEVENTHOOK),
+    /// When to check that a new Explorer has honoured our strips, and how often to insist.
+    strips_at: Option<Instant>,
+    strips_tries: u32,
     /// Our own `TaskbarCreated` broadcast is about to reach us.
     echo: bool,
     loader: Loader,
@@ -226,6 +229,8 @@ impl App {
             gesture: Gesture::None,
             watch: Some(taskbar::Strip::new(ctl, true)),
             explorer: Default::default(),
+            strips_at: None,
+            strips_tries: 0,
             echo: false,
             loader: Loader::new(ctl, WM_LOADED),
             audio: Audio::new(ctl, WM_AUDIO).ok(),
@@ -299,9 +304,27 @@ impl App {
         if let Some(t) = &self.tray {
             t.raise();
         }
+        self.strips_tries = 5;
+        self.renew_strips()
+    }
+
+    fn renew_strips(&mut self) -> Result<()> {
+        if self.taskbar_state.is_some() {
+            taskbar::give_space_back();
+        }
         (self.watch, self.bar_strip, self.dock_strip) = (None, None, None);
         self.watch = Some(taskbar::Strip::new(self.ctl, true));
+        // While it is starting, Explorer accepts strips and then forgets them.
+        self.strips_at = Some(Instant::now() + Duration::from_secs(2));
         self.configure(false)
+    }
+
+    /// Is the free part of the screen exactly what our strips leave?
+    fn space_is_right(&self) -> bool {
+        let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let _ = unsafe { GetMonitorInfoW(self.monitor, &mut i) };
+        let taken = |s: &Option<taskbar::Strip>| s.as_ref().map_or(0, |s| s.thickness);
+        i.rcWork.top - i.rcMonitor.top == taken(&self.bar_strip) && i.rcMonitor.bottom - i.rcWork.bottom == taken(&self.dock_strip)
     }
 
     // ---------------------------------------------------------------------------------------------------------- main loop
@@ -337,7 +360,10 @@ impl App {
     fn sleep(&mut self) {
         let now = Instant::now();
         let sampling = self.samples().then_some(self.sample_at);
-        let next = [Some(self.clock_at), sampling, self.refresh_at, self.save_at, self.hide_at, self.trim_at].into_iter().flatten().min();
+        let next = [Some(self.clock_at), sampling, self.refresh_at, self.save_at, self.hide_at, self.trim_at, self.strips_at]
+            .into_iter()
+            .flatten()
+            .min();
         let ms = next.map_or(INFINITE, |t| (t.saturating_duration_since(now).as_millis() as u32).saturating_add(1));
         let handles = [self.folder];
         let handles = (self.folder != INVALID_HANDLE_VALUE).then_some(&handles[..]);
@@ -370,6 +396,13 @@ impl App {
             // It normally says so itself, but only once it is completely up.
             if self.follow_explorer() {
                 self.explorer_restarted()?;
+            }
+        }
+        if due(self.strips_at) {
+            self.strips_at = None;
+            if self.strips_tries > 0 && !self.space_is_right() {
+                self.strips_tries -= 1;
+                self.renew_strips()?;
             }
         }
         if due(self.save_at) {
