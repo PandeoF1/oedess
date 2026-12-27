@@ -53,6 +53,8 @@ public static class Win {
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
     [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint c);
+    // Notepad opens a little lower every time, and ends up over the dock, which then leaves as it should.
+    public static void Aside(IntPtr h) { SetWindowPos(h, IntPtr.Zero, 200, 120, 900, 600, 0x0014); }
     public static void Topmost(IntPtr h) { SetWindowPos(h, new IntPtr(-1), 0, 0, 0, 0, 3); }
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr h, uint m, IntPtr w, string l);
     // Keeps a window busy, as real ones are, and counts how often the dock comes or goes meanwhile.
@@ -425,6 +427,7 @@ if (Want 'windows') {
     # A maximised window gets the place of the dock, which comes back at the edge
     [void][Win]::SetCursorPos(960, 500)
     $notepad.Refresh()
+    [Win]::Aside($notepad.MainWindowHandle)
     [void][Win]::ShowWindow($notepad.MainWindowHandle, 3); Start-Sleep 2
     Shot '21-maximised'
     Write-Host "the dock catches $([Win]::Catches($dock)) px"
@@ -571,6 +574,8 @@ if (Want 'screens') {
     $env:OEDESS_FAULT = $null
     Shot '26-icons-after-a-crash'
     [void][Win]::SetCursorPos(480, 500)
+    $notepad.Refresh()
+    [Win]::Aside($notepad.MainWindowHandle); Start-Sleep 1
     $bars = Surfaces 'Menu Bar|Barre des menus'
     $docks = Surfaces '^Dock$'
     Check 'each monitor has its bar and its dock' ($bars.Count -eq 2 -and $docks.Count -eq 2)

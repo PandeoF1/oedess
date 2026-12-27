@@ -93,8 +93,7 @@ impl Tray {
             let me = Self { hwnd };
             taskbar::IN_FRONT.store(hwnd.0 as isize, Relaxed);
             me.raise();
-            // Well-behaved applications answer this by adding their icon again, which is how we learn about the existing ones.
-            let _ = SendNotifyMessageW(HWND_BROADCAST, RegisterWindowMessageW(w!("TaskbarCreated")), WPARAM(0), LPARAM(0));
+            me.ask_again();
             Ok(me)
         }
     }
@@ -102,6 +101,11 @@ impl Tray {
     /// `FindWindow` returns the frontmost match: stay in front.
     pub fn raise(&self) {
         let _ = unsafe { SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) };
+    }
+
+    /// Well-behaved applications answer this by adding their icon again, which is how we learn about the existing ones.
+    pub fn ask_again(&self) {
+        let _ = unsafe { SendNotifyMessageW(HWND_BROADCAST, RegisterWindowMessageW(w!("TaskbarCreated")), WPARAM(0), LPARAM(0)) };
     }
 
     pub fn with_icons<R>(&self, f: impl FnOnce(&mut Vec<Icon>) -> R) -> R {
@@ -211,7 +215,9 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
 }
 
 unsafe fn forward(m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    let Some(real) = taskbar::main_bar() else { return LRESULT(1) };
+    // An Explorer that is still starting does not survive some of these, and would start over again and again. The applications
+    // are asked for their icons once more when it is ready: see `ask_again`.
+    let Some(real) = taskbar::main_bar().filter(|h| taskbar::settled(*h)) else { return LRESULT(1) };
     let mut out = 0;
     // Bounded: a busy Explorer must not freeze the dock.
     unsafe { SendMessageTimeoutW(real, m, wp, lp, SMTO_ABORTIFHUNG, 1000, Some(&mut out)) };
