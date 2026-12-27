@@ -54,7 +54,7 @@ strings! {
     OnTop: "Keep on Top", "Garder au premier plan";
     ShowDesktop: "Show Desktop", "Afficher le bureau";
     Settings: "Settings", "Réglages";
-    SettingsMenu: "oedess Settings…", "Réglages d’oedess…";
+    SettingsMenu: "Œdess Settings…", "Réglages d’Œdess…";
     WindowsSettings: "Windows Settings…", "Paramètres Windows…";
     TaskManager: "Task Manager", "Gestionnaire des tâches";
     Lock: "Lock Screen", "Verrouiller l’écran";
@@ -62,7 +62,7 @@ strings! {
     Restart: "Restart…", "Redémarrer…";
     ShutDown: "Shut Down…", "Éteindre…";
     Confirm: "Click again to confirm", "Cliquer encore pour confirmer";
-    Quit: "Quit oedess", "Quitter oedess";
+    Quit: "Quit Œdess", "Quitter Œdess";
     Pin: "Keep in Dock", "Garder dans le Dock";
     Unpin: "Remove from Dock", "Retirer du Dock";
     NewWindow: "New Window", "Nouvelle fenêtre";
@@ -161,9 +161,26 @@ strings! {
     NoIcons: "No background app", "Aucune application en arrière-plan";
     Processor: "Processor", "Processeur";
     Memory: "Memory", "Mémoire";
+    Gamepads: "Controllers", "Manettes";
+    Gamepad: "Controller", "Manette";
+    NoGamepad: "No controller connected", "Aucune manette connectée";
+    Wired: "Wired", "Filaire";
+    ChargeEmpty: "Battery empty", "Batterie vide";
+    ChargeLow: "Battery low", "Batterie faible";
+    ChargeMedium: "Battery half full", "Batterie à moitié";
+    ChargeFull: "Battery full", "Batterie pleine";
+    Temperature: "Temperature", "Température";
+    VideoMemory: "Video memory", "Mémoire vidéo";
+    Power: "Power", "Puissance";
+    Fan: "Fan", "Ventilateur";
+    FanAtRest: "at rest", "à l’arrêt";
+    ShowHeat: "Graphics temperature in the bar", "Température graphique dans la barre";
+    BarPieces: "In the bar", "Dans la barre";
+    DragHint: "Drag anything on the right side of the bar to move it. Drop an application on the arrows to hide it.",
+        "Glisser un élément à droite de la barre pour le déplacer. Lâcher une application sur les flèches la masque.";
+    PullOut: "Release to remove", "Relâcher pour retirer";
     Processes: "Processes", "Processus";
     Cores: "Cores", "Cœurs";
-    Modules: "Modules", "Barrettes";
     Appearance: "Appearance", "Apparence";
     Glass: "Glass", "Verre";
     General: "General", "Général";
@@ -180,8 +197,8 @@ strings! {
         "Réfracte le fond d’écran une seule fois, puis ne coûte rien. Les fenêtres derrière sont floutées par le système.";
     LiveHint: "Refracts windows and games too. Uses the GPU only while they are behind the glass, which screen recordings then leave out.",
         "Réfracte aussi les fenêtres et les jeux. N’utilise le GPU que quand ils sont derrière le verre, alors absent des vidéos d’écran.";
-    MotionHint: "Windows is set to show no animations, and oedess follows. Choose Full to have them here anyway.",
-        "Windows est réglé sans animations, et oedess suit. Choisir Complètes pour les avoir ici quand même.";
+    MotionHint: "Windows is set to show no animations, and Œdess follows. Choose Full to have them here anyway.",
+        "Windows est réglé sans animations, et Œdess suit. Choisir Complètes pour les avoir ici quand même.";
     SolidHint: "No transparency: the lightest and the most readable.", "Aucune transparence : le plus léger et le plus lisible.";
     Refraction: "Refraction", "Réfraction";
     Frost: "Blur", "Flou";
@@ -189,6 +206,8 @@ strings! {
     Dispersion: "Dispersion", "Dispersion";
     IconSize: "Icon size", "Taille des icônes";
     Magnification: "Magnification", "Agrandissement";
+    ZoomOnHover: "Enlarge icons under the pointer", "Agrandir les icônes au survol";
+    BarSolid: "Solid above maximized windows", "Pleine au-dessus d’une fenêtre agrandie";
     Icons: "Icons", "Icônes";
     IconTile: "Tiles", "Tuiles";
     IconNatural: "Original", "D’origine";

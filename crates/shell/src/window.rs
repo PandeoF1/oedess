@@ -24,6 +24,7 @@ use windows::Win32::System::WinRT::Composition::{ICompositorDesktopInterop, ICom
 use windows::Win32::System::WinRT::*;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent};
+use windows::Win32::UI::Shell::{DragAcceptFiles, DragFinish, DragQueryFileW, DragQueryPoint, HDROP};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{BOOL, HSTRING, Interface, Result, w};
 use windows_numerics::{Vector2, Vector3};
@@ -44,6 +45,8 @@ pub const WM_TRAY: u32 = WM_APP + 6;
 pub const WM_LIVE: u32 = WM_APP + 7;
 /// The user is taking a screenshot.
 pub const WM_SHOT: u32 = WM_APP + 10;
+/// The keyboard layout may have changed.
+pub const WM_LAYOUT: u32 = WM_APP + 11;
 pub const WM_WINEVENT: u32 = WM_APP + 8;
 pub const WM_HELPER: u32 = WM_APP + 9;
 
@@ -59,6 +62,8 @@ pub enum Event {
     Char(isize, char),
     Blur(isize),
     Access(isize, access::Request),
+    /// Files let go of over the window, at this point.
+    Files(isize, (i32, i32), Vec<String>),
     Dpi,
     /// Anything else, for the controller.
     Message(u32, usize, isize),
@@ -147,6 +152,7 @@ unsafe extern "system" fn controller_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARA
         | WM_DISPLAYCHANGE
         | WM_DWMCOLORIZATIONCOLORCHANGED
         | WM_POWERBROADCAST
+        | WM_DEVICECHANGE
         | WM_HOTKEY
         | WM_CLOSE
         | WM_APP..=0xFFFF => {
@@ -212,6 +218,18 @@ unsafe extern "system" fn surface_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
                     return r;
                 }
                 return DefWindowProcW(h, m, wp, lp);
+            }
+            WM_DROPFILES => {
+                let drop = HDROP(wp.0 as _);
+                let mut p = POINT::default();
+                let _ = DragQueryPoint(drop, &mut p);
+                let file = |i| {
+                    let mut b = vec![0u16; DragQueryFileW(drop, i, None) as usize + 1];
+                    DragQueryFileW(drop, i, Some(&mut b));
+                    crate::sys::from_wide(&b)
+                };
+                push(Event::Files(id, (p.x, p.y), (0..DragQueryFileW(drop, u32::MAX, None)).map(file).collect()));
+                DragFinish(drop);
             }
             WM_ACCESS => push(Event::Access(id, *Box::from_raw(lp.0 as *mut access::Request))),
             WM_DPICHANGED => push(Event::Dpi),
@@ -387,6 +405,10 @@ impl Surface {
     /// shadow lies over the bar it hangs from.
     pub fn let_through(&self, rows: i32) {
         unsafe { SetWindowLongPtrW(self.hwnd, GWLP_USERDATA, rows.max(0) as isize) };
+    }
+
+    pub fn accept_files(&self) {
+        unsafe { DragAcceptFiles(self.hwnd, true) };
     }
 
     /// Puts a surface above everything, others that claim to be there included, or under every window.

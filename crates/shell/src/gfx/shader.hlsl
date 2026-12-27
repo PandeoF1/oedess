@@ -199,7 +199,8 @@ float4 ps_glass(Varying i) : SV_Target
         // The rim is thin glass: less frosted than the body.
         const float WIDE = 10 * g_view.w;
         float body_blur = i.c1.w > 0 ? i.c1.w : 2 * WIDE;
-        float radius = lerp(body_blur, 0.8 * g_view.w, smoothstep(0.02, 0.55, bend));
+        // Never quite sharp: letters bent this much would show the pixels they are made of, and their coloured edges.
+        float radius = lerp(body_blur, 2.6 * g_view.w, smoothstep(0.02, 0.55, bend));
         // Past what a few samples can cover, the picture blurred beforehand takes over.
         float far = saturate(radius / WIDE - 1);
         float3 spread = 1 + float3(-0.16, 0, 0.16) * i.p.w;

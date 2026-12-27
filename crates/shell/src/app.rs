@@ -34,11 +34,12 @@ use crate::paint::Painter;
 use crate::screen::{Place, Screen, contains, leads_on, overlap, places};
 use crate::sys::apps::{self, Pin, Win, Windows};
 use crate::sys::audio::Audio;
+use crate::sys::gpu::Gpu;
 use crate::sys::helper::{Answer, Ask, Helper, Topic};
 use crate::sys::pictures::{Done, Job, Loader, Source};
 use crate::sys::tray::Tray;
 use crate::sys::winkey::{self, PHANTOM, WinKey};
-use crate::sys::{about, commands, config_dir, look, menus, net, pictures, stats, taskbar, wallpaper};
+use crate::sys::{about, commands, config_dir, helper, look, menus, net, pads, pictures, stats, taskbar, wallpaper};
 use crate::ui::{Id, Input, Node};
 use crate::views::bar::BarView;
 use crate::views::dock::Drag;
@@ -67,6 +68,13 @@ struct Popup {
     source: Action,
 }
 
+#[derive(Clone, PartialEq)]
+enum Moved {
+    Piece(Module),
+    /// The icons of a program.
+    Program(String),
+}
+
 /// What the pointer is doing between a press and its release.
 enum Gesture {
     None,
@@ -79,6 +87,11 @@ enum Gesture {
     Slide {
         surface: isize,
         id: Id,
+    },
+    /// Moving something along the bar, by its own icon.
+    Arrange {
+        surface: isize,
+        what: Moved,
     },
     /// Moving the settings window: pointer and window positions at the start.
     Move {
@@ -149,6 +162,9 @@ pub struct App {
     wheel: f32,
     saver: bool,
     sampler: stats::Sampler,
+    gpu: Option<Gpu>,
+    /// When to look for controllers: they come and go in several steps.
+    pads_at: Option<Instant>,
     taskbar_state: Option<u32>,
     location_hook: HWINEVENTHOOK,
     folder: HANDLE,
@@ -158,6 +174,8 @@ pub struct App {
     sample_at: Instant,
     refresh_at: Option<Instant>,
     tray_at: Option<Instant>,
+    /// When to look at the keyboard layout again: some applications take their time to switch.
+    layout_at: Option<Instant>,
     /// Until when the live picture stands still for a screenshot.
     shot_until: Option<Instant>,
     /// Our windows are left out of captures.
@@ -301,6 +319,8 @@ impl App {
             wheel: 0.0,
             saver: false,
             sampler: stats::Sampler::default(),
+            gpu: None,
+            pads_at: Some(now + Duration::from_secs(1)),
             taskbar_state: None,
             location_hook: HWINEVENTHOOK::default(),
             folder: folder.unwrap_or(INVALID_HANDLE_VALUE),
@@ -309,6 +329,7 @@ impl App {
             sample_at: now,
             refresh_at: None,
             tray_at: None,
+            layout_at: None,
             shot_until: None,
             hidden: false,
             seen: Vec::new(),
@@ -318,6 +339,11 @@ impl App {
             quit: false,
         };
         me.model.stats.cpu_name = stats::cpu_name();
+        if !me.p.gfx.software {
+            me.gpu = Gpu::open(me.p.gfx.luid, me.p.gfx.memory);
+            me.model.stats.card = me.gpu.as_mut().map(Gpu::sample);
+            me.model.stats.card_name = me.p.gfx.name.replace("NVIDIA ", "").replace("AMD ", "").replace("(R)", "").replace("(TM)", "");
+        }
         me.read_power();
         me.model.bar.link = net::link();
         me.model.bar.sound = me.audio.as_ref().and_then(Audio::state);
@@ -432,12 +458,22 @@ impl App {
     fn sleep(&mut self) {
         let now = Instant::now();
         let sampling = self.samples().then_some(self.sample_at);
-        let next =
-            [Some(self.clock_at), sampling, self.refresh_at, self.tray_at, self.shot_until, self.save_at, self.trim_at, self.strips_at]
-                .into_iter()
-                .chain(self.screens.iter().flat_map(|s| [s.hide_at, s.call_at, s.live_idle]))
-                .flatten()
-                .min();
+        let next = [
+            Some(self.clock_at),
+            sampling,
+            self.refresh_at,
+            self.tray_at,
+            self.layout_at,
+            self.pads_at,
+            self.shot_until,
+            self.save_at,
+            self.trim_at,
+            self.strips_at,
+        ]
+        .into_iter()
+        .chain(self.screens.iter().flat_map(|s| [s.hide_at, s.call_at, s.live_idle]))
+        .flatten()
+        .min();
         let ms = next.map_or(INFINITE, |t| (t.saturating_duration_since(now).as_millis() as u32).saturating_add(1));
         let handles = [self.folder];
         let handles = (self.folder != INVALID_HANDLE_VALUE).then_some(&handles[..]);
@@ -465,6 +501,10 @@ impl App {
             }
             self.read_power();
             self.check_trash();
+            if !self.model.bar.pads.is_empty() {
+                // Their batteries.
+                self.pads_at = Some(now);
+            }
         }
         if now >= self.sample_at {
             self.sample();
@@ -480,6 +520,21 @@ impl App {
         if due(self.tray_at) {
             self.tray_at = None;
             self.read_tray();
+        }
+        if due(self.pads_at) {
+            self.pads_at = None;
+            let pads = pads::list();
+            if pads != self.model.bar.pads {
+                self.model.bar.pads = pads;
+                self.redraw_bar();
+                if self.panel() == Some(PanelKind::Pads) {
+                    self.fit_popup()?;
+                }
+            }
+        }
+        if due(self.layout_at) {
+            self.layout_at = None;
+            self.read_layout();
         }
         if due(self.shot_until) {
             self.shot_until = None;
@@ -572,9 +627,12 @@ impl App {
             let pick = |s: &Surface| live.filter(|_| s.live).or(wallpaper);
             let screen = s.at.rect;
             let (room, zone, height) = (s.dock_room(theme), s.zone(cfg.bar.ultrawide), s.size().1);
+            let fill = &mut s.bar_solid;
             if let Some(s) = s.bar.as_mut().filter(|s| s.shown() && (s.dirty || s.moving)) {
                 let picture = pick(s);
-                let view = BarView {
+                let mut view = BarView {
+                    solid: 0.0,
+                    heat: cfg.monitor.temperatures,
                     left: &cfg.bar.left,
                     center: &cfg.bar.center,
                     right: &cfg.bar.right,
@@ -585,7 +643,14 @@ impl App {
                     open: open.filter(|o| o.0 == i).map(|o| o.1.clone()),
                 };
                 let w = s.size().0;
-                s.paint(&mut self.p, screen, env(theme, lang, pace, picture), |ui| view.draw(ui, w, model))?;
+                s.paint(&mut self.p, screen, env(theme, lang, pace, picture), |ui| {
+                    if ui.still {
+                        fill.jump(fill.target);
+                    }
+                    ui.moving |= fill.step(ui.dt);
+                    view.solid = fill.value.clamp(0.0, 1.0);
+                    view.draw(ui, w, model)
+                })?;
                 moving |= s.moving;
             }
             let view = &mut s.dock_view;
@@ -662,6 +727,7 @@ impl App {
             s.stop_live();
             self.screens.push(s);
         }
+        helper::warm(self.screens.iter().map(|s| s.at.monitor).collect());
         self.at = 0;
         true
     }
@@ -769,7 +835,9 @@ impl App {
             if dock {
                 if s.dock.is_none() {
                     let at = [r.left, r.bottom - 1, 1, 1];
-                    s.dock = Some(Surface::new(gfx, &self.comp, S::Dock.get(self.lang), Level::Fixture, at, k)?);
+                    let d = Surface::new(gfx, &self.comp, S::Dock.get(self.lang), Level::Fixture, at, k)?;
+                    d.accept_files();
+                    s.dock = Some(d);
                     s.dock_view.sync(&self.model.dock, true);
                 }
                 s.place_dock(t, self.model.dock.len())?;
@@ -968,6 +1036,16 @@ impl App {
         self.edit(|src| config::edit(src, "dock.pinned", Some(list.clone().into())));
     }
 
+    /// Writes the arrangement of the bar down.
+    fn save_bar(&mut self) {
+        let list = |l: &[Module]| -> toml_edit::Value { l.iter().map(|m| m.key()).collect::<toml_edit::Array>().into() };
+        let b = &self.cfg.bar;
+        let order: toml_edit::Array = b.order.iter().map(String::as_str).collect();
+        let all =
+            [("bar.left", list(&b.left)), ("bar.center", list(&b.center)), ("bar.right", list(&b.right)), ("bar.order", order.into())];
+        self.edit(|src| all.iter().try_fold(src.to_owned(), |s, (path, v)| config::edit(&s, path, Some(v.clone()))));
+    }
+
     /// Reads the list of windows again and derives the dock and the menu bar from it.
     fn refresh(&mut self) {
         self.wins = self.windows.list();
@@ -1106,6 +1184,12 @@ impl App {
                 s.fullscreen = full;
                 s.called = false;
                 s.show_fixtures();
+            }
+            let rects: Vec<RECT> = up.iter().map(|h| visible_rect(*h)).collect();
+            let solid = (self.cfg.bar.solid && s.is_topped(&self.theme, &rects)) as u8 as f32;
+            if s.bar_solid.target != solid {
+                s.bar_solid.target = solid;
+                s.redraw_bar();
             }
             let crowded = full || s.dock_rect().is_some_and(|d| up.iter().any(|h| overlap(&visible_rect(*h), &d)));
             if v == Visibility::Smart && s.crowded != crowded {
@@ -1366,14 +1450,14 @@ impl App {
 
     fn samples(&self) -> bool {
         let shown = |m| [&self.cfg.bar.left, &self.cfg.bar.center, &self.cfg.bar.right].iter().any(|l| l.contains(&m));
-        let detail = matches!(self.panel(), Some(PanelKind::Cpu | PanelKind::Memory));
-        let bar = shown(Module::Cpu) || shown(Module::Memory);
+        let detail = matches!(self.panel(), Some(PanelKind::Cpu | PanelKind::Memory | PanelKind::Gpu));
+        let bar = shown(Module::Cpu) || shown(Module::Memory) || shown(Module::Gpu);
         let card = self.widget(Widget::System);
         detail || self.screens.iter().any(|s| bar && s.bar.is_some() && !s.fullscreen || card && s.widgets.is_some() && !s.widgets_covered)
     }
 
     fn sample(&mut self) {
-        let detail = matches!(self.panel(), Some(PanelKind::Cpu | PanelKind::Memory));
+        let detail = matches!(self.panel(), Some(PanelKind::Cpu | PanelKind::Memory | PanelKind::Gpu));
         let every = if detail { 1.0 } else { self.cfg.monitor.interval };
         self.sample_at = Instant::now() + Duration::from_secs_f32(every);
         if !self.samples() {
@@ -1382,13 +1466,22 @@ impl App {
         let cores = self.sampler.cores();
         let load = cores.iter().sum::<f32>() / cores.len().max(1) as f32;
         let (used, total) = stats::memory();
+        // Not every way of switching leaves a trace.
+        self.read_layout();
         let s = &mut self.model.stats;
         s.cpu.push(load);
         s.cores = cores;
         s.mem.push(used as f32 / total as f32);
         (s.mem_used, s.mem_total) = (used, total);
+        s.card = self.gpu.as_mut().map(Gpu::sample);
+        if let Some(c) = s.card {
+            s.gpu.push(c.load);
+            s.heat.push(c.heat.unwrap_or(0.0) / 100.0);
+        }
         if detail {
-            self.sample_processes();
+            if self.panel() != Some(PanelKind::Gpu) {
+                self.sample_processes();
+            }
             if let Some(p) = &mut self.popup {
                 p.surface.dirty = true;
             }
@@ -1396,6 +1489,14 @@ impl App {
         self.redraw_bar();
         if self.widget(Widget::System) {
             self.screens.iter_mut().for_each(Screen::redraw_widgets);
+        }
+    }
+
+    fn read_layout(&mut self) {
+        let input = look::input_language(self.front);
+        if self.model.bar.input != input {
+            self.model.bar.input = input;
+            self.redraw_bar();
         }
     }
 
@@ -1488,6 +1589,7 @@ impl App {
                     t.tip.clone_from(&i.tip);
                 }
                 // Those of Windows are about things the bar already shows, or that need no looking after.
+                t.fine = i.fine;
                 t.shown = apps.get(&t.program).copied().unwrap_or(!i.system);
                 if i.system { &mut windows } else { &mut own }.push(t);
             }
@@ -1496,6 +1598,9 @@ impl App {
             self.p.icons.remove(id);
         }
         own.append(&mut windows);
+        // By hand first; the rest as they came.
+        let order = &self.cfg.bar.order;
+        own.sort_by_key(|t| order.iter().position(|p| *p == t.program).unwrap_or(usize::MAX));
         self.model.bar.tray = own;
         let after = faces(&self.model.bar.tray);
         if !changed && before == after {

@@ -8,11 +8,14 @@ use crate::gfx::GlassSpec;
 use crate::gfx::atlas::{TextStyle, Weight};
 use crate::gfx::draw::Align;
 use crate::gfx::glyphs::Glyph;
-use crate::model::{Action, Link, MenuKind, Model, PanelKind, TrayIcon};
-use crate::ui::{BODY, BODY_MEDIUM, Node, Role, STRONG, Ui, id};
+use crate::model::{Action, Charge, Link, MenuKind, Model, PanelKind, TrayIcon};
+use crate::ui::{BODY, BODY_MEDIUM, Id, Node, Role, STRONG, Ui, id};
 
 const PAD: f32 = 8.0;
 const GLYPH: f32 = 17.0;
+const SMALL: TextStyle = TextStyle::new(12.0, Weight::Medium);
+/// Room for a temperature.
+const HEAT_W: f32 = 27.0;
 const TINY: TextStyle = TextStyle::new(10.0, Weight::Semibold);
 
 pub struct BarView<'a> {
@@ -25,6 +28,10 @@ pub struct BarView<'a> {
     pub zone: (f32, f32),
     /// Mean luminance of the wallpaper under the bar.
     pub backdrop: f32,
+    /// 1 = a plain strip: a maximised window ends right below, and a ribbon of wallpaper would look like a gap.
+    pub solid: f32,
+    /// Show the temperature of the graphics card.
+    pub heat: bool,
     /// Popup currently open, kept highlighted.
     pub open: Option<Action>,
 }
@@ -49,6 +56,10 @@ pub fn app_room(width: f32) -> usize {
     ((width - 900.0) / APP).clamp(0.0, 12.0) as usize
 }
 
+pub fn module_id(k: Module) -> Id {
+    id(("module", k.key()))
+}
+
 const MENUS: [(MenuKind, S); 4] =
     [(MenuKind::File, S::File), (MenuKind::Edit, S::Edit), (MenuKind::View, S::View), (MenuKind::Window, S::Window)];
 
@@ -57,6 +68,7 @@ impl BarView<'_> {
     pub fn ink(&self, ui: &Ui) -> Color {
         match ui.t.bar_shape {
             BarShape::Islands => ui.t.text,
+            BarShape::Clear if self.solid > 0.5 => ui.t.text,
             BarShape::Clear if self.backdrop > 0.36 => Color::hex(0x101216),
             BarShape::Clear => Color::WHITE,
         }
@@ -73,6 +85,9 @@ impl BarView<'_> {
                 // No glass here: just enough of a veil for the text to pass over a busy wallpaper.
                 let veil = if ink.r > 0.5 { Color::BLACK.alpha(0.16 + self.backdrop * 0.55) } else { Color::WHITE.alpha(0.40) };
                 ui.d.gradient(Rect::new(0.0, 0.0, w, self.height + 10.0), 0.0, veil, veil.alpha(0.0));
+                if self.solid > 0.0 {
+                    ui.d.fill(Rect::new(0.0, 0.0, w, self.height), 0.0, ui.t.bar.tint.alpha(self.solid.min(1.0)));
+                }
             }
         }
         let edge = if clear { 10.0 } else { self.margin };
@@ -128,6 +143,10 @@ impl BarView<'_> {
         }
     }
 
+    fn heat(&self, m: &Model) -> Option<f32> {
+        m.stats.card.and_then(|c| c.heat).filter(|_| self.heat)
+    }
+
     fn measure(&self, ui: &mut Ui, k: Module, m: &Model) -> Vec<Piece> {
         let one = |width: f32| vec![Piece { what: What::Module(k), width: width + 2.0 * PAD }];
         match k {
@@ -153,6 +172,10 @@ impl BarView<'_> {
                 all
             }
             Module::Cpu | Module::Memory => one(GLYPH + 5.0 + SPARK_W),
+            Module::Gpu if m.stats.card.is_none() => vec![],
+            Module::Gpu => one(GLYPH + 5.0 + SPARK_W + if self.heat(m).is_some() { HEAT_W } else { 0.0 }),
+            Module::Pads if m.bar.pads.is_empty() => vec![],
+            Module::Pads => one(GLYPH + 2.0 + if m.bar.pads.len() > 1 { 10.0 } else { 0.0 }),
             Module::Volume if m.bar.sound.is_none() => vec![],
             Module::Volume | Module::Network | Module::Search | Module::Control => one(GLYPH),
             Module::Battery if m.bar.battery.is_none() => vec![],
@@ -171,7 +194,7 @@ impl BarView<'_> {
         let (key, label, action) = match &what {
             What::App(t) => return app(ui, t, r, ink),
             What::Menu(k, s) => (id(("menu", k)), s.clone(), Action::Menu(*k)),
-            &What::Module(k) => (id(("module", k.key())), describe(ui, k, m), act(k)),
+            &What::Module(k) => (module_id(k), describe(ui, k, m), act(k)),
         };
         let touch = ui.node(Node {
             id: key,
@@ -205,6 +228,23 @@ impl BarView<'_> {
                 Module::Tray => ui.d.glyph(Glyph::Chevrons, square.inset(1.0).translate(-1.0, 0.0), ink),
                 Module::Cpu => gauge(ui, square, Glyph::Processor, m.stats.cpu.iter(), ink),
                 Module::Memory => gauge(ui, square, Glyph::Memory, m.stats.mem.iter(), ink),
+                Module::Gpu => {
+                    gauge(ui, square, Glyph::Graphics, m.stats.gpu.iter(), ink);
+                    if let Some(h) = self.heat(m) {
+                        let hot = if h >= 83.0 { Color::hex(0xff6a4d) } else { ink };
+                        ui.d.text(&format!("{h:.0}°"), SMALL, inner, Align::Right, hot);
+                    }
+                }
+                Module::Pads => {
+                    ui.d.glyph(Glyph::Gamepad, Rect { w: GLYPH + 2.0, h: GLYPH + 2.0, y: square.y - 1.0, ..square }, ink);
+                    let n = m.bar.pads.len();
+                    if n > 1 {
+                        ui.d.text(&n.to_string(), SMALL, inner, Align::Right, ink);
+                    }
+                    if m.bar.pads.iter().any(|p| matches!(p.charge, Charge::Level(0 | 1))) {
+                        ui.d.fill(Rect::new(square.right() - 2.0, square.y - 1.0, 5.0, 5.0), 2.5, Color::hex(0xff6a4d));
+                    }
+                }
                 Module::Volume => ui.d.glyph(speaker(m), square, ink),
                 Module::Network => ui.d.glyph(link(m.bar.link), square, ink),
                 Module::Battery => battery(ui, inner, m, ink),
@@ -253,6 +293,8 @@ fn act(k: Module) -> Action {
         Module::Tray => Action::Panel(PanelKind::Tray),
         Module::Cpu => Action::Panel(PanelKind::Cpu),
         Module::Memory => Action::Panel(PanelKind::Memory),
+        Module::Gpu => Action::Panel(PanelKind::Gpu),
+        Module::Pads => Action::Panel(PanelKind::Pads),
         Module::Volume => Action::Panel(PanelKind::Volume),
         Module::Network => Action::Panel(PanelKind::Network),
         Module::Battery => Action::Panel(PanelKind::Battery),
@@ -267,11 +309,16 @@ fn act(k: Module) -> Action {
 fn describe(ui: &Ui, k: Module, m: &Model) -> String {
     let l = ui.lang;
     match k {
-        Module::Logo => "oedess".into(),
+        Module::Logo => "Œdess".into(),
         Module::App | Module::Menus => m.bar.app.clone(),
         Module::Tray => S::HiddenIcons.get(l).into(),
         Module::Cpu => format!("{} {}", S::Processor.get(l), percent(m.stats.cpu.last(), l)),
         Module::Memory => format!("{} {}", S::Memory.get(l), percent(m.stats.mem.last(), l)),
+        Module::Gpu => {
+            let heat = m.stats.card.and_then(|c| c.heat).map_or(String::new(), |h| format!(", {}", super::panel::degrees(h, l)));
+            format!("{} {}{heat}", S::Graphics.get(l), percent(m.stats.gpu.last(), l))
+        }
+        Module::Pads => format!("{} {}", S::Gamepads.get(l), m.bar.pads.len()),
         Module::Volume => match m.bar.sound {
             Some(s) if s.muted => format!("{}, {}", S::Volume.get(l), S::Muted.get(l)),
             Some(s) => format!("{} {}", S::Volume.get(l), percent(s.level, l)),

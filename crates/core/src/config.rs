@@ -71,7 +71,7 @@ choice!(Motion { Auto = "auto", Full = "full", Reduced = "reduced" });
 choice!(
     /// Pieces of the menu bar.
     Module {
-        Logo = "logo", App = "app", Menus = "menus", Tray = "tray", Cpu = "cpu", Memory = "memory", Volume = "volume",
+        Logo = "logo", App = "app", Menus = "menus", Tray = "tray", Cpu = "cpu", Memory = "memory", Gpu = "gpu", Pads = "gamepads", Volume = "volume",
         Network = "network", Battery = "battery", Input = "input", Search = "search", Control = "control", Clock = "clock",
     }
 );
@@ -142,6 +142,8 @@ pub struct Bar {
     /// Show the real menus of applications that have some.
     pub app_menus: bool,
     pub height: Option<f32>,
+    /// Hide the wallpaper behind the bar while a maximised window touches it.
+    pub solid: bool,
     /// Windows date pattern, for example `ddd d MMM`. Empty hides the date.
     pub date: String,
     /// Windows time pattern, for example `HH:mm`.
@@ -149,6 +151,8 @@ pub struct Bar {
     pub left: Vec<Module>,
     pub center: Vec<Module>,
     pub right: Vec<Module>,
+    /// Programs whose notification icon was put in its place by hand, from left to right. The others follow.
+    pub order: Vec<String>,
     /// Programs whose notification icon belongs in the bar, or behind the arrows. The others are decided for themselves.
     pub apps: BTreeMap<String, bool>,
 }
@@ -173,6 +177,8 @@ pub struct Widgets {
 pub struct Monitor {
     /// Seconds between two samples while no panel is open.
     pub interval: f32,
+    /// Show the temperature of the graphics card in the bar.
+    pub temperatures: bool,
 }
 
 impl Default for Config {
@@ -234,11 +240,13 @@ impl Default for Bar {
             ultrawide: Wide::Edges,
             app_menus: true,
             height: None,
+            solid: true,
             date: "ddd d MMM".into(),
             time: "HH:mm".into(),
             left: vec![Logo, App, Menus],
             center: vec![],
-            right: vec![Tray, Memory, Cpu, Volume, Network, Battery, Input, Search, Control, Clock],
+            right: vec![Tray, Memory, Cpu, Gpu, Pads, Volume, Network, Battery, Input, Search, Control, Clock],
+            order: vec![],
             apps: BTreeMap::new(),
         }
     }
@@ -258,7 +266,7 @@ impl Default for Widgets {
 
 impl Default for Monitor {
     fn default() -> Self {
-        Self { interval: 3.0 }
+        Self { interval: 3.0, temperatures: true }
     }
 }
 
@@ -301,6 +309,12 @@ pub fn upgrade(src: &str) -> Option<String> {
         if old.glass.mode == GlassMode::Hybrid {
             set("glass.mode", GlassMode::Live.key().into())?;
         }
+    }
+    // The graphics card and the controllers came later: nobody left them out.
+    use Module::*;
+    if old.bar.right == [Tray, Memory, Cpu, Volume, Network, Battery, Input, Search, Control, Clock] {
+        let all: toml_edit::Array = Bar::default().right.iter().map(|m| m.key()).collect();
+        set("bar.right", all.into())?;
     }
     (new != src).then_some(new)
 }
@@ -389,6 +403,14 @@ mod tests {
         assert!(upgrade(&new).is_none() && upgrade(include_str!("../../../config.example.toml")).is_none());
         let kept = upgrade("[dock]\nvisibility = \"overlay\"").unwrap();
         assert_eq!(Config::parse(&kept).unwrap().dock.visibility, Visibility::Overlay);
+    }
+
+    #[test]
+    fn a_bar_that_was_never_arranged_gets_the_new_modules() {
+        let old = "[bar]\nright = [\"tray\", \"memory\", \"cpu\", \"volume\", \"network\", \"battery\", \"input\", \"search\", \"control\", \"clock\"]\n";
+        let new = upgrade(old).unwrap();
+        assert_eq!(Config::parse(&new).unwrap().bar.right, Bar::default().right);
+        assert!(upgrade(&new).is_none() && upgrade("[bar]\nright = [\"clock\"]\n").is_none());
     }
 
     #[test]

@@ -93,6 +93,6 @@ fn tray_icon(ui: &mut Ui, t: &TrayIcon, r: Rect, ink: Color, opacity: f32) {
     let lost = ui.d.icons.info(id).is_some_and(|i| i.lost_on(ink.r > 0.5));
     let (glyph, ink) = if lost { (-1.0, ink) } else { (0.0, Color::WHITE) };
     // They are drawn pixel by pixel: half a pixel off, and they blur.
-    let rect = ui.d.snap(r);
+    let rect = ui.d.snap(if t.fine { r.inset(-1.0) } else { r });
     ui.d.icon(IconDraw { id, rect, radius: 0.0, glyph, ink, opacity });
 }

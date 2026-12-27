@@ -81,6 +81,7 @@ impl App {
                 }
             }
             Event::Access(h, r) => self.assist(h, r)?,
+            Event::Files(h, at, files) => self.drop_files(h, at, files),
             // Also sent when one of our windows moves to a monitor with another scale: nothing to do then.
             Event::Dpi => {
                 if self.screens.iter().map(|s| s.at).ne(places()) {
@@ -146,16 +147,31 @@ impl App {
             v.shown.target = 1.0;
             if let Some((from, id)) = gesture {
                 let x = v.along(s.size(), at);
+                let up = v.away(s.size(), at);
                 if let Some(d) = &mut v.drag {
-                    d.x = x;
+                    (d.x, d.up) = (x, up);
                 } else if (at.0 - from.0).hypot(at.1 - from.1) > 6.0
                     && let Some(Node { action: Some(Action::Activate(key)), rect, .. }) = s.nodes.iter().find(|n| n.id == id)
                 {
                     let grab = v.along(s.size(), rect.center()) - v.along(s.size(), from);
-                    v.drag = Some(Drag { key: key.clone(), x, grab });
+                    v.drag = Some(Drag { key: key.clone(), x, up, grab });
                 }
                 return Ok(());
             }
+        }
+        if let Some((from, id)) = gesture.filter(|(from, _)| (at.0 - from.0).abs() > 7.0)
+            && let Some(what) = self.movable(h, id)
+        {
+            self.close_popup(false);
+            self.gesture = Gesture::Arrange { surface: h, what };
+            let _ = from;
+        }
+        if let Gesture::Arrange { surface, what } = &self.gesture
+            && *surface == h
+        {
+            let what = what.clone();
+            self.arrange(h, &what, at.0);
+            return Ok(());
         }
         match self.gesture {
             Gesture::Slide { surface, id } if surface == h => self.slide(h, id, at.0)?,
@@ -218,6 +234,14 @@ impl App {
         s.input.pressed = None;
         s.dirty = true;
         let at = s.input.pointer.unwrap_or_default();
+        if let Gesture::Arrange { what, .. } = gesture {
+            let arrows = s.nodes.iter().any(|n| n.action == Some(Action::Panel(PanelKind::Tray)) && n.rect.contains(at.0, at.1));
+            self.save_bar();
+            if let (true, Moved::Program(p)) = (arrows, what) {
+                self.act(Action::TrayShow(p, false))?;
+            }
+            return Ok(());
+        }
         if let Some(Screen { dock: Some(s), dock_view: v, .. }) = self.dock_of(h)
             && let Some(order) = v.order_after_drop()
             && let Some(d) = v.drag.take()
@@ -263,20 +287,105 @@ impl App {
 
     pub(super) fn drop_icon(&mut self, key: &str, order: Vec<String>, pulled: bool) {
         let pinned = self.pins.iter().any(|p| p.key == key);
-        if pinned && pulled {
+        if pulled {
             // Pulled out of the dock.
             self.pins.retain(|p| p.key != key);
         } else {
-            let last_pin = order.iter().rposition(|k| k != key && self.pins.iter().any(|p| p.key == *k));
-            let at = order.iter().position(|k| k == key);
-            if !pinned && at < last_pin {
-                // Dropped among the pinned ones: it wants to stay.
+            // Whoever gives an icon a place wants it to stay there, and not to leave with its last window.
+            if !pinned && !apps::is_host(key) {
                 self.pins.extend(apps::resolve(key));
             }
             self.pins.sort_by_key(|p| order.iter().position(|k| *k == p.key));
             self.extras.sort_by_key(|e| order.iter().position(|k| k == e));
         }
         self.save_pins();
+    }
+
+    /// Files dropped on the dock stay in it.
+    fn drop_files(&mut self, h: isize, (x, y): (i32, i32), files: Vec<String>) {
+        let Some(Screen { dock: Some(s), dock_view: v, .. }) = self.dock_of(h) else { return };
+        let mut at = v.rank(v.along(s.size(), (x as f32 / s.scale, y as f32 / s.scale)));
+        for p in files.iter().filter_map(|f| apps::resolve(f)) {
+            if self.pins.iter().any(|o| o.key == p.key) {
+                continue;
+            }
+            if let Some(n) = &p.name {
+                self.windows.set_name(&p.key, n.clone());
+            }
+            at = at.min(self.pins.len());
+            self.pins.insert(at, p);
+            at += 1;
+        }
+        self.save_pins();
+    }
+
+    /// What of the bar follows the pointer when this control is dragged.
+    fn movable(&self, h: isize, id: Id) -> Option<Moved> {
+        let bar = self.screens.iter().find_map(|s| s.bar.as_ref().filter(|b| b.hwnd.0 as isize == h))?;
+        if let Some(Action::TrayClick(key, _)) = bar.nodes.iter().find(|n| n.id == id)?.action {
+            return self.model.bar.tray.iter().find(|t| t.key == key).map(|t| Moved::Program(t.program.clone()));
+        }
+        let b = &self.cfg.bar;
+        b.right.iter().chain(&b.center).find(|m| crate::views::bar::module_id(**m) == id).map(|m| Moved::Piece(*m))
+    }
+
+    /// Whatever is dragged takes the place of its neighbour as soon as the pointer is halfway through it.
+    fn arrange(&mut self, h: isize, what: &Moved, x: f32) {
+        let Some(bar) = self.screens.iter().find_map(|s| s.bar.as_ref().filter(|b| b.hwnd.0 as isize == h)) else { return };
+        let program = |a: &Option<Action>| match a {
+            Some(Action::TrayClick(key, _)) => self.model.bar.tray.iter().find(|t| t.key == *key).map(|t| t.program.clone()),
+            _ => None,
+        };
+        // Everything the pointer can be over, from left to right, as one rectangle each.
+        let mut spots: Vec<(Moved, Rect)> = Vec::new();
+        for n in &bar.nodes {
+            let m = match (what, program(&n.action)) {
+                (Moved::Program(_), Some(p)) => Moved::Program(p),
+                (Moved::Piece(_), Some(_)) => Moved::Piece(Module::Tray),
+                (Moved::Piece(_), None) => match Module::ALL.iter().find(|m| crate::views::bar::module_id(**m) == n.id) {
+                    Some(m) => Moved::Piece(*m),
+                    None => continue,
+                },
+                _ => continue,
+            };
+            match spots.iter_mut().find(|s| s.0 == m) {
+                Some(s) => s.1 = s.1.union(&n.rect),
+                None => spots.push((m, n.rect)),
+            }
+        }
+        let Some((other, r)) = spots.into_iter().find(|(m, r)| m != what && (r.x..r.right()).contains(&x)) else { return };
+        let past = x > r.center().0;
+        fn step<T: PartialEq>(list: &mut Vec<T>, what: &T, other: &T, past: bool) -> bool {
+            let place = |v: &T| list.iter().position(|x| x == v);
+            let (Some(from), Some(to)) = (place(what), place(other)) else { return false };
+            if (to > from) != past {
+                return false;
+            }
+            let v = list.remove(from);
+            list.insert(to, v);
+            true
+        }
+        let moved = match (what, &other) {
+            (Moved::Piece(a), Moved::Piece(b)) => step(&mut self.cfg.bar.right, a, b, past) || step(&mut self.cfg.bar.center, a, b, past),
+            (Moved::Program(a), Moved::Program(b)) => {
+                let mut order: Vec<String> = Vec::new();
+                for t in &self.model.bar.tray {
+                    if !order.contains(&t.program) {
+                        order.push(t.program.clone());
+                    }
+                }
+                let moved = step(&mut order, a, b, past);
+                if moved {
+                    self.model.bar.tray.sort_by_key(|t| order.iter().position(|p| *p == t.program));
+                    self.cfg.bar.order = order;
+                }
+                moved
+            }
+            _ => false,
+        };
+        if moved {
+            self.redraw_bar();
+        }
     }
 
     pub(super) fn slide(&mut self, h: isize, id: Id, x: f32) -> Result<()> {
@@ -497,6 +606,10 @@ impl App {
                 self.surfaces().filter(|s| s.live).for_each(|s| s.dirty = true);
             }
             WM_SHOT => self.photograph(),
+            WM_LAYOUT => {
+                self.read_layout();
+                self.layout_at = Some(Instant::now() + Duration::from_millis(250));
+            }
             WM_HELPER => self.hear()?,
             WM_AUDIO => {
                 if let Some(a) = &mut self.audio {
@@ -553,6 +666,7 @@ impl App {
             }
             WM_HOTKEY => self.focus_fixture(wp == HOTKEY_DOCK),
             WM_POWERBROADCAST => self.read_power(),
+            WM_DEVICECHANGE => self.pads_at = Some(Instant::now() + Duration::from_millis(700)),
             WM_SETTINGCHANGE | WM_DWMCOLORIZATIONCOLORCHANGED => {
                 let wallpaper = m == WM_SETTINGCHANGE && wp as u32 == SPI_SETDESKWALLPAPER.0;
                 if m == WM_SETTINGCHANGE && wp as u32 == SPI_SETWORKAREA.0 {

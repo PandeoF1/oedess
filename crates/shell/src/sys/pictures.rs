@@ -447,7 +447,7 @@ fn from_file(path: &str, index: i32) -> Option<Vec<u8>> {
         if n == 0 || n == u32::MAX || found[0].is_invalid() {
             return None;
         }
-        let px = from_hicon(found[0], 256);
+        let px = from_hicon(found[0], 256, false);
         let _ = DestroyIcon(found[0]);
         px
     }
@@ -464,12 +464,12 @@ pub fn of_window(h: HWND) -> Option<Vec<u8>> {
         let r = unsafe { GetClassLongPtrW(h, GCLP_HICON) };
         (r != 0).then_some(HICON(r as _))
     };
-    of_icon(ask(ICON_BIG).or_else(class).or_else(|| ask(ICON_SMALL2))?)
+    of_icon(ask(ICON_BIG).or_else(class).or_else(|| ask(ICON_SMALL2))?, false)
 }
 
 /// Pixels of an icon at the size it was drawn for: asked for another one, Windows skips or repeats pixels. The handle stays
-/// owned by its application.
-pub fn of_icon(icon: HICON) -> Option<Vec<u8>> {
+/// owned by its application. `exact`: for one that is shown at that very size.
+pub fn of_icon(icon: HICON, exact: bool) -> Option<Vec<u8>> {
     let mut i = ICONINFO::default();
     let mut b = BITMAP::default();
     unsafe {
@@ -479,7 +479,26 @@ pub fn of_icon(icon: HICON) -> Option<Vec<u8>> {
         let _ = DeleteObject(i.hbmMask.into());
         let _ = DeleteObject(i.hbmColor.into());
     }
-    from_hicon(icon, b.bmWidth.clamp(16, 256))
+    from_hicon(icon, b.bmWidth.clamp(16, 256), exact)
+}
+
+/// The large picture of a program, if `px` is the same one drawn small: notification icons often are, and come with too few
+/// pixels to be pretty.
+pub fn finer(px: &[u8], exe: &str) -> Option<Vec<u8>> {
+    const N: usize = 16;
+    let small = |px: &[u8]| -> Vec<f32> {
+        let k = SIDE / N;
+        let mut out = vec![0.0; N * N * 4];
+        for (i, p) in px.chunks_exact(4).enumerate() {
+            let at = (i / SIDE / k * N + i % SIDE / k) * 4;
+            (0..4).for_each(|c| out[at + c] += p[c] as f32 / (k * k) as f32);
+        }
+        out
+    };
+    let large = from_file(exe, 0)?;
+    let (a, b) = (small(px), small(&large));
+    let gap = a.iter().zip(&b).map(|(a, b)| (a - b).abs()).sum::<f32>() / a.len() as f32;
+    (gap < 17.0).then_some(large)
 }
 
 /// Old programs only have small icons. Asked for a large one, Windows leaves them in the middle of an empty square, with
@@ -509,7 +528,7 @@ unsafe fn from_bitmap(bmp: HBITMAP) -> Option<Vec<u8>> {
 }
 
 /// The handle stays owned by its application.
-fn from_hicon(icon: HICON, side: i32) -> Option<Vec<u8>> {
+fn from_hicon(icon: HICON, side: i32, exact: bool) -> Option<Vec<u8>> {
     unsafe {
         let dc = CreateCompatibleDC(None);
         let info = header(side, side);
@@ -524,8 +543,8 @@ fn from_hicon(icon: HICON, side: i32) -> Option<Vec<u8>> {
             let _ = DeleteObject(bmp.into());
             ok.then(|| {
                 let (px, side) = (fix_alpha(px), side as usize);
-                // Small ones are shown at their own size: enlarged without smoothing here, they come out exactly as drawn.
-                if side <= 32 && SIDE.is_multiple_of(side) { repeat(&px, side) } else { resize(&px, side, side) }
+                // Enlarged without smoothing here, those shown at their own size come out exactly as drawn.
+                if exact && side <= 32 && SIDE.is_multiple_of(side) { repeat(&px, side) } else { resize(&px, side, side) }
             })
         });
         let _ = DeleteDC(dc);

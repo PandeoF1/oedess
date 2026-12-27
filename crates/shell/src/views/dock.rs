@@ -22,6 +22,8 @@ const LABEL_W: f32 = 230.0;
 /// Space between the dock and the drop that holds the trash.
 const SPLIT: f32 = 9.0;
 const SEPARATOR: f32 = 1.0;
+/// How far beyond the glass an icon must be let go of to leave the dock.
+const PULL: f32 = 70.0;
 
 struct Slot {
     item: DockItem,
@@ -89,6 +91,8 @@ pub struct Drag {
     pub key: String,
     /// Pointer, along the edge.
     pub x: f32,
+    /// Its distance from the edge.
+    pub up: f32,
     /// From the pointer to the middle of the icon.
     pub grab: f32,
 }
@@ -210,9 +214,19 @@ impl DockView {
         self.frame(surface).point(at).0
     }
 
+    pub fn away(&self, surface: (f32, f32), at: (f32, f32)) -> f32 {
+        self.frame(surface).point(at).1
+    }
+
+    /// How many pinned applications come before this point of the edge.
+    pub fn rank(&self, along: f32) -> usize {
+        let pinned = |s: &&Slot| s.item.kind == ItemKind::App && s.item.pinned;
+        self.slots.iter().filter(pinned).filter(|s| s.rest_x < along).count()
+    }
+
     /// An icon dropped there has been pulled out of the dock.
     pub fn pulled(&self, surface: (f32, f32), at: (f32, f32)) -> bool {
-        self.frame(surface).point(at).1 > self.span.2 + 60.0
+        self.away(surface, at) > self.span.2 + PULL
     }
 
     /// What the window keeps for itself; clicks beyond go to whatever is behind.
@@ -401,8 +415,12 @@ impl DockView {
             let mut lift = s.launched.and_then(|a| launch_bounce(a, 5)).unwrap_or(0.0) * icon * 0.38;
             let dragged = self.drag.as_ref().filter(|d| d.key == s.item.key);
             if let Some(d) = dragged {
-                (cx, size, lift) = (d.x + d.grab, size * 1.06, lift + 8.0);
+                // It stays in the hand, away from the dock as well as along it.
+                let thick = if self.edge == Edge::Bottom { h } else { w };
+                let far = (d.up - base - t.dock_pad - size * 0.5).min(thick - size * 1.1 - base - t.dock_pad);
+                (cx, size, lift) = (d.x + d.grab, size * 1.06, (lift + 8.0).max(if d.up > base + bar_h { far } else { 0.0 }));
             }
+            let leaving = dragged.is_some_and(|d| d.up > self.span.2 + PULL) && s.item.pinned;
             if size < 2.0 {
                 continue;
             }
@@ -430,7 +448,10 @@ impl DockView {
                 hovered = Some((s.item.key.clone(), s.item.name.clone(), cx, up + size));
             }
 
-            ui.d.opacity = s.presence.value.clamp(0.0, 1.0);
+            if leaving {
+                hovered = Some((String::new(), ui.tr(S::PullOut).to_owned(), cx, base + bar_h));
+            }
+            ui.d.opacity = s.presence.value.clamp(0.0, 1.0) * if leaving { 0.45 } else { 1.0 };
             let r = if touch.press && dragged.is_none() { rect.inset(size * 0.025) } else { rect };
             draw_item(ui, &s.item, r);
             if app && s.active.value > 0.01 {

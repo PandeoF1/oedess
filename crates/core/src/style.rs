@@ -99,8 +99,8 @@ impl Theme {
 
         // (bezel, refraction, dispersion, frost, tint of the dock and of what holds text, rim)
         let (bezel, refraction, dispersion, frost, tints, rim) = match c.style {
-            Style::Onde => (30.0, 1.0, 0.40, 0.25, (0.04, 0.12), 1.0),
-            Style::Cupertino => (26.0, 0.85, 0.20, 0.30, (0.05, 0.14), 0.90),
+            Style::Onde => (30.0, 1.0, 0.25, 0.25, (0.04, 0.12), 1.0),
+            Style::Cupertino => (26.0, 0.85, 0.12, 0.30, (0.05, 0.14), 0.90),
             Style::Ilots => (9.0, 0.35, 0.0, 0.85, (0.50, 0.62), 0.30),
         };
         let optics = |tint: f32, k_tint: f32, k_bezel: f32| {

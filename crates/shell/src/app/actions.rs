@@ -70,6 +70,9 @@ impl App {
                             self.model.about = about::read(self.p.gfx.name.clone(), sizes.join(" · "));
                             self.model.stats.mem_total = stats::memory().1;
                         }
+                        if *k == PanelKind::Gpu {
+                            self.sample_at = Instant::now() + Duration::from_millis(350);
+                        }
                         if matches!(k, PanelKind::Cpu | PanelKind::Memory) {
                             if self.model.stats.cores.is_empty() {
                                 self.model.stats.cores = self.sampler.cores();
@@ -85,6 +88,9 @@ impl App {
                 if let (Action::Panel(PanelKind::Network), Some(p)) = (&a, &self.popup) {
                     // Reached from the control center: take its place.
                     anchor = self.same_place(p);
+                }
+                if a == Action::Panel(PanelKind::Control) {
+                    self.model.control = helper::last(self.screens[self.at.min(self.screens.len() - 1)].at.monitor);
                 }
                 let topic = match &a {
                     Action::Panel(PanelKind::Control) => Some(Topic::Control(self.screens[self.at.min(self.screens.len() - 1)].at.monitor)),
@@ -170,6 +176,22 @@ impl App {
                 }
                 let list: toml_edit::Array = Widget::ALL.iter().filter(|w| items.contains(w)).map(|w| w.key()).collect();
                 self.edit(|src| config::edit(src, "widgets.items", Some(list.clone().into())));
+                return Ok(());
+            }
+            Action::Piece(m) => {
+                let b = &mut self.cfg.bar;
+                let lists = [&mut b.left, &mut b.center, &mut b.right];
+                if lists.iter().any(|l| l.contains(&m)) {
+                    lists.into_iter().for_each(|l| l.retain(|x| *x != m));
+                } else {
+                    // Back where it belongs among those that are still there.
+                    let all = config::Bar::default();
+                    let (list, usual) = if all.left.contains(&m) { (&mut b.left, all.left) } else { (&mut b.right, all.right) };
+                    let rank = |x: &Module| usual.iter().position(|u| u == x);
+                    let at = list.iter().position(|x| rank(x) > rank(&m)).unwrap_or(list.len());
+                    list.insert(at, m);
+                }
+                self.save_bar();
                 return Ok(());
             }
             Action::Set(path, v) => {

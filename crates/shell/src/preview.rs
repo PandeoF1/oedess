@@ -23,6 +23,7 @@ use crate::gfx::icons::SIDE;
 use crate::gfx::image::{self, Fit, Image};
 use crate::model::*;
 use crate::paint::{Env, Painter};
+use crate::sys::gpu::Card;
 use crate::ui::{Fades, Input, Ui};
 use crate::views::bar::BarView;
 use crate::views::dock::DockView;
@@ -31,8 +32,10 @@ use crate::views::settings::SettingsView;
 use crate::views::{Reveal, menu, panel, settings, widgets};
 
 /// Scenes that open one panel under its place in the menu bar.
-const PANELS: [(&str, PanelKind); 5] = [
+const PANELS: [(&str, PanelKind); 7] = [
     ("volume", PanelKind::Volume),
+    ("gpu", PanelKind::Gpu),
+    ("pads", PanelKind::Pads),
     ("control", PanelKind::Control),
     ("calendar", PanelKind::Calendar),
     ("network", PanelKind::Network),
@@ -158,6 +161,8 @@ fn draw(a: &Args) -> Result<()> {
         margin: theme.bar_margin,
         zone: if a.config.bar.ultrawide == Wide::Center { ((a.size.0 - middle) * 0.5, (a.size.0 + middle) * 0.5) } else { (0.0, a.size.0) },
         backdrop: under,
+        solid: 0.0,
+        heat: true,
         open: open.clone(),
     };
     let bar_h = theme.bar_height + 2.0 * theme.bar_margin + 10.0;
@@ -407,6 +412,8 @@ fn demo(p: &mut Painter) -> Result<Model> {
             process(4, "Musique", 0.0, 359),
             process(0, "Explorateur", 0.0, 238),
         ],
+        card: Some(Card { load: 0.34, heat: Some(58.0), power: Some(0.41), fan: Some(1180), used: 5 << 30, total: 12 << 30 }),
+        card_name: "GeForce RTX 5070".into(),
         modules: ["G.Skill", "G.Skill"].map(|v| MemoryModule { vendor: v.into(), size_mb: 32768, speed: 6000, kind: "DDR5" }).to_vec(),
         ..Default::default()
     };
@@ -415,6 +422,8 @@ fn demo(p: &mut Painter) -> Result<Model> {
         stats
             .cpu
             .push((0.16 + 0.14 * (t * 0.31).sin() + 0.12 * (t * 0.83).sin() + 0.40 * (-(t - 27.0).powi(2) / 7.0).exp()).clamp(0.04, 1.0));
+        stats.gpu.push((0.30 + 0.22 * (t * 0.24).sin()).clamp(0.02, 1.0));
+        stats.heat.push(0.52 + 0.06 * (t * 0.1).sin());
         stats.mem.push(0.150 + 0.018 * (t * 0.12).sin());
     }
     stats.cpu.push(0.11);
@@ -450,7 +459,14 @@ fn demo(p: &mut Painter) -> Result<Model> {
         names.iter().map(|n| Program { name: (*n).into(), target: (*n).into(), folded: n.to_lowercase() }).collect();
     let tray =
         [(3, "Messages, 3 non lus", true), (4, "Musique", true), (6, "Studio", true), (0, "Explorateur", false), (5, "Paramètres", false)];
-    let tray = tray.map(|(i, tip, shown)| TrayIcon { key: i as u32, icon: icon(i), tip: tip.into(), program: tip.to_lowercase(), shown });
+    let tray = tray.map(|(i, tip, shown)| TrayIcon {
+        key: i as u32,
+        icon: icon(i),
+        fine: true,
+        tip: tip.into(),
+        program: tip.to_lowercase(),
+        shown,
+    });
     let apps = dock.len();
     let program_icons = programs.iter().enumerate().filter_map(|(i, p)| Some((p.target.clone(), dock[i % apps].icon?))).collect();
     let mut launcher = dock[0].clone();
@@ -479,6 +495,7 @@ fn demo(p: &mut Painter) -> Result<Model> {
             battery: Some(Battery { level: 0.82, charging: false, plugged: false, left: Some(312), saver: false }),
             sound: Some(Sound { level: 0.6, muted: false }),
             input: "FR".into(),
+            pads: vec![Pad { seat: 1, charge: Charge::Level(3) }, Pad { seat: 2, charge: Charge::Level(1) }],
             tray: tray.to_vec(),
             tray_room: 12,
         },

@@ -1,12 +1,13 @@
 //! What the views show. Filled by `sys` on a real desktop and by `preview` when rendering pictures.
 
 use oedess_core::calendar::Date;
-use oedess_core::config::Widget;
+use oedess_core::config::{Module, Widget};
 use oedess_core::history::History;
 use oedess_core::smbios::MemoryModule;
 use oedess_core::tiling::Tile;
 
 use crate::gfx::icons::IconId;
+use crate::sys::gpu::Card;
 
 pub const SAMPLES: usize = 48;
 
@@ -56,6 +57,8 @@ pub enum Action {
     TrayShow(String, bool),
     Set(&'static str, Setting),
     Widget(Widget),
+    /// Show or hide a piece of the bar.
+    Piece(Module),
     /// Forget every glass slider and follow the style again.
     ResetGlass,
     Tab(Tab),
@@ -102,6 +105,8 @@ pub struct Command {
 pub enum PanelKind {
     Cpu,
     Memory,
+    Gpu,
+    Pads,
     Volume,
     Tray,
     Control,
@@ -217,6 +222,8 @@ pub struct Sound {
 pub struct TrayIcon {
     pub key: u32,
     pub icon: Option<IconId>,
+    /// Its picture is good at any size, and not only at the one it was drawn for.
+    pub fine: bool,
     pub tip: String,
     pub program: String,
     /// In the bar rather than behind the arrows, if there is room.
@@ -241,6 +248,7 @@ pub struct Bar {
     pub battery: Option<Battery>,
     pub sound: Option<Sound>,
     pub input: String,
+    pub pads: Vec<Pad>,
     pub tray: Vec<TrayIcon>,
     /// How many of them fit in the bar whose arrows were clicked.
     pub tray_room: usize,
@@ -255,6 +263,21 @@ impl Bar {
             t.shown && n <= room
         })
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Pad {
+    /// The number games know it by, from 1.
+    pub seat: u8,
+    pub charge: Charge,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Charge {
+    Wired,
+    /// 0 = empty ..= 3 = full. Controllers are no more precise than that.
+    Level(u8),
+    Unknown,
 }
 
 #[derive(Clone, Debug)]
@@ -277,6 +300,12 @@ pub struct Stats {
     pub mem_total: u64,
     pub by_memory: Vec<Process>,
     pub modules: Vec<MemoryModule>,
+    /// `None` until it is looked at, or when there is no graphics card.
+    pub card: Option<Card>,
+    pub card_name: String,
+    pub gpu: History<SAMPLES>,
+    /// Of the graphics card, 0..=1 for 0..=100 °C.
+    pub heat: History<SAMPLES>,
 }
 
 /// Slow things, answered by a helper thread while a panel that shows them is open.
@@ -348,6 +377,8 @@ pub struct Program {
 #[derive(Clone, Debug, Default)]
 pub struct Launcher {
     pub query: String,
+    /// All of it is selected: what is typed next takes its place.
+    pub selected: bool,
     pub page: usize,
     pub programs: Vec<Program>,
     /// Indices into `programs` that answer the query, best first.

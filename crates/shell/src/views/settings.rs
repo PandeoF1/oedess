@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use oedess_core::color::Color;
-use oedess_core::config::{Appearance, Config, Edge, GlassMode, IconLook, Motion, Screens, Style, Visibility, Wide, Widget};
+use oedess_core::config::{Appearance, Config, Edge, GlassMode, IconLook, Module, Motion, Screens, Style, Visibility, Wide, Widget};
 use oedess_core::geom::Rect;
 use oedess_core::motion::Spring;
 use oedess_core::style::Theme;
@@ -11,10 +11,10 @@ use super::{MARGIN, Reveal};
 use crate::gfx::draw::Align;
 use crate::gfx::glyphs::Glyph;
 use crate::model::{Action, Model, Setting, Tab, TrayIcon};
-use crate::ui::{BODY, BODY_MEDIUM, CAPTION, Node, Range, Role, TITLE, Ui, id};
+use crate::ui::{BODY, BODY_MEDIUM, CAPTION, Id, Node, Range, Role, TITLE, Ui, id};
 
 pub const WIDTH: f32 = 720.0;
-pub const HEIGHT: f32 = 590.0;
+pub const HEIGHT: f32 = 720.0;
 const SIDE: f32 = 176.0;
 const ROW: f32 = 46.0;
 /// Height of the strip that moves the window.
@@ -63,7 +63,7 @@ impl SettingsView {
 
         // Sidebar
         ui.d.glyph(Glyph::Mark, Rect::new(pane.x + 20.0, pane.y + 18.0, 26.0, 26.0), t.text);
-        ui.d.text("oedess", TITLE, Rect::new(pane.x + 54.0, pane.y + 15.0, 110.0, 30.0), Align::Left, t.text);
+        ui.d.text("Œdess", TITLE, Rect::new(pane.x + 54.0, pane.y + 15.0, 110.0, 30.0), Align::Left, t.text);
         for (i, (tab, glyph, name)) in TABS.into_iter().enumerate() {
             let r = Rect::new(pane.x + 12.0, pane.y + 66.0 + i as f32 * 38.0, SIDE - 12.0, 34.0);
             let on = self.tab == tab;
@@ -335,13 +335,17 @@ fn glass(ui: &mut Ui, p: &mut Page, c: &Config) {
 fn dock(ui: &mut Ui, p: &mut Page, c: &Config) {
     let t = ui.t;
     let (size, mag, look) = (t.icon_size, t.magnification, t.icon_look);
-    let g = p.group(ui, 2);
+    let zoom = mag > 1.0;
+    let g = p.group(ui, if zoom { 3 } else { 2 });
     p.slide(ui, g, 0, S::IconSize, Range { value: size, min: 24.0, max: 96.0 }, format!("{size:.0}"), |v| {
         Action::Set("dock.icon_size", Setting::Number(v.round()))
     });
-    p.slide(ui, g, 1, S::Magnification, Range { value: mag, min: 1.0, max: 2.2 }, format!("{:.0} %", mag * 100.0), |v| {
-        Action::Set("dock.magnification", Setting::Number((v * 20.0).round() / 20.0))
-    });
+    p.switch(ui, g, 1, S::ZoomOnHover, zoom, Action::Set("dock.magnification", Setting::Number(if zoom { 1.0 } else { 1.5 })));
+    if zoom {
+        p.slide(ui, g, 2, S::Magnification, Range { value: mag, min: 1.0, max: 2.2 }, format!("{:.0} %", mag * 100.0), |v| {
+            Action::Set("dock.magnification", Setting::Number((v * 20.0).round() / 20.0))
+        });
+    }
     let g = p.group(ui, 2);
     let icons = |s, v: IconLook| (s, look == v, text("dock.icons", v.key()));
     p.choice(
@@ -404,7 +408,10 @@ fn widgets(ui: &mut Ui, p: &mut Page, c: &Config) {
 }
 
 fn bar(ui: &mut Ui, p: &mut Page, c: &Config, m: &Model) {
-    let g = p.group(ui, 3);
+    let g = p.group(ui, 5);
+    let heat = c.monitor.temperatures;
+    p.switch(ui, g, 4, S::ShowHeat, heat, Action::Set("monitor.temperatures", Setting::Flag(!heat)));
+    p.switch(ui, g, 3, S::BarSolid, c.bar.solid, Action::Set("bar.solid", Setting::Flag(!c.bar.solid)));
     p.switch(ui, g, 0, S::ShowBar, c.bar.enabled, Action::Set("bar.enabled", Setting::Flag(!c.bar.enabled)));
     p.switch(ui, g, 1, S::HideTaskbar, c.bar.hide_taskbar, Action::Set("bar.hide_taskbar", Setting::Flag(!c.bar.hide_taskbar)));
     let h = ui.t.bar_height;
@@ -416,6 +423,17 @@ fn bar(ui: &mut Ui, p: &mut Page, c: &Config, m: &Model) {
     let wide = |s, v: Wide| (s, c.bar.ultrawide == v, text("bar.ultrawide", v.key()));
     p.choice(ui, g, 1, S::Ultrawide, "ultrawide", 230.0, vec![wide(S::WideEdges, Wide::Edges), wide(S::WideCenter, Wide::Center)]);
     p.switch(ui, g, 2, S::AppMenus, c.bar.app_menus, Action::Set("bar.app_menus", Setting::Flag(!c.bar.app_menus)));
+    let pieces: Vec<Module> = Module::ALL.iter().copied().filter(|m| !matches!(m, Module::Logo | Module::App | Module::Menus)).collect();
+    let shown = |k: &Module| [&c.bar.left, &c.bar.center, &c.bar.right].iter().any(|l| l.contains(k));
+    let g = p.group(ui, pieces.len().div_ceil(PER_ROW));
+    let (r, _) = p.row(ui, g, 0, S::BarPieces, PER_ROW as f32 * (TILE + 4.0));
+    for (i, k) in pieces.iter().enumerate() {
+        let cell = cell(r, i);
+        let (glyph, name) = piece(*k);
+        let on = shown(k);
+        let label = ui.tr(name);
+        chip(ui, id(("piece", k.key())), cell, label, on, Action::Piece(*k), |ui, r, ink| ui.d.glyph(glyph, r, ink));
+    }
     // Two icons of the same program go together.
     let mut icons: Vec<&TrayIcon> = Vec::new();
     for t in &m.bar.tray {
@@ -423,35 +441,68 @@ fn bar(ui: &mut Ui, p: &mut Page, c: &Config, m: &Model) {
             icons.push(t);
         }
     }
-    if icons.is_empty() {
-        return;
-    }
-    const PER_ROW: usize = 9;
-    const TILE: f32 = 30.0;
-    let g = p.group(ui, icons.len().div_ceil(PER_ROW));
-    let (r, _) = p.row(ui, g, 0, S::AppIcons, PER_ROW as f32 * (TILE + 4.0));
-    let first = icons.len().min(PER_ROW);
-    for (i, t) in icons.into_iter().enumerate() {
-        let x = r.right() - (first - i % PER_ROW) as f32 * (TILE + 4.0) + 4.0;
-        let cell = Rect::new(x, r.y + (i / PER_ROW) as f32 * ROW + (ROW - TILE) * 0.5, TILE, TILE);
-        let nid = id(("app-icon", &t.program));
-        let touch = ui.node(Node {
-            id: nid,
-            rect: cell,
-            role: Role::Toggle,
-            label: t.label().into(),
-            action: Some(Action::TrayShow(t.program.clone(), !t.shown)),
-            alt: None,
-            checked: Some(t.shown),
-            range: None,
-        });
-        if t.shown {
-            ui.d.fill(cell, 9.0, ui.t.accent.alpha(0.30));
-            ui.d.stroke(cell, 9.0, 1.2, ui.t.accent.alpha(0.85));
+    if !icons.is_empty() {
+        let g = p.group(ui, icons.len().div_ceil(PER_ROW));
+        let (r, _) = p.row(ui, g, 0, S::AppIcons, PER_ROW as f32 * (TILE + 4.0));
+        for (i, t) in icons.into_iter().enumerate() {
+            let action = Action::TrayShow(t.program.clone(), !t.shown);
+            let opacity = if t.shown { 1.0 } else { 0.5 };
+            chip(ui, id(("app-icon", &t.program)), cell(r, i), t.label(), t.shown, action, |ui, r, _| {
+                let ink = ui.t.text;
+                super::tray_icon(ui, t, r.inset(1.0), ink, opacity)
+            });
         }
-        ui.wash(cell, 9.0, touch, ui.t.text);
-        super::tray_icon(ui, t, cell.inset(6.0), ui.t.text, if t.shown { 1.0 } else { 0.5 });
-        ui.focus_ring(nid, cell, 9.0);
+    }
+    let hint = ui.tr(S::DragHint);
+    let h = ui.d.paragraph(hint, CAPTION, p.a.x + 14.0, p.y - 4.0, p.a.w - 28.0, ui.t.text_dim);
+    ui.label(id("drag-hint"), Rect::new(p.a.x, p.y, p.a.w, h), hint.into());
+}
+
+const PER_ROW: usize = 9;
+const TILE: f32 = 30.0;
+
+fn cell(r: Rect, i: usize) -> Rect {
+    let x = r.x + (i % PER_ROW) as f32 * (TILE + 4.0) + 4.0;
+    Rect::new(x, r.y + (i / PER_ROW) as f32 * ROW + (ROW - TILE) * 0.5, TILE, TILE)
+}
+
+/// A small tile that is lit when what it shows is in the bar.
+fn chip(ui: &mut Ui, nid: Id, r: Rect, label: &str, on: bool, action: Action, picture: impl FnOnce(&mut Ui, Rect, Color)) {
+    let touch = ui.node(Node {
+        id: nid,
+        rect: r,
+        role: Role::Toggle,
+        label: label.into(),
+        action: Some(action),
+        alt: None,
+        checked: Some(on),
+        range: None,
+    });
+    if on {
+        ui.d.fill(r, 9.0, ui.t.accent.alpha(0.30));
+        ui.d.stroke(r, 9.0, 1.2, ui.t.accent.alpha(0.85));
+    }
+    ui.wash(r, 9.0, touch, ui.t.text);
+    let ink = if on { ui.t.text } else { ui.t.text_dim };
+    picture(ui, r.inset(6.0), ink);
+    ui.focus_ring(nid, r, 9.0);
+}
+
+fn piece(k: Module) -> (Glyph, S) {
+    match k {
+        Module::Logo | Module::App | Module::Menus => (Glyph::Mark, S::MenuBar),
+        Module::Tray => (Glyph::Chevrons, S::HiddenIcons),
+        Module::Cpu => (Glyph::Processor, S::Processor),
+        Module::Memory => (Glyph::Memory, S::Memory),
+        Module::Gpu => (Glyph::Graphics, S::Graphics),
+        Module::Pads => (Glyph::Gamepad, S::Gamepads),
+        Module::Volume => (Glyph::Speaker3, S::Volume),
+        Module::Network => (Glyph::Wifi3, S::Network),
+        Module::Battery => (Glyph::Bolt, S::Battery),
+        Module::Input => (Glyph::Note, S::InputLanguage),
+        Module::Search => (Glyph::Search, S::Search),
+        Module::Control => (Glyph::Control, S::ControlCenter),
+        Module::Clock => (Glyph::BarShape, S::Clock),
     }
 }
 

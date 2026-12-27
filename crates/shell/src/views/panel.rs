@@ -1,13 +1,13 @@
 use oedess_core::color::Color;
 use oedess_core::geom::Rect;
 use oedess_core::style::Theme;
-use oedess_core::text::{Lang, S, bytes, percent};
+use oedess_core::text::{Lang, S, bytes, gigabytes, percent};
 
 use super::bar::speaker;
 use super::{MARGIN, Reveal, about, calendar, control, launcher, network};
 use crate::gfx::draw::{Align, IconDraw};
 use crate::gfx::glyphs::Glyph;
-use crate::model::{Action, Model, PanelKind, Process, SAMPLES, SystemOp};
+use crate::model::{Action, Charge, Model, PanelKind, Process, SAMPLES, SystemOp};
 use crate::ui::{BODY, BODY_MEDIUM, CAPTION, CAPTION_BOLD, DISPLAY, Node, Range, Role, STRONG, Ui, id};
 
 const W: f32 = 312.0;
@@ -18,8 +18,9 @@ const ROW: f32 = 24.0;
 pub(super) const HEAD: f32 = 30.0;
 const CORES_PER_ROW: usize = 16;
 const CORE_H: f32 = 44.0;
-const TRAY_CELL: f32 = 44.0;
-const TRAY_COLS: usize = 5;
+const TRAY_W: f32 = 236.0;
+const TRAY_ROW: f32 = 34.0;
+const PAD_ROW: f32 = 46.0;
 
 /// Processes listed in a panel.
 pub const TOP: usize = 5;
@@ -32,15 +33,16 @@ pub fn size(kind: PanelKind, m: &Model) -> (f32, f32) {
             let rows = m.stats.cores.len().max(1).div_ceil(CORES_PER_ROW) as f32;
             (W, hero + GAP + list(TOP) + GAP + HEAD + rows * (CORE_H + 8.0) + 4.0)
         }
-        PanelKind::Memory => {
-            let modules = m.stats.modules.len();
-            let extra = if modules > 0 { GAP + HEAD + modules.div_ceil(2) as f32 * 52.0 + 4.0 } else { 0.0 };
-            (W, hero + GAP + list(TOP) + extra)
+        PanelKind::Memory => (W, hero + GAP + list(TOP)),
+        PanelKind::Gpu => {
+            let heat = if m.stats.card.is_some_and(|c| c.heat.is_some()) { GAP + HEAT } else { 0.0 };
+            (W, hero + heat + GAP + facts(m, Lang::En).len() as f32 * FACT + 16.0)
         }
+        PanelKind::Pads => (TRAY_W, HEAD + m.bar.pads.len().max(1) as f32 * PAD_ROW - 6.0),
         PanelKind::Volume => (W, 96.0),
         PanelKind::Tray => {
-            let rows = m.bar.tray_split(m.bar.tray_room).1.len().max(1).div_ceil(TRAY_COLS) as f32;
-            (TRAY_COLS as f32 * TRAY_CELL + 2.0 * PAD, rows * TRAY_CELL)
+            let rows = m.bar.tray_split(m.bar.tray_room).1.len().max(1) as f32;
+            (TRAY_W, HEAD - 4.0 + rows * TRAY_ROW)
         }
         PanelKind::Control => control::size(m),
         PanelKind::Calendar => calendar::size(),
@@ -59,6 +61,8 @@ pub fn draw(ui: &mut Ui, reveal: &mut Reveal, size: (f32, f32), kind: PanelKind,
     match kind {
         PanelKind::Cpu => cpu(ui, area, m),
         PanelKind::Memory => memory(ui, area, m),
+        PanelKind::Gpu => gpu(ui, area, m),
+        PanelKind::Pads => pads(ui, area, m),
         PanelKind::Volume => volume(ui, area, m),
         PanelKind::Tray => tray(ui, area, m),
         PanelKind::Control => control::draw(ui, area, m),
@@ -88,7 +92,13 @@ fn hero(ui: &mut Ui, a: Rect, h: Hero, samples: impl Iterator<Item = f32>) -> f3
     ui.d.text(&h.unit, BODY, Rect::new(a.x + vw + 9.0, a.y + 43.5, a.w - vw - 10.0, 24.0), Align::Left, t.text_dim);
     ui.label(id(("hero", h.title)), Rect::new(a.x, a.y, a.w, 76.0), format!("{} {} {}", h.title, h.value, h.unit));
 
-    let g = Rect::new(a.x, a.y + 88.0, a.w, GRAPH);
+    graph(ui, Rect::new(a.x, a.y + 88.0, a.w, GRAPH), samples);
+    a.y + 88.0 + GRAPH + 14.0
+}
+
+/// One bar per sample.
+fn graph(ui: &mut Ui, g: Rect, samples: impl Iterator<Item = f32>) {
+    let t = ui.t;
     let step = g.w / SAMPLES as f32;
     for (i, v) in samples.enumerate() {
         let x = g.x + i as f32 * step;
@@ -100,7 +110,6 @@ fn hero(ui: &mut Ui, a: Rect, h: Hero, samples: impl Iterator<Item = f32>) -> f3
         ui.d.gradient(Rect::new(x, g.bottom() - bh, bw, bh), bw * 0.5, c, c.fade(0.55));
     }
     ui.d.hairline(Rect::new(g.x, g.bottom() + 3.0, g.w, 0.0), t.hairline);
-    a.y + 88.0 + GRAPH + 14.0
 }
 
 /// Accent colour, warming up when the load gets serious.
@@ -201,28 +210,102 @@ fn memory(ui: &mut Ui, a: Rect, m: &Model) {
     let h =
         Hero { glyph: Glyph::Memory, title, detail: kind, value: value.to_owned(), unit: format!("{unit} {of} {}", bytes(s.mem_total, l)) };
     let y = hero(ui, a, h, s.mem.iter());
-    let y = processes(ui, a, y + GAP, &s.by_memory, |p| bytes(p.memory, l));
-    if s.modules.is_empty() {
-        return;
+    processes(ui, a, y + GAP, &s.by_memory, |p| bytes(p.memory, l));
+}
+
+const HEAT: f32 = 84.0;
+const FACT: f32 = 40.0;
+
+/// Name, value, and share of what it could be.
+fn facts(m: &Model, l: Lang) -> Vec<(S, String, f32)> {
+    let Some(c) = m.stats.card else { return Vec::new() };
+    let share = |a: u64, b: u64| if b > 0 { a as f32 / b as f32 } else { 0.0 };
+    let mut out = vec![(S::VideoMemory, format!("{} / {}", bytes(c.used, l), gigabytes(c.total, l)), share(c.used, c.total))];
+    out.extend(c.power.map(|p| (S::Power, percent(p, l), p)));
+    // No card says how fast its fan can go: about three thousand turns for most.
+    let turning =
+        |n: u32| if n == 0 { S::FanAtRest.get(l).to_owned() } else { format!("{n} {}", if l == Lang::Fr { "tr/min" } else { "rpm" }) };
+    out.extend(c.fan.map(|n| (S::Fan, turning(n), n as f32 / 3000.0)));
+    out
+}
+
+pub fn degrees(v: f32, l: Lang) -> String {
+    if l == Lang::Fr { format!("{v:.0} °C") } else { format!("{v:.0}°C") }
+}
+
+fn gpu(ui: &mut Ui, a: Rect, m: &Model) {
+    let (s, l) = (&m.stats, ui.lang);
+    let title = ui.tr(S::Graphics);
+    let h = Hero {
+        glyph: Glyph::Graphics,
+        title,
+        detail: &s.card_name,
+        value: format!("{:.0}", s.gpu.last() * 100.0),
+        unit: if l == Lang::Fr { "% utilisé".into() } else { "% used".into() },
+    };
+    let mut y = hero(ui, a, h, s.gpu.iter());
+    if let Some(heat) = s.card.and_then(|c| c.heat) {
+        let title = ui.tr(S::Temperature);
+        let c = card(ui, a, y + GAP, HEAT, title);
+        let v = degrees(heat, l);
+        ui.d.text(&v, BODY_MEDIUM, Rect::new(c.x, y + GAP + 5.0, c.w, 20.0), Align::Right, ui.t.text);
+        ui.label(id("heat"), c, format!("{title} {v}"));
+        let tw = ui.d.measure(&v, BODY_MEDIUM, 100.0);
+        ui.d.glyph(Glyph::Heat, Rect::new(c.right() - tw - 20.0, y + GAP + 7.0, 15.0, 15.0), ui.t.text_dim);
+        graph(ui, Rect::new(c.x, c.y + 2.0, c.w, c.h - 6.0), s.heat.iter());
+        y += GAP + HEAT;
     }
-    let rows = s.modules.len().div_ceil(2) as f32;
-    let title = ui.tr(S::Modules);
-    let c = card(ui, a, y + GAP, HEAD + rows * 52.0 + 4.0, title);
-    let w = (c.w - 8.0) * 0.5;
-    for (i, d) in s.modules.iter().enumerate() {
-        let r = Rect::new(c.x + (i % 2) as f32 * (w + 8.0), c.y + (i / 2) as f32 * 52.0, w, 44.0);
-        ui.d.fill(r, 8.0, ui.t.track.fade(0.7));
-        // The contacts along the bottom make it read as a memory stick at a glance.
-        for k in 0..13 {
-            let x = r.x + 9.0 + k as f32 * (r.w - 20.0) / 13.0 + if k > 7 { 3.0 } else { 0.0 };
-            ui.d.fill(Rect::new(x, r.bottom() - 5.0, 4.0, 3.0), 1.0, Color::hex(0xe2b45a).alpha(0.85));
+    let all = facts(m, l);
+    let r = Rect::new(a.x, y + GAP, a.w, all.len() as f32 * FACT + 16.0);
+    plate(ui, r);
+    for (i, (name, value, share)) in all.into_iter().enumerate() {
+        let c = Rect::new(r.x + 12.0, r.y + 8.0 + i as f32 * FACT, r.w - 24.0, FACT);
+        let name = ui.tr(name);
+        ui.label(id(("fact", i)), c, format!("{name} {value}"));
+        ui.d.text(name, BODY, Rect { h: 22.0, ..c }, Align::Left, ui.t.text);
+        ui.d.text(&value, BODY_MEDIUM, Rect { h: 22.0, ..c }, Align::Right, ui.t.text);
+        let color = load_color(ui.t, share);
+        gauge(ui, Rect::new(c.x, c.y + 26.0, c.w, 5.0), share, color);
+    }
+}
+
+pub fn charge(c: Charge) -> Option<S> {
+    match c {
+        Charge::Wired => Some(S::Wired),
+        Charge::Level(0) => Some(S::ChargeEmpty),
+        Charge::Level(1) => Some(S::ChargeLow),
+        Charge::Level(2) => Some(S::ChargeMedium),
+        Charge::Level(_) => Some(S::ChargeFull),
+        Charge::Unknown => None,
+    }
+}
+
+fn pads(ui: &mut Ui, a: Rect, m: &Model) {
+    let t = ui.t;
+    let title = ui.tr(S::Gamepads);
+    ui.d.text(title, STRONG, Rect::new(a.x + 2.0, a.y, a.w, 20.0), Align::Left, t.text);
+    if m.bar.pads.is_empty() {
+        let s = ui.tr(S::NoGamepad);
+        let r = Rect::new(a.x + 2.0, a.y + HEAD, a.w, 22.0);
+        ui.d.text(s, BODY, r, Align::Left, t.text_dim);
+        ui.label(id("no-pad"), r, s.into());
+    }
+    for (i, p) in m.bar.pads.iter().enumerate() {
+        let r = Rect::new(a.x, a.y + HEAD + i as f32 * PAD_ROW, a.w, PAD_ROW - 6.0);
+        plate(ui, r);
+        ui.d.glyph(Glyph::Gamepad, Rect::new(r.x + 10.0, r.y + 9.0, 22.0, 22.0), t.text);
+        let name = format!("{} {}", ui.tr(S::Gamepad), p.seat);
+        let state = charge(p.charge).map_or("", |s| ui.tr(s));
+        ui.label(id(("pad", p.seat)), r, format!("{name}, {state}"));
+        ui.d.text(&name, BODY_MEDIUM, Rect::new(r.x + 42.0, r.y + 4.0, r.w - 90.0, 18.0), Align::Left, t.text);
+        ui.d.text(state, CAPTION, Rect::new(r.x + 42.0, r.y + 21.0, r.w - 90.0, 15.0), Align::Left, t.text_dim);
+        if let Charge::Level(n) = p.charge {
+            for k in 0..3 {
+                let b = Rect::new(r.right() - 38.0 + k as f32 * 9.0, r.y + 14.0, 6.0, 12.0);
+                let on = if n <= 1 { Color::hex(0xff6a4d) } else { Color::hex(0x35c759) };
+                ui.d.fill(b, 2.0, if k < n.max(1) as usize && n > 0 { on } else { t.track });
+            }
         }
-        let vendor = if d.vendor.is_empty() { "—" } else { &d.vendor };
-        let size = bytes((d.size_mb as u64) << 20, l).replace(",0", "").replace(".0", "");
-        let speed = if d.speed > 0 { format!("{size} · {} MT/s", d.speed) } else { size };
-        ui.label(id(("module", i)), r, format!("{vendor} {speed}"));
-        ui.d.text(vendor, CAPTION_BOLD, Rect::new(r.x + 9.0, r.y + 4.0, r.w - 18.0, 16.0), Align::Left, ui.t.text);
-        ui.d.text(&speed, CAPTION, Rect::new(r.x + 9.0, r.y + 19.0, r.w - 18.0, 16.0), Align::Left, ui.t.text_dim);
     }
 }
 
@@ -248,28 +331,35 @@ fn volume(ui: &mut Ui, a: Rect, m: &Model) {
 
 fn tray(ui: &mut Ui, a: Rect, m: &Model) {
     let (_, icons) = m.bar.tray_split(m.bar.tray_room);
+    let t = ui.t;
+    let title = ui.tr(S::HiddenIcons);
+    ui.d.text(title, CAPTION_BOLD, Rect::new(a.x + 2.0, a.y - 1.0, a.w, 18.0), Align::Left, t.text_dim);
+    let top = a.y + HEAD - 4.0;
     if icons.is_empty() {
         let s = ui.tr(S::NoIcons);
-        ui.d.text(s, BODY, a, Align::Center, ui.t.text_dim);
-        ui.label(id("no-tray"), a, s.into());
+        let r = Rect::new(a.x + 2.0, top, a.w, 24.0);
+        ui.d.text(s, BODY, r, Align::Left, t.text_dim);
+        ui.label(id("no-tray"), r, s.into());
         return;
     }
-    for (i, t) in icons.into_iter().enumerate() {
-        let r = Rect::new(a.x + (i % TRAY_COLS) as f32 * TRAY_CELL, a.y + (i / TRAY_COLS) as f32 * TRAY_CELL, TRAY_CELL, TRAY_CELL);
-        let nid = id(("tray", t.key));
+    for (i, icon) in icons.into_iter().enumerate() {
+        let r = Rect::new(a.x - 6.0, top + i as f32 * TRAY_ROW, a.w + 12.0, TRAY_ROW);
+        let nid = id(("tray", icon.key));
         let touch = ui.node(Node {
             id: nid,
             rect: r,
             role: Role::Button,
-            label: t.label().into(),
-            action: Some(Action::TrayClick(t.key, false)),
-            alt: Some(Action::TrayClick(t.key, true)),
+            label: icon.label().into(),
+            action: Some(Action::TrayClick(icon.key, false)),
+            alt: Some(Action::TrayClick(icon.key, true)),
             checked: None,
             range: None,
         });
-        ui.wash(r.inset(2.0), 11.0, touch, ui.t.text);
-        let ic = r.inset((TRAY_CELL - 20.0) * 0.5);
-        super::tray_icon(ui, t, ic, ui.t.text, 1.0);
-        ui.focus_ring(nid, r.inset(2.0), 11.0);
+        ui.wash(r.inset_xy(0.0, 1.0), 10.0, touch, t.text);
+        super::tray_icon(ui, icon, Rect::new(r.x + 10.0, r.y + (TRAY_ROW - 16.0) * 0.5, 16.0, 16.0), t.text, 1.0);
+        // Some tell a whole story in there: the first line is the name.
+        let name = icon.label().lines().next().unwrap_or_default();
+        ui.d.text(name, BODY, Rect::new(r.x + 37.0, r.y, r.w - 47.0, r.h), Align::Left, t.text);
+        ui.focus_ring(nid, r.inset_xy(0.0, 1.0), 10.0);
     }
 }

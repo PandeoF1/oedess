@@ -35,6 +35,11 @@ pub struct Icon {
     drawn: bool,
     /// Its picture, when it has changed since it was last taken.
     pub fresh: Option<Vec<u8>>,
+    /// See `TrayIcon::fine`.
+    pub fine: bool,
+    /// The program, and how many more times its own picture is worth comparing.
+    exe: String,
+    tries: u8,
     print: u64,
     /// Where it was last clicked, in pixels.
     place: Option<[i32; 4]>,
@@ -218,20 +223,21 @@ fn locate(data: &[u8]) -> Option<(i32, i32)> {
 }
 
 /// The program a window belongs to, and whether it is a part of Windows.
-fn owner_of(window: u32) -> (String, bool) {
+fn owner_of(window: u32) -> (String, bool, String) {
     let mut pid = 0;
     unsafe { GetWindowThreadProcessId(HWND(window as usize as _), Some(&mut pid)) };
-    let Some(path) = apps::exe_of(pid) else { return (String::new(), false) };
+    let Some(path) = apps::exe_of(pid) else { return Default::default() };
     // A dot would mean something else in the configuration file.
     let name = path.file_stem().map(|s| s.to_string_lossy().to_lowercase().replace('.', "_")).unwrap_or_default();
     let windows = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into()).to_lowercase() + "\\";
-    (name, path.to_string_lossy().to_lowercase().starts_with(&windows))
+    let path = path.to_string_lossy().into_owned();
+    (name, path.to_lowercase().starts_with(&windows), path)
 }
 
 fn note(data: &[u8]) {
     let Some(n) = wire::parse(data) else { return };
     // Read the pixels before borrowing: drawing an icon may pump messages.
-    let pixels = n.icon.filter(|i| *i != 0).and_then(|i| pictures::of_icon(HICON(i as usize as _)));
+    let pixels = n.icon.filter(|i| *i != 0).and_then(|i| pictures::of_icon(HICON(i as usize as _), true));
     STATE.with(|s| {
         let Ok(mut s) = s.try_borrow_mut() else { return };
         let same = |i: &Icon| if n.guid.is_some() { i.guid == n.guid } else { (i.window, i.id) == (n.window, n.id) };
@@ -243,7 +249,7 @@ fn note(data: &[u8]) {
             (Change::SetVersion, None) => return,
             (_, at) => {
                 let i = at.unwrap_or_else(|| {
-                    let (program, system) = owner_of(n.window);
+                    let (program, system, exe) = owner_of(n.window);
                     s.keys += 1;
                     let key = s.keys;
                     s.icons.push(Icon {
@@ -259,6 +265,9 @@ fn note(data: &[u8]) {
                         tip: String::new(),
                         drawn: false,
                         fresh: None,
+                        fine: false,
+                        exe,
+                        tries: 6,
                         print: 0,
                         place: None,
                     });
@@ -276,7 +285,10 @@ fn note(data: &[u8]) {
                     let print = h.finish();
                     // Many send the same picture again and again.
                     if !icon.drawn || icon.print != print {
-                        (icon.drawn, icon.print, icon.fresh) = (true, print, Some(px));
+                        let finer = if icon.tries > 0 && !icon.system { pictures::finer(&px, &icon.exe) } else { None };
+                        icon.tries = icon.tries.saturating_sub(1);
+                        icon.fine = finer.is_some();
+                        (icon.drawn, icon.print, icon.fresh) = (true, print, Some(finer.unwrap_or(px)));
                     }
                 }
             }

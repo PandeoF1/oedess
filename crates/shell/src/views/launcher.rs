@@ -47,8 +47,12 @@ pub fn draw(ui: &mut Ui, a: Rect, m: &Model) {
         ui.d.text(placeholder, QUERY, line.translate(6.0, 0.0), Align::Left, t.text_dim);
     } else {
         // A trailing space has no ink, but moves the caret all the same.
-        let w = ui.d.text(&l.query, QUERY, line, Align::Left, t.text);
-        x += w + (l.query.len() - l.query.trim_end().len()) as f32 * 4.5;
+        let w = ui.d.measure(&l.query, QUERY, line.w) + (l.query.len() - l.query.trim_end().len()) as f32 * 4.5;
+        if l.selected {
+            ui.d.fill(Rect::new(x - 2.0, f.y + 10.0, w + 5.0, 24.0), 5.0, t.accent.alpha(0.45));
+        }
+        ui.d.text(&l.query, QUERY, line, Align::Left, t.text);
+        x += w;
     }
     ui.d.fill(Rect::new(x + 1.0, f.y + 12.0, 2.0, 20.0), 1.0, t.accent);
     ui.nodes.push(Node {

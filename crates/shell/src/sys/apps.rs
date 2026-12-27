@@ -347,6 +347,8 @@ pub fn resolve(entry: &str) -> Option<Pin> {
             name: path.file_stem().map(|s| s.to_string_lossy().into_owned()),
         });
     }
+    // Pinned while an older version of it was running.
+    let path = newest(&path).unwrap_or(path);
     path.exists().then(|| Pin { key: key_of(&path), target: path.to_string_lossy().into_owned(), name: None })
 }
 

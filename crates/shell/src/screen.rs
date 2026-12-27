@@ -5,6 +5,7 @@ use std::time::Instant;
 
 use oedess_core::config::{Edge, Visibility, Wide};
 use oedess_core::geom::Rect;
+use oedess_core::motion::Spring;
 use oedess_core::style::Theme;
 use oedess_core::tiling::is_wide;
 use windows::Win32::Foundation::{LPARAM, RECT};
@@ -90,6 +91,8 @@ pub struct Screen {
     pub bar_strip: Option<Strip>,
     pub dock_strip: Option<Strip>,
     pub bar: Option<Surface>,
+    /// See `BarView::solid`.
+    pub bar_solid: Spring,
     pub dock: Option<Surface>,
     pub dock_view: DockView,
     pub widgets: Option<Surface>,
@@ -130,6 +133,7 @@ impl Screen {
             bar_strip: None,
             dock_strip: None,
             bar: None,
+            bar_solid: Spring::new(0.0, 0.22, 1.0),
             dock: None,
             dock_view: DockView::default(),
             widgets: None,
@@ -290,6 +294,15 @@ impl Screen {
     pub fn dock_seen(&self) -> bool {
         let v = &self.dock_view.shown;
         self.dock.as_ref().is_some_and(Surface::shown) && (v.target > 0.0 || v.value > 0.02)
+    }
+
+    /// Whether windows leave none of the edge below the bar free.
+    pub fn is_topped(&self, t: &Theme, windows: &[RECT]) -> bool {
+        let (r, edge) = (self.at.rect, self.at.rect.top + self.px(self.bar_height(t)));
+        let near = self.px(3.0);
+        let touching = windows.iter().filter(|w| (w.top - edge).abs() <= near && w.bottom > edge + near);
+        let width: i32 = touching.map(|w| (w.right.min(r.right) - w.left.max(r.left)).max(0)).sum();
+        width >= (r.right - r.left) * 19 / 20
     }
 
     /// The dock slides away once the pointer has left it.

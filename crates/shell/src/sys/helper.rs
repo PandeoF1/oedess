@@ -2,6 +2,7 @@
 //!
 //! It exists only while a panel that shows these things is open.
 
+use std::sync::Mutex;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
 
@@ -35,6 +36,45 @@ pub enum Topic {
 pub enum Answer {
     Control(Control),
     Connection(Connection),
+}
+
+/// What was true last time, for a panel to open with: a monitor may take half a second to say how bright it is.
+static LAST: Mutex<(Control, Vec<Known>)> =
+    Mutex::new((Control { wifi: None, bluetooth: None, brightness: None, media: None }, Vec::new()));
+
+/// A monitor, and how bright it is.
+type Known = (isize, Option<f32>);
+
+/// Asks once, ahead of time.
+pub fn warm(monitors: Vec<isize>) {
+    std::thread::spawn(move || {
+        let com = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
+        let mut state = Control::default();
+        switches(&radios(), &mut state);
+        LAST.lock().unwrap().0 = state;
+        for m in monitors {
+            remember(m, Screen::open(m).map(|s| s.1));
+        }
+        if com {
+            unsafe { CoUninitialize() };
+        }
+    });
+}
+
+pub fn last(monitor: isize) -> Control {
+    let l = LAST.lock().unwrap();
+    Control { brightness: l.1.iter().find(|m| m.0 == monitor).and_then(|m| m.1), ..l.0.clone() }
+}
+
+fn remember(monitor: isize, brightness: Option<f32>) {
+    let l = &mut LAST.lock().unwrap().1;
+    l.retain(|m| m.0 != monitor);
+    l.push((monitor, brightness));
+}
+
+fn switches(radios: &[(RadioKind, Radio)], s: &mut Control) {
+    let on = |k| radios.iter().find(|r| r.0 == k).and_then(|r| Some(r.1.State().ok()? == RadioState::On));
+    (s.wifi, s.bluetooth) = (on(RadioKind::Wifi), on(RadioKind::Bluetooth));
 }
 
 pub struct Helper {
@@ -107,13 +147,9 @@ fn radios() -> Vec<(RadioKind, Radio)> {
 }
 
 fn control(monitor: isize, asked: &Receiver<Ask>, send: impl Fn(Answer) -> bool) {
-    let mut state = Control::default();
+    let mut state = last(monitor);
     let radios = radios();
-    let read = |s: &mut Control| {
-        let on = |k| radios.iter().find(|r| r.0 == k).and_then(|r| Some(r.1.State().ok()? == RadioState::On));
-        (s.wifi, s.bluetooth) = (on(RadioKind::Wifi), on(RadioKind::Bluetooth));
-    };
-    read(&mut state);
+    switches(&radios, &mut state);
     let sessions = GlobalSystemMediaTransportControlsSessionManager::RequestAsync().and_then(|o| o.join()).ok();
     state.media = sessions.as_ref().and_then(|s| media(s).ok());
     // What is ready goes out first: a monitor may take half a second to say how bright it is.
@@ -124,6 +160,8 @@ fn control(monitor: isize, asked: &Receiver<Ask>, send: impl Fn(Answer) -> bool)
     let screen = Screen::open(monitor);
     state.brightness = screen.as_ref().map(|s| s.1);
     loop {
+        LAST.lock().unwrap().0 = state.clone();
+        remember(monitor, state.brightness);
         if state != sent {
             sent = state.clone();
             if !send(Answer::Control(state.clone())) {
@@ -160,7 +198,7 @@ fn control(monitor: isize, asked: &Receiver<Ask>, send: impl Fn(Answer) -> bool)
                 Ask::Connect(_) => {}
             }
         }
-        read(&mut state);
+        switches(&radios, &mut state);
         state.media = sessions.as_ref().and_then(|s| media(s).ok());
     }
 }

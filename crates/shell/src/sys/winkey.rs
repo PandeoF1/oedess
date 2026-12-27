@@ -11,7 +11,7 @@ use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-use crate::window::WM_SHOT;
+use crate::window::{WM_LAYOUT, WM_SHOT};
 
 /// A key that exists on no keyboard. Win+this is registered as the shortcut of the launcher: Windows sees a combination, keeps
 /// the Start menu closed and lets us take the focus, as for any shortcut.
@@ -87,6 +87,12 @@ unsafe extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 let win = || held(VK_LWIN) || held(VK_RWIN);
                 if down && SHOTS.load(Relaxed) && (key == VK_SNAPSHOT || key == VK_S && held(VK_SHIFT) && win()) {
                     let _ = PostMessageW(Some(HWND(OWNER.load(Relaxed) as _)), WM_SHOT, WPARAM(0), LPARAM(0));
+                }
+                // Win+Space, Alt+Shift, Ctrl+Shift: Windows switches when they are released, and tells nobody but the window in front.
+                let switches = matches!(key, VK_LWIN | VK_RWIN | VK_SPACE) && STATE.load(Relaxed) == USED
+                    || matches!(key, VK_LSHIFT | VK_RSHIFT | VK_LMENU | VK_LCONTROL) && modifiers();
+                if !down && switches {
+                    let _ = PostMessageW(Some(HWND(OWNER.load(Relaxed) as _)), WM_LAYOUT, WPARAM(0), LPARAM(0));
                 }
                 let state = STATE.load(Relaxed);
                 let (state, tapped) = next(state, key, down, state == UP && down && modifiers());

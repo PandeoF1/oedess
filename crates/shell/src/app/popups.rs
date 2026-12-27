@@ -39,6 +39,8 @@ impl App {
             Content::Panel(k) => match k {
                 PanelKind::Cpu => S::Processor,
                 PanelKind::Memory => S::Memory,
+                PanelKind::Gpu => S::Graphics,
+                PanelKind::Pads => S::Gamepads,
                 PanelKind::Volume => S::Volume,
                 PanelKind::Tray => S::HiddenIcons,
                 PanelKind::Control => S::ControlCenter,
@@ -79,7 +81,7 @@ impl App {
         if refocus && self.front != 0 {
             let _ = unsafe { SetForegroundWindow(HWND(self.front as _)) };
         }
-        let detail = matches!(p.content, Content::Panel(PanelKind::Cpu | PanelKind::Memory));
+        let detail = matches!(p.content, Content::Panel(PanelKind::Cpu | PanelKind::Memory | PanelKind::Gpu));
         self.helper = None;
         if self.month != 0 {
             self.month = 0;
@@ -194,6 +196,7 @@ impl App {
     pub(super) fn open_launcher(&mut self) {
         let l = &mut self.model.launcher;
         l.query.clear();
+        l.selected = false;
         self.search();
         // What was installed since last time will slip in when the new list arrives.
         self.load(vec![Job::Programs]);
@@ -244,7 +247,16 @@ impl App {
         if !matches!(p.content, Content::Panel(PanelKind::Launcher)) {
             return;
         }
-        let q = &mut self.model.launcher.query;
+        let l = &mut self.model.launcher;
+        if c == '\u{1}' {
+            l.selected = !l.query.is_empty();
+            p.surface.dirty = true;
+            return;
+        }
+        if std::mem::take(&mut l.selected) && (!c.is_control() || matches!(c, '\u{8}' | '\u{7f}')) {
+            l.query.clear();
+        }
+        let q = &mut l.query;
         match c {
             '\u{8}' => drop(q.pop()),
             // Ctrl+Backspace: the whole word.
@@ -259,6 +271,9 @@ impl App {
     /// Keys the launcher treats in its own way. Returns true if it did.
     pub(super) fn launcher_key(&mut self, vk: VIRTUAL_KEY) -> Result<bool> {
         let Some(p) = self.popup.as_mut().filter(|p| matches!(p.content, Content::Panel(PanelKind::Launcher))) else { return Ok(false) };
+        if matches!(vk, VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN) {
+            self.model.launcher.selected = false;
+        }
         let programs: Vec<Node> = p.surface.nodes.iter().filter(|n| matches!(n.action, Some(Action::Open(_)))).cloned().collect();
         let on = p.surface.input.keyboard.then_some(p.surface.input.focus).flatten();
         let at = programs.iter().position(|n| Some(n.id) == on);
@@ -314,7 +329,7 @@ impl App {
         let (w, h) = ((w * k) as i32, (h * k) as i32);
         let (sw, sh) = s.size_px();
         let at = [s.at.rect.left + (sw - w) / 2, s.at.rect.top + ((sh - h) as f32 * 0.42) as i32, w, h];
-        let title = format!("oedess — {}", S::Settings.get(self.lang));
+        let title = format!("Œdess — {}", S::Settings.get(self.lang));
         let s = Surface::new(&self.p.gfx, &self.comp, &title, Level::Window, at, k)?;
         s.exclude_from_capture(self.hidden);
         self.settings = Some((s, SettingsView::default()));

@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 use windows::Win32::Foundation::HMODULE;
+use windows::Win32::Foundation::LUID;
 use windows::Win32::Graphics::Direct2D::{
     D2D1_DEVICE_CONTEXT_OPTIONS_NONE, D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1CreateFactory, ID2D1DeviceContext, ID2D1Factory1,
 };
@@ -42,6 +43,9 @@ pub struct Gfx {
     pub software: bool,
     /// Name of the graphics card.
     pub name: String,
+    /// How the kernel calls it, and the memory it has of its own.
+    pub luid: LUID,
+    pub memory: u64,
 }
 
 /// A texture that shaders can read, and optionally draw into.
@@ -67,6 +71,7 @@ impl Gfx {
             let dxgi: IDXGIDevice1 = device.cast()?;
             // One frame of latency: the dock must follow the pointer, not trail behind it.
             let _ = dxgi.SetMaximumFrameLatency(1);
+            let card = dxgi.GetAdapter()?.GetDesc()?;
 
             let d2d_factory: ID2D1Factory1 = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
             let d2d = d2d_factory.CreateDevice(&dxgi)?.CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?;
@@ -149,7 +154,9 @@ impl Gfx {
                 sampler: sampler.unwrap(),
                 // Microsoft's basic renderer has a fixed identity.
                 software: dxgi.GetAdapter()?.GetDesc()?.VendorId == 0x1414,
-                name: crate::sys::from_wide(&dxgi.GetAdapter()?.GetDesc()?.Description),
+                name: crate::sys::from_wide(&card.Description),
+                luid: card.AdapterLuid,
+                memory: card.DedicatedVideoMemory as u64,
                 device,
                 ctx,
                 d2d,

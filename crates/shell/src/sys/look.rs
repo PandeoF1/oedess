@@ -139,7 +139,13 @@ pub fn input_language(hwnd: isize) -> String {
 }
 
 fn layout_of(hwnd: isize) -> isize {
-    unsafe { GetKeyboardLayout(GetWindowThreadProcessId(HWND(hwnd as _), None)).0 as isize }
+    unsafe {
+        // Store applications draw their window in one process and listen to the keyboard in another.
+        let mut g = GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..Default::default() };
+        let focus = GetForegroundWindow() == HWND(hwnd as _) && GetGUIThreadInfo(0, &mut g).is_ok() && !g.hwndFocus.is_invalid();
+        let h = if focus { g.hwndFocus } else { HWND(hwnd as _) };
+        GetKeyboardLayout(GetWindowThreadProcessId(h, None)).0 as isize
+    }
 }
 
 /// Every keyboard layout the user has installed: handle, name, and whether `hwnd` is using it.
