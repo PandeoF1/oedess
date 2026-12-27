@@ -612,7 +612,11 @@ if (Want 'live') {
     $live = Until 2 { @('Launcher', 'Lanceur' | ForEach-Object { [Win]::Ours($_) } | Where-Object { $_ -ne [IntPtr]::Zero -and [Win]::Hidden($_) }).Count -gt 0 }
     Write-Host ("        live again after {0:N1} s" -f $since.Elapsed.TotalSeconds)
     Check 'what opens after a screenshot is live at once' ($live -and $since.Elapsed.TotalSeconds -lt 3.8)
-    Send '{ESC}'
+    # It is live before it has the keyboard.
+    Start-Sleep 1; Send '{ESC}'
+    $gone = Until 3 { (Surfaces '^(Launcher|Lanceur)$').Count -eq 0 }
+    if (-not $gone) { Shot '26-launcher-stays' }
+    Check 'and closes' $gone
     [void][Win]::SetCursorPos(960, 900); Start-Sleep 1
     [void][Win]::SetCursorPos(960, 1079); Start-Sleep -Milliseconds 300
     [void][Win]::SetCursorPos(962, 1079)
