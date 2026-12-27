@@ -77,12 +77,14 @@ impl Reveal {
         ui.d.opacity = (k * 1.4).clamp(0.0, 1.0);
         ui.d.offset = (0.0, (1.0 - k) * self.1);
         let t = ui.t;
+        // The curved edge of a large pane would leave nothing flat to read on in a small one.
+        let bezel = t.panel.bezel.min(r.w.min(r.h) * 0.14);
         ui.d.glass(GlassSpec {
             rect: r,
             second: None,
             radius: t.panel_radius,
             reach: 0.0,
-            optics: oedess_core::style::Optics { sweep: k.clamp(0.0, 1.0), ..t.panel },
+            optics: oedess_core::style::Optics { sweep: k.clamp(0.0, 1.0), bezel, ..t.panel },
             picture: ui.picture,
             calm: 1.0,
             shadow: t.shadow,

@@ -127,7 +127,63 @@ impl App {
         Ok(())
     }
 
+    /// The maximised window that hangs from this bar, when their title bars are ours.
+    fn hanging(&self, h: isize) -> Option<isize> {
+        let i = self.screens.iter().position(|s| s.bar.as_ref().is_some_and(|b| b.hwnd.0 as isize == h))?;
+        let under = |w: isize| {
+            let w = HWND(w as _);
+            let up = unsafe { IsZoomed(w).as_bool() && !IsIconic(w).as_bool() };
+            up && home(&self.screens, &visible_rect(w)) == i
+        };
+        let known = |w: &isize| self.wins.iter().any(|o| o.hwnd == *w);
+        let front = Some(self.front).filter(|w| known(w) && under(*w));
+        let found = front.or_else(|| self.wins.iter().map(|w| w.hwnd).find(|w| under(*w)));
+        found.filter(|_| self.cfg.bar.merge_titles && !self.screens[i].fullscreen)
+    }
+
+    fn haul(&mut self) {
+        let Gesture::Haul { window, from, held, moved } = &mut self.gesture else { return };
+        let (h, mut p) = (HWND(*window as _), POINT::default());
+        let _ = unsafe { GetCursorPos(&mut p) };
+        match held {
+            // Down, not along: the bar is thin, and a hand slips.
+            None if p.y - from.y > 10 => {
+                *held = caption::lift(h, p);
+                if held.is_none() {
+                    self.gesture = Gesture::None;
+                }
+            }
+            // The mouse speaks up to a thousand times a second, and a game has better to do than to move that often.
+            Some(at) if moved.elapsed() > Duration::from_millis(7) => {
+                *moved = Instant::now();
+                caption::carry(h, p.x - at.0, p.y - at.1);
+            }
+            _ => {}
+        }
+    }
+
+    /// Let go: against the top it fills the screen again, against a side it takes half of it.
+    fn hauled(&mut self, window: isize, at: (i32, i32)) {
+        let mut p = POINT::default();
+        let _ = unsafe { GetCursorPos(&mut p) };
+        caption::carry(HWND(window as _), p.x - at.0, p.y - at.1);
+        let s = &self.screens[home(&self.screens, &RECT { left: p.x, top: p.y, right: p.x, bottom: p.y })];
+        let r = s.at.rect;
+        if p.y < r.top + s.px(s.bar_height(&self.theme)) {
+            caption::fill(HWND(window as _));
+        } else if p.x <= r.left + 1 {
+            commands::window(WindowOp::Tile(oedess_core::tiling::Tile::Left), window);
+        } else if p.x >= r.right - 2 {
+            commands::window(WindowOp::Tile(oedess_core::tiling::Tile::Right), window);
+        }
+        self.refresh_at = Some(Instant::now() + Duration::from_millis(80));
+    }
+
     pub(super) fn pointer_moved(&mut self, h: isize, x: i32, y: i32) -> Result<()> {
+        if let Gesture::Haul { .. } = self.gesture {
+            self.haul();
+            return Ok(());
+        }
         if let Gesture::Move { from, origin } = self.gesture {
             let mut p = POINT::default();
             let _ = unsafe { GetCursorPos(&mut p) };
@@ -223,6 +279,20 @@ impl App {
             self.gesture = Gesture::Arrange { surface: h, what };
             let _ = from;
         }
+        // By the name of the application, or anything else there that does not move by itself.
+        if let Some((_, id)) = gesture.filter(|(from, _)| at.1 - from.1 > 10.0 && at.1 - from.1 > (at.0 - from.0).abs())
+            && let Some(window) = self.hanging(h).filter(|_| self.movable(h, id).is_none())
+        {
+            self.close_popup(false);
+            if let Some(s) = self.surface(h) {
+                s.input.pressed = None;
+            }
+            let mut p = POINT::default();
+            let _ = unsafe { GetCursorPos(&mut p) };
+            self.gesture = Gesture::Haul { window, from: POINT { y: p.y - 11, ..p }, held: None, moved: Instant::now() };
+            self.haul();
+            return Ok(());
+        }
         if self.is_desk(h) {
             if let Some((from, _)) = gesture.filter(|(from, _)| (at.0 - from.0).hypot(at.1 - from.1) > 6.0) {
                 self.start_drag(h, from, at);
@@ -311,7 +381,14 @@ impl App {
                     self.gesture = Gesture::Move { from, origin };
                 }
             }
-            None => self.close_popup(false),
+            None => {
+                self.close_popup(false);
+                if let Some(window) = self.hanging(h).filter(|_| !right) {
+                    let mut from = POINT::default();
+                    let _ = unsafe { GetCursorPos(&mut from) };
+                    self.gesture = Gesture::Haul { window, from, held: None, moved: Instant::now() };
+                }
+            }
         }
     }
 
@@ -331,6 +408,12 @@ impl App {
             });
             if on_bar {
                 self.act(Action::TrayShow(program, true))?;
+            }
+            return Ok(());
+        }
+        if let Gesture::Haul { window, held, .. } = gesture {
+            if let Some(at) = held {
+                self.hauled(window, at);
             }
             return Ok(());
         }

@@ -120,6 +120,45 @@ unsafe fn redraw(h: HWND, [x, y, w, hh]: [i32; 4], still: SET_WINDOW_POS_FLAGS) 
     let _ = unsafe { SetWindowPos(h, None, x, y, w, hh, how) };
 }
 
+/// Takes a maximised window down, at its own size, under a pointer that pulls it by its title. Returns where the pointer holds it.
+pub fn lift(h: HWND, p: POINT) -> Option<(i32, i32)> {
+    unsafe {
+        if IsHungAppWindow(h).as_bool() || !zoomed(h) {
+            return None;
+        }
+        let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let mut to = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+        GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut i).ok().ok()?;
+        GetWindowPlacement(h, &mut to).ok()?;
+        if gone(h) {
+            give(h);
+        }
+        let (work, own, dpi) = (i.rcWork, to.rcNormalPosition, GetDpiForWindow(h));
+        let (room_w, room_h) = (work.right - work.left, work.bottom - work.top);
+        // Some are as large as the screen even then: nobody would see that anything has happened.
+        let (w, hh) = ((own.right - own.left).min(room_w * 9 / 10), (own.bottom - own.top).min(room_h * 9 / 10));
+        // The same part of the title stays under the pointer.
+        let held = ((p.x - work.left) * w / room_w.max(1), frame(dpi) + GetSystemMetricsForDpi(SM_CYCAPTION, dpi) / 2);
+        // Placements are counted from the corner of the part that windows may use.
+        let (x, y) = (p.x - held.0 - work.left + i.rcMonitor.left, p.y - held.1 - work.top + i.rcMonitor.top);
+        to.rcNormalPosition = RECT { left: x, top: y, right: x + w, bottom: y + hh };
+        (to.showCmd, to.flags) = (SW_SHOWNORMAL.0 as u32, WPF_ASYNCWINDOWPLACEMENT);
+        SetWindowPlacement(h, &to).ok()?;
+        Some(held)
+    }
+}
+
+/// Moves the window that is being pulled.
+pub fn carry(h: HWND, x: i32, y: i32) {
+    let how = SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS;
+    let _ = unsafe { SetWindowPos(h, None, x, y, 0, 0, how) };
+}
+
+/// Let go against the top of the screen.
+pub fn fill(h: HWND) {
+    let _ = unsafe { ShowWindowAsync(h, SW_MAXIMIZE) };
+}
+
 /// Every window gets its title bar back.
 pub fn give_back() {
     unsafe extern "system" fn each(h: HWND, _: LPARAM) -> BOOL {
@@ -186,6 +225,23 @@ mod tests {
             give(h);
             wait();
             assert!(due(h, true).is_none() && !gone(h) && style(h) & WS_CAPTION.0 == WS_CAPTION.0);
+            // Pulled down from the bar.
+            let _ = ShowWindow(h, SW_MAXIMIZE);
+            wait();
+            take(h);
+            wait();
+            let p = POINT { x: (work.left + work.right) / 2, y: work.top + 40 };
+            let held = lift(h, p).unwrap();
+            wait();
+            let mut r = RECT::default();
+            let _ = GetWindowRect(h, &mut r);
+            assert!(!zoomed(h) && !gone(h) && style(h) & WS_CAPTION.0 == WS_CAPTION.0);
+            assert_eq!([r.left, r.top, r.right - r.left, r.bottom - r.top], [p.x - held.0, p.y - held.1, 600, 400]);
+            carry(h, r.left + 50, r.top + 60);
+            wait();
+            fill(h);
+            wait();
+            assert!(zoomed(h) && due(h, true) == Some(true));
             let _ = DestroyWindow(h);
         }
     }

@@ -138,6 +138,13 @@ enum Gesture {
         surface: isize,
         kept: Vec<String>,
     },
+    /// Pulling the maximised window below down from the bar. `held`: where the pointer holds it, once it has come loose.
+    Haul {
+        window: isize,
+        from: POINT,
+        held: Option<(i32, i32)>,
+        moved: Instant,
+    },
     /// Moving the settings window: pointer and window positions at the start.
     Move {
         from: POINT,
