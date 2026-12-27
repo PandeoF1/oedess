@@ -52,6 +52,9 @@ impl App {
         };
         let mut surface = Surface::new(&self.p.gfx, &self.comp, title, Level::Popup, at, k)?;
         surface.exclude_from_capture(self.hidden);
+        if s.bar.as_ref().is_some_and(Surface::shown) {
+            surface.let_through(s.at.rect.top + s.px(self.theme.bar_height + self.theme.bar_margin) - at[1]);
+        }
         if matches!(content, Content::Panel(PanelKind::Launcher)) {
             surface.input.focus = Some(launcher::query());
         }

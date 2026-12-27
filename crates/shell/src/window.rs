@@ -200,7 +200,13 @@ unsafe extern "system" fn surface_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
                     push(Event::Blur(id));
                 }
             }
-            WM_NCHITTEST => return LRESULT(HTCLIENT as isize),
+            WM_NCHITTEST => {
+                // See `Surface::let_through`.
+                let mut r = RECT::default();
+                let _ = GetWindowRect(h, &mut r);
+                let through = at().1 - r.top < GetWindowLongPtrW(h, GWLP_USERDATA) as i32;
+                return LRESULT(if through { HTTRANSPARENT as isize } else { HTCLIENT as isize });
+            }
             WM_GETOBJECT => {
                 if let Some(r) = access::object(h, wp, lp) {
                     return r;
@@ -375,6 +381,12 @@ impl Surface {
             // The system owns the region from here on.
             unsafe { SetWindowRgn(self.hwnd, Some(CreateRectRgn(r[0], r[1], r[2], r[3])), false) };
         }
+    }
+
+    /// The first `rows` pixels belong to the surface underneath, as far as the mouse is concerned: the room a menu needs for its
+    /// shadow lies over the bar it hangs from.
+    pub fn let_through(&self, rows: i32) {
+        unsafe { SetWindowLongPtrW(self.hwnd, GWLP_USERDATA, rows.max(0) as isize) };
     }
 
     /// Puts a surface above everything, others that claim to be there included, or under every window.
