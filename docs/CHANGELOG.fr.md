@@ -21,6 +21,7 @@ Des panneaux plus légers, la musique dans ses propres couleurs, et votre calend
 - La musique en cours s'écrit sur sa pochette, floutée : dans le centre de contrôle, dans son panneau et sur le bureau.
 - Le verre est plus clair et déforme davantage par défaut : moins de gris sur les fenêtres sombres, et la lumière se pose dans les coins.
 - Une fenêtre d'Œdess déplacée vite ne prend plus d'un coup les couleurs du fond d'écran.
+- Les widgets se voient à travers le verre posé au-dessus.
 - La charge d'une souris s'affiche toujours de la même façon, quelle que soit l'image de son programme.
 
 ## 0.2.0 - 2026-12-27

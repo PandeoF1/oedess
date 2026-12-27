@@ -593,8 +593,24 @@ foreach (`$r in @(200, 0, 1400, 850), @(200, 850, 1400, 230)) {
     Shot '27-dropped'
     Write-Host "        blue at rest: $rest, while it moves: $worst"
     Check 'a window that moves fast never shows the bare wallpaper' ($h -ne [IntPtr]::Zero -and $rest -lt 40 -and $worst -lt 40)
-    Send '{ESC}'
     Stop-Process -Id $grey.Id -Force
+
+    # The widgets are part of what is behind it.
+    Edit-Config '(\[widgets\]\s*enabled = )false' '${1}true'
+    Start-Sleep 2
+    $card = (Find '^(Desktop|Bureau)$' 'RAM').Current.BoundingRectangle
+    # Next to the title there is nothing but glass.
+    $x = [int]($card.X + $card.Width / 2); $y = [int]($card.Y + $card.Height / 2)
+    [Win]::Put($h, $x - 32 - 460, $y - 32 - 35); Start-Sleep 2
+    function Strip { $b = New-Object System.Drawing.Bitmap 160, 40; $g = [System.Drawing.Graphics]::FromImage($b); $g.CopyFromScreen($x - 80, $y - 20, 0, 0, $b.Size); $g.Dispose(); $b }
+    $with = Strip; Shot '28-widgets-behind'
+    Edit-Config '(\[widgets\]\s*enabled = )true' '${1}false'
+    Start-Sleep 3
+    $without = Strip; $sum = 0
+    for ($i = 0; $i -lt 160; $i += 4) { for ($j = 0; $j -lt 40; $j += 4) { $p1 = $with.GetPixel($i, $j); $p2 = $without.GetPixel($i, $j); $sum += [math]::Abs($p1.R - $p2.R) + [math]::Abs($p1.G - $p2.G) + [math]::Abs($p1.B - $p2.B) } }
+    Write-Host "        difference the widgets make behind the glass: $([int]($sum / 400))"
+    Check 'widgets show through the windows above them' ($sum / 400 -gt 6)
+    Send '{ESC}'
     [void][Win]::SystemParametersInfo(20, 0, "$Out\preview-wallpaper.png", 3)
     [void][Win]::ShowWindow($notepad.MainWindowHandle, 9); Start-Sleep 1
     # Without anything to say, there is no log at all.

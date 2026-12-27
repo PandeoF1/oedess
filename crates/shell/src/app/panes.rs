@@ -21,6 +21,10 @@ impl Pane {
         self.look_at.into_iter().chain(self.take_at).min()
     }
 
+    pub fn again(&mut self) {
+        self.behind.again();
+    }
+
     fn sees(&self) -> bool {
         self.behind.some() && self.has()
     }
@@ -31,7 +35,7 @@ impl Pane {
 
     /// What to draw through the glass, and the part of the desktop that it holds.
     pub fn picture<'a>(panes: &'a mut [Self], s: &Surface, on: &'a Screen, gfx: &Gfx, frost: f32) -> Result<(RECT, Option<&'a Backdrop>)> {
-        let wall = on.wallpaper.as_deref();
+        let wall = on.desktop();
         let Some(p) = panes.iter_mut().find(|p| p.hwnd == s.hwnd.0 as isize && p.has()).filter(|_| s.picture.target > 0.0) else {
             return Ok((on.at.rect, wall));
         };
@@ -179,7 +183,7 @@ impl App {
             settings.iter_mut().map(|s| &mut s.0).chain(tasks.iter_mut().map(|t| &mut t.0)).chain(probe.iter_mut().map(|t| &mut t.0));
         let Some(s) = all.find(|s| s.hwnd.0 as isize == h) else { return };
         let on = &screens[home(screens, &s.screen_rect())];
-        let wall = on.wallpaper.as_deref().map(|w| (w, on.at.rect));
+        let wall = on.desktop().map(|w| (w, on.at.rect));
         if let Err(e) = panes[i].behind.compose(&p.gfx, wall, reach(s, on), short(on), frost) {
             crate::log(&format!("the windows behind: {e}"));
         }

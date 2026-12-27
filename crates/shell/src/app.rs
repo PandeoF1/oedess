@@ -880,11 +880,29 @@ impl App {
         Ok(())
     }
 
+    /// Widgets are only copied for glass to look at while there is some above.
+    fn hold_desktops(&mut self) {
+        let windows = self.settings.iter().map(|s| &s.0).chain(self.tasks.iter().map(|t| &t.0)).chain(self.probe.iter().map(|t| &t.0));
+        let mut over: Vec<usize> = windows.map(|s| home(&self.screens, &s.screen_rect())).collect();
+        over.extend(self.popup.iter().chain(&self.closing).map(|p| p.screen));
+        for (i, s) in self.screens.iter_mut().enumerate() {
+            let covered = s.widgets_covered;
+            let wanted = s.widgets.as_ref().is_some_and(Surface::shown) && !covered && over.contains(&i);
+            if let Some(w) = &mut s.widgets {
+                w.hold(wanted);
+            }
+            if !wanted && s.scene.take().is_some() {
+                self.panes.iter_mut().for_each(panes::Pane::again);
+            }
+        }
+    }
+
     /// Draws whatever changed. Returns true while something is moving.
     fn frame(&mut self) -> Result<bool> {
         let now = Instant::now();
         let real = now - self.last_frame;
         self.last_frame = now;
+        self.hold_desktops();
         // The diagnostics do not count themselves, or they would never see anything else.
         let probe = self.probe.as_ref().map(|p| p.0.hwnd);
         let drawn = self.surfaces().any(|s| Some(s.hwnd) != probe && s.shown() && (s.dirty || s.moving));
@@ -905,6 +923,8 @@ impl App {
         let (cfg, model) = (&self.cfg, &self.model);
         let open = self.popup.as_ref().map(|p| (p.screen, &p.source));
 
+        // Monitors whose desktop has changed under some glass.
+        let mut fresh = Vec::new();
         for (i, s) in self.screens.iter_mut().enumerate() {
             // Glass with a window behind it looks at the captured screen instead of the wallpaper.
             let (wallpaper, live) = (s.wallpaper.as_deref(), s.live_picture.as_ref());
@@ -947,7 +967,7 @@ impl App {
                 s.clip_all(&view.catch_area(size, cfg.dock.visibility, s.moving));
             }
             let covered = s.widgets_covered;
-            let view = &s.desk;
+            let (view, scene) = (&s.desk, &mut s.scene);
             if let Some(s) = s.widgets.as_mut().filter(|s| !covered && (s.dirty || s.moving)) {
                 let e = env(theme, lang, pace, wallpaper);
                 let mut held = |ui: &mut Ui| view.draw(ui, model, Layer::Held);
@@ -964,6 +984,26 @@ impl App {
                 } else {
                     s.clip_all(&view.region());
                 }
+                if let (Some(kept), Some(below)) = (&s.kept, wallpaper) {
+                    if scene.is_none() {
+                        *scene = Some(Backdrop::like(&self.p.gfx, below)?);
+                    }
+                    if let Some(b) = scene {
+                        b.compose(&self.p.gfx, below, kept, theme.frost, Rect::new(0.0, 0.0, 1.0, 1.0))?;
+                    }
+                    fresh.push(i);
+                }
+            }
+        }
+        if !fresh.is_empty() {
+            self.panes.iter_mut().for_each(panes::Pane::again);
+            for s in
+                [self.settings.as_mut().map(|s| &mut s.0), self.tasks.as_mut().map(|t| &mut t.0), self.probe.as_mut().map(|t| &mut t.0)]
+            {
+                s.into_iter().for_each(|s| s.dirty = true);
+            }
+            for p in self.popup.iter_mut().chain(&mut self.closing).filter(|p| !p.surface.live && fresh.contains(&p.screen)) {
+                p.surface.dirty = true;
             }
         }
 
@@ -992,7 +1032,7 @@ impl App {
             let size = p.surface.size();
             let (reveal, content) = (&mut p.reveal, &p.content);
             let on = &self.screens[p.screen];
-            let picture = on.live_picture.as_ref().filter(|_| p.surface.live).or(on.wallpaper.as_deref());
+            let picture = on.live_picture.as_ref().filter(|_| p.surface.live).or(on.desktop());
             // Black, or the cover: white is written on both.
             let dark = matches!(content, Content::Panel(PanelKind::Media)) && model.bar.island.is_some_and(|i| i.open != Island::Glass);
             let theme = if dark { &self.night } else { theme };

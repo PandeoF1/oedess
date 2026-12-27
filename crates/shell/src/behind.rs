@@ -33,6 +33,8 @@ use crate::screen::overlap;
 pub const WM_BEHIND: u32 = WM_APP + 33;
 /// Set on those of our windows that are windows like any other.
 pub const WINDOW: PCWSTR = w!("oedess.window");
+/// Set on what lies on the desktop: widgets, and maybe files.
+pub const DESKTOP: PCWSTR = w!("oedess.desktop");
 /// Past so many windows, whatever is still to be seen is left out.
 const DEEP: usize = 5;
 /// Some windows never show anything, whatever Windows says about them. They are not waited for any longer than this.
@@ -109,6 +111,12 @@ enum What {
     Nothing,
 }
 
+fn ours(h: HWND) -> bool {
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
+    pid == std::process::id()
+}
+
 fn what(h: HWND) -> What {
     unsafe {
         if !IsWindowVisible(h).as_bool() || IsIconic(h).as_bool() {
@@ -121,7 +129,8 @@ fn what(h: HWND) -> What {
             "Progman" | "WorkerW" => return What::Desktop,
             "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" => return What::Nothing,
             // Not the dock and its kind, which hide from captures as they please: only what is a window like any other.
-            "oedess" if GetPropW(h, WINDOW).is_invalid() => return What::Nothing,
+            // What lies on the desktop is one for the others. Whoever drew it has better than a capture: see `Screen::scene`.
+            "oedess" if GetPropW(h, WINDOW).is_invalid() && (GetPropW(h, DESKTOP).is_invalid() || ours(h)) => return What::Nothing,
             "oedess" => whole = false,
             _ => {}
         }
@@ -230,6 +239,7 @@ impl Behind {
                     None => match Layer::new(&self.device, h, at, &self.pending, self.tell) {
                         Ok(l) => self.layers.push(l),
                         Err(_) if GetWindow(h, GW_HWNDNEXT).is_err() => {}
+                        Err(_) if !GetPropW(h, DESKTOP).is_invalid() => self.mute.push(h.0 as isize),
                         Err(e) => return Err(e),
                     },
                 }
