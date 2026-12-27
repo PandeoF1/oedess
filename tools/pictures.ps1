@@ -15,7 +15,7 @@ $pictures = [ordered]@{
     ultrawide = '--size', '3440x1440', '--scale', '0.6', '--scene', 'launcher', '--style', 'onde', '--ultrawide', 'center', '--widgets', 'on'
 }
 foreach ($s in 'cristal', 'aurore', 'onde', 'cupertino', 'ilots') { $pictures[$s] = $desktop + ('--style', $s) }
-foreach ($s in 'launcher', 'terminal', 'files', 'music', 'control', 'calendar', 'cpu') { $pictures[$s] = $close + ('--scene', $s) }
+foreach ($s in 'launcher', 'terminal', 'files', 'music', 'control', 'calendar', 'cpu', 'bubbles') { $pictures[$s] = $close + ('--scene', $s) }
 $pictures['settings'] = '--size', '1600x900', '--style', 'cristal', '--scene', 'settings', '--tab', 'glass'
 
 $png = Join-Path ([IO.Path]::GetTempPath()) "oedess-picture-$PID.png"
