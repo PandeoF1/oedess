@@ -8,6 +8,8 @@ cbuffer Frame : register(b0)
 {
     float4 g_view;      // xy: 2 / size of the target, z: seconds, w: device pixels per DIP
     float4 g_backdrop;  // uv = pixel * zw + xy
+    float4 g_lamp;      // the pointer: xy = pixel, z = strength
+    float4 g_accent;
 };
 
 Texture2D<float4> t_sharp : register(t0);
@@ -17,6 +19,8 @@ Texture2DArray<float4> t_icons : register(t3);
 Texture2D<float4> t_mid : register(t4);
 SamplerState s_linear : register(s0);
 
+// See `Light` in style.rs.
+static const float LIGHT_CLEAR = 1, LIGHT_AURORA = 2;
 static const float KIND_FILL = 0, KIND_STROKE = 1, KIND_SHADOW = 2, KIND_TEXT = 3, KIND_ICON = 4;
 
 struct Inst
@@ -185,8 +189,24 @@ float3 hazy(float2 px, float radius)
     return sum / weight;
 }
 
+// The colours of an aurora, from the accent of the user to teal and violet and back.
+float3 aurora(float x)
+{
+    const float3 TEAL = float3(0.16, 0.95, 0.74), VIOLET = float3(0.66, 0.36, 1.0);
+    float3 w = 0.5 + 0.5 * cos(6.2832 * (x + float3(0, 0.33, 0.67)));
+    return (g_accent.rgb * w.x + TEAL * w.y + VIOLET * w.z) / (w.x + w.y + w.z);
+}
+
+// What a film of oil makes of white light.
+float3 film(float x) { return 0.55 + 0.45 * cos(6.2832 * (x + float3(0, 0.33, 0.67))); }
+
+// Coloured light on dark glass adds up; on light glass it could only be white, so it tints.
+float3 shine(float3 c, float3 hue, float k, bool night) { return night ? c + hue * k : c * lerp(1, hue, saturate(k * 1.2)); }
+
+float bell(float x) { return exp(-x * x); }
+
 // p: radius, bezel, refraction, dispersion
-// q: rim, saturation, reach of the neck, kind. c0: tint. c1: how much of the picture to draw, calm, opacity
+// q: rim, saturation, reach of the neck, kind. c0: tint. c1: how much of the picture to draw, calm, opacity, which light + how far the gleam is
 float4 ps_glass(Varying i) : SV_Target
 {
     float2 n;
@@ -194,6 +214,15 @@ float4 ps_glass(Varying i) : SV_Target
     float cover = saturate(0.5 - d) * i.c1.z;
     if (cover <= 0)
         discard;
+
+    float kind = floor(i.c1.w);
+    float sweep = saturate(frac(i.c1.w) / 0.96);
+    bool night = luma(i.c0.rgb) < 0.5;
+    // In DIPs, so that nothing changes with the density of the monitor.
+    float2 at = (i.px - i.rect.xy) / g_view.w;
+    float depth = max(-d, 0) / g_view.w;
+    float facing = dot(n, normalize(float2(-0.62, -0.78)));
+    float away = length(i.px - g_lamp.xy) / g_view.w;
 
     // The edge is a quarter of a circle in cross-section: flat in the middle, vertical at the rim. A ray entering it is
     // pulled towards the centre, more and more as the surface steepens.
@@ -212,7 +241,9 @@ float4 ps_glass(Varying i) : SV_Target
         // The rim is thin glass: less frosted than the body.
         const float WIDE = 10 * g_view.w;
         // Never quite sharp: letters bent this much would show the pixels they are made of, and their coloured edges.
-        float radius = lerp(2 * WIDE, 3.2 * g_view.w, smoothstep(0.02, 0.60, bend));
+        // Clear glass is hardly frosted, unless there is something to read on it.
+        float body = kind == LIGHT_CLEAR ? lerp(0.45, 2, saturate(i.c1.y * 2 - 1)) : 2;
+        float radius = lerp(body * WIDE, 3.2 * g_view.w, smoothstep(0.02, 0.60, bend));
         // Past what a few samples can cover, the picture blurred beforehand takes over.
         float far = saturate(radius / WIDE - 1);
         float3 spread = 1 + float3(-0.16, 0, 0.16) * i.p.w;
@@ -232,9 +263,31 @@ float4 ps_glass(Varying i) : SV_Target
             c = lerp(c, soft, far);
         }
         c = saturate(lerp(luma(c), c, i.q.y));
+        // A thick edge also mirrors what lies next to it.
+        [branch] if (kind > 0)
+        {
+            float2 beside = i.px + n * (bezel * 0.9 - 2 * d);
+            float3 mirrored = t_mid.SampleLevel(s_linear, beside * g_backdrop.zw + g_backdrop.xy, 0).rgb;
+            c = lerp(c, mirrored, 0.42 * smoothstep(0.62, 1, t));
+        }
+        if (kind == LIGHT_CLEAR)
+        {
+            // Light gathers in the upper left, all along the inside of the edge, and most where it leaves.
+            float gathered = 0.13 * exp(-dot(at, float2(0.35, 0.94)) / 110) + 0.09 * exp(-depth / 9);
+            c = shine(c, 1, gathered + 0.20 * pow(saturate(-facing), 1.5) * t * t, night);
+        }
+        [branch] if (kind == LIGHT_AURORA)
+        {
+            // Veils that hang from the top, the light that crossed the slab, and the lamp.
+            float folds = pow(0.5 + 0.5 * sin(at.x / 61 + 1.7 * sin(at.x / 139) + at.y / 83), 2);
+            c = shine(c, aurora(at.x / 540 + at.y / 610), (0.10 + 0.34 * folds) * exp(-at.y / 170), night);
+            // By `t`, which is gone where the two sides of the slab meet: a seam would show there.
+            c = shine(c, aurora(at.x / 300 - 0.3), 0.55 * pow(saturate(-facing), 1.5) * t * t, night);
+            c = shine(c, aurora(at.x / 400 + 0.15), 0.32 * bell(away / 105) * g_lamp.z, night);
+        }
+        c = saturate(c);
         // See `calmed` in style.rs. Colours keep their hue: only the brightness changes.
         const float legible = 0.56;
-        bool night = luma(i.c0.rgb) < 0.5;
         float l = luma(c);
         float x = night ? l : 1 - l;
         float y = lerp(x, legible * (1 - exp(-x / legible)), i.c1.y);
@@ -245,6 +298,13 @@ float4 ps_glass(Varying i) : SV_Target
         // A slab lit from above: a breath lighter at the top, darker at the foot.
         float v = saturate((i.px.y - i.rect.y) / i.rect.w);
         c = saturate(c + lerp(0.018, -0.016, v) * i.q.x);
+        [branch] if (kind == LIGHT_AURORA && sweep < 1)
+        {
+            // A gleam crosses the slab as it appears.
+            float along = dot(at, float2(0.91, 0.41)) / dot(i.rect.zw / g_view.w, float2(0.91, 0.41));
+            float gleam = bell((along - lerp(-0.25, 1.25, sweep)) / 0.13) * sin(3.1416 * sweep);
+            c = saturate(c + lerp(1, aurora(along), 0.6) * gleam * 0.30);
+        }
     }
     // Nothing can be computed from the blur of the system: a plain veil stands in for all of the above.
     float veil = 1 - (1 - i.c0.a) * (1 - 0.55 * i.c1.y);
@@ -253,12 +313,28 @@ float4 ps_glass(Varying i) : SV_Target
     // Light from the upper left, that crosses the slab and comes out, weaker, on the other side: brightest in these two corners,
     // gone in the others. It takes the colour of the surroundings, and as much strength as they can bear: over a dark place a
     // white line would be all one sees.
-    float facing = dot(n, normalize(float2(-0.62, -0.78)));
     float lit = 0.16 + 0.84 * pow(saturate(facing), 2) + 0.42 * pow(saturate(-facing), 2);
     float edge = saturate(1 + d / (8 * g_view.w));
     float hairline = smoothstep(0, 1, 1 - abs(d + 0.9 * g_view.w) / (1.1 * g_view.w));
     float light = (hairline * lerp(0.36, 0.66, smoothstep(0.02, 0.60, bright)) + edge * edge * edge * 0.10) * lit * i.q.x;
+    if (kind == LIGHT_CLEAR)
+    {
+        // It shines all around, thickest where the light enters and where it leaves.
+        lit = 0.46 + 0.70 * pow(saturate(facing), 1.5) + 0.50 * pow(saturate(-facing), 1.5);
+        light = (hairline * lerp(0.50, 0.80, smoothstep(0.02, 0.60, bright)) + edge * edge * 0.13) * lit * i.q.x;
+    }
+    float near = kind == LIGHT_AURORA ? bell(away / 150) * g_lamp.z : 0;
+    if (kind == LIGHT_AURORA)
+        light = (hairline * (0.42 + 0.30 * lit + 0.55 * near) + edge * edge * (0.12 * lit + 0.05 + 0.30 * near)) * i.q.x;
+    light = saturate(light);
     float3 hue = lerp(1, around / max(max(around.r, max(around.g, around.b)), 0.05), 0.30);
+    if (kind == LIGHT_AURORA)
+        // The film is thinner towards the light: its colour turns with the edge.
+    {
+        float turn = 0.28 * facing + at.x / 640 + at.y / 470;
+        hue = lerp(lerp(film(turn + depth * 0.03), aurora(turn) * 1.35, 0.65), 1, 0.16 + 0.40 * near);
+        hue = saturate(hue);
+    }
     // Over a bright place the light no longer shows: the far side of the rim, in its own shade, draws the shape instead.
     float shade = edge * edge * (0.5 - 0.5 * facing) * bright * 0.14 * i.q.x;
     glass.rgb *= 1 - shade;

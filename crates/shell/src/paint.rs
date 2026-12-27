@@ -1,6 +1,6 @@
 //! Everything needed to turn a view into pixels, on a window or on a plain texture.
 
-use oedess_core::style::Theme;
+use oedess_core::style::{Light, Theme};
 use oedess_core::text::Lang;
 use windows::core::Result;
 
@@ -48,11 +48,15 @@ impl Painter {
     pub fn paint(&mut self, target: &Target, env: Env, mut view: impl FnMut(&mut Ui)) -> Result<Frame> {
         let Env { backdrop, theme, lang, input, fades, mut dt, still, picture } = env;
         let mut moving = false;
+        // Only for glass that answers to it: any other would be drawn again for nothing.
+        let lit = theme.panel.light == Light::Aurora;
+        let lamp = fades.lamp(input.pointer.filter(|_| lit), dt, still, &mut moving);
         // The atlas may fill up halfway through a frame; what was laid out before that points to erased glyphs. Start over
         // once: a single frame never needs more than a fraction of the atlas.
         for attempt in 0..2 {
             let generation = self.atlas.generation;
-            let draw = Draw::new(&self.gfx, &mut self.atlas, &self.icons, target.scale);
+            let mut draw = Draw::new(&self.gfx, &mut self.atlas, &self.icons, target.scale);
+            (draw.lamp, draw.accent) = (lamp, theme.accent);
             let picture = if backdrop.is_some() { picture } else { 0.0 };
             let mut ui = Ui { d: draw, t: theme, lang, input, fades, nodes: Vec::new(), dt, still, moving: false, picture };
             view(&mut ui);

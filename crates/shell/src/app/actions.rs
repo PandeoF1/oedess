@@ -342,6 +342,15 @@ impl App {
                 }
                 return Ok(());
             }
+            Action::OwnHeat(on) => {
+                // The panel stays: Windows only shows its question in front of the window in use. From anywhere else it waits
+                // in the taskbar, which we hide.
+                thermometer::ask(self.ctl.0 as isize, on);
+                if on && !self.cfg.monitor.cpu_temperature {
+                    self.act(Action::Set("monitor.cpu_temperature", Setting::Flag(true)))?;
+                }
+                return Ok(());
+            }
             Action::Autostart(on) => {
                 look::set_autostart(on);
                 self.model.autostart = look::autostart();
@@ -432,7 +441,6 @@ impl App {
             }
             Action::TurnDisplay(device) => self.turn_display(&device),
             Action::TurnOthers => self.turn_others(),
-            Action::OwnHeat(on) => thermometer::ask(self.ctl.0 as isize, on),
             Action::OpenProbe => self.open_probe()?,
             Action::CloseProbe => {
                 if let Some((s, v)) = &mut self.probe {

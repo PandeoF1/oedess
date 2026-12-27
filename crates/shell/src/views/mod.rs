@@ -79,7 +79,7 @@ impl Reveal {
             second: None,
             radius: t.panel_radius,
             reach: 0.0,
-            optics: t.panel,
+            optics: oedess_core::style::Optics { sweep: k.clamp(0.0, 1.0), ..t.panel },
             picture: ui.picture,
             calm: 1.0,
             shadow: t.shadow,

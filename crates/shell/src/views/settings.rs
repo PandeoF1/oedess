@@ -7,7 +7,7 @@ use oedess_core::config::{
 use oedess_core::field::Field;
 use oedess_core::geom::Rect;
 use oedess_core::motion::Spring;
-use oedess_core::style::Theme;
+use oedess_core::style::{BarShape, Theme};
 use oedess_core::text::S;
 
 use super::{MARGIN, Reveal};
@@ -263,14 +263,18 @@ impl Page<'_> {
 
 fn appearance(ui: &mut Ui, p: &mut Page, c: &Config, m: &Model) {
     // Style cards: a miniature of each desktop, drawn with the real tokens of that style.
-    let w = (p.a.w - 24.0) / 3.0;
-    for (i, &style) in Style::ALL.iter().enumerate() {
-        let r = Rect::new(p.a.x + i as f32 * (w + 12.0), p.y, w, 128.0);
+    const CARDS: [&[Style]; 2] = [&[Style::Cristal, Style::Aurore], &[Style::Onde, Style::Cupertino, Style::Ilots]];
+    let cards = CARDS.iter().enumerate().flat_map(|(y, row)| row.iter().enumerate().map(move |(x, s)| (x, y, row.len() as f32, *s)));
+    for (i, (x, y, of, style)) in cards.enumerate() {
+        let w = (p.a.w - 12.0 * (of - 1.0)) / of;
+        let r = Rect::new(p.a.x + x as f32 * (w + 12.0), p.y + y as f32 * 140.0, w, 128.0);
         let on = c.style == style;
         let name = match style {
             Style::Onde => "Onde",
             Style::Cupertino => "Cupertino",
             Style::Ilots => "Îlots",
+            Style::Cristal => "Cristal",
+            Style::Aurore => "Aurore",
         };
         let nid = id(("style", i));
         let touch = ui.node(Node {
@@ -292,7 +296,7 @@ fn appearance(ui: &mut Ui, p: &mut Page, c: &Config, m: &Model) {
         }
         ui.focus_ring(nid, r, 14.0);
     }
-    p.y += 140.0;
+    p.y += 280.0;
     let g = p.group(ui, 3);
     let theme = |s, v: Appearance| (s, c.appearance == v, text("appearance", v.key()));
     p.choice(
@@ -354,10 +358,18 @@ fn appearance(ui: &mut Ui, p: &mut Page, c: &Config, m: &Model) {
 
 fn miniature(ui: &mut Ui, r: Rect, style: Style, c: &Config) {
     let mine = Theme::resolve(&Config { style, ..c.clone() }, &Default::default());
-    ui.d.gradient(r, 8.0, Color::hex(0x2d6f94), Color::hex(0x0c2433));
+    let aurora = style == Style::Aurore;
+    let (top, bottom) = if aurora { (0x5b3fa8, 0x07282f) } else { (0x2d6f94, 0x0c2433) };
+    ui.d.gradient(r, 8.0, Color::hex(top), Color::hex(bottom));
     let glass = Color::WHITE.alpha(0.26);
+    // The rims of the two that shine.
+    let rim = match style {
+        Style::Cristal => Some(Color::WHITE.alpha(0.75)),
+        Style::Aurore => Some(Color::hex(0x5cf0c8).alpha(0.85)),
+        _ => None,
+    };
     let ink = Color::WHITE.alpha(0.85);
-    let islands = style == Style::Ilots;
+    let islands = mine.bar_shape == BarShape::Islands;
     if islands {
         for (x, w) in [(5.0, 30.0), (r.w * 0.5 - 10.0, 20.0), (r.w - 41.0, 36.0)] {
             ui.d.fill(Rect::new(r.x + x, r.y + 5.0, w, 8.0), 4.0, glass);
@@ -367,19 +379,22 @@ fn miniature(ui: &mut Ui, r: Rect, style: Style, c: &Config) {
             ui.d.fill(Rect::new(r.x + x, r.y + 5.0, w, 3.0), 1.5, ink);
         }
     }
-    let icon = if islands { 9.0 } else { 12.0 };
+    let icon = if style == Style::Ilots { 9.0 } else { 12.0 };
     let (n, gap) = (5, 3.0);
     let dw = n as f32 * (icon + gap) - gap + 6.0;
     let y = r.bottom() - icon - 11.0;
     let drop = icon + 6.0;
     let x = r.x + (r.w - dw - if mine.split_dock { drop + 3.0 } else { 0.0 }) * 0.5;
     ui.d.fill(Rect::new(x, y, dw, icon + 6.0), icon * mine.icon_radius + 3.0, glass);
+    if let Some(c) = rim {
+        ui.d.stroke(Rect::new(x, y, dw, icon + 6.0), icon * mine.icon_radius + 3.0, 1.0, c);
+    }
     if mine.split_dock {
         ui.d.fill(Rect::new(x + dw + 3.0, y, drop, drop), icon * mine.icon_radius + 3.0, glass);
         ui.d.fill(Rect::new(x + dw + 6.0, y + 3.0, icon, icon), icon * mine.icon_radius, ink.alpha(0.5));
     }
     for i in 0..n {
-        let tone = if islands { ink.alpha(0.55) } else { [ink, mine.accent, ink.alpha(0.7), Color::hex(0x34b56a), ink][i] };
+        let tone = if style == Style::Ilots { ink.alpha(0.55) } else { [ink, mine.accent, ink.alpha(0.7), Color::hex(0x34b56a), ink][i] };
         ui.d.fill(Rect::new(x + 3.0 + i as f32 * (icon + gap), y + 3.0, icon, icon), icon * mine.icon_radius, tone);
     }
 }
@@ -520,7 +535,10 @@ fn widgets(ui: &mut Ui, p: &mut Page, c: &Config, edit: Option<&(Written, Field)
 fn bar(ui: &mut Ui, p: &mut Page, c: &Config, m: &Model) {
     let g = p.group(ui, 6);
     let (cpu, gpu) = (c.monitor.cpu_temperature, c.monitor.gpu_temperature);
-    p.switch(ui, g, 4, S::ShowCpuHeat, cpu, Action::Set("monitor.cpu_temperature", Setting::Flag(!cpu)));
+    // Nobody reads it yet: this switch is where one looks for it, so it asks.
+    let unread = m.stats.cpu_heat.is_none() && m.stats.cpu_own == Some(false);
+    let turn = if unread { Action::OwnHeat(true) } else { Action::Set("monitor.cpu_temperature", Setting::Flag(!cpu)) };
+    p.switch(ui, g, 4, S::ShowCpuHeat, cpu && !unread, turn);
     p.switch(ui, g, 5, S::ShowGpuHeat, gpu, Action::Set("monitor.gpu_temperature", Setting::Flag(!gpu)));
     p.switch(ui, g, 3, S::BarSolid, c.bar.solid, Action::Set("bar.solid", Setting::Flag(!c.bar.solid)));
     p.switch(ui, g, 0, S::ShowBar, c.bar.enabled, Action::Set("bar.enabled", Setting::Flag(!c.bar.enabled)));

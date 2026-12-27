@@ -182,6 +182,7 @@ $pictures = @(, @('wallpaper', '--scene', 'wallpaper'))
 if (Want 'pictures') {
     $pictures += @(
         @('onde', '--style', 'onde', '--pointer', '0.45'), @('cupertino', '--style', 'cupertino', '--scene', 'menu'),
+        @('cristal', '--style', 'cristal', '--scene', 'control', '--pointer', '0.42'), @('aurore', '--style', 'aurore', '--scene', 'cpu', '--pointer', '0.42'),
         @('ilots', '--style', 'ilots', '--scene', 'memory'), @('settings', '--scene', 'settings'), @('control', '--scene', 'control', '--widgets', 'on'), @('launcher', '--scene', 'launcher', '--size', '3440x1440', '--ultrawide', 'center', '--widgets', 'on'),
         @('side', '--scene', 'network', '--edge', 'left', '--pointer', '0.4'), @('about', '--scene', 'about', '--style', 'ilots', '--widgets', 'on'), @('light', '--theme', 'light', '--scene', 'settings', '--tab', 'dock'), @('tray', '--scene', 'tray'), @('bar', '--scene', 'settings', '--tab', 'bar'))
 }

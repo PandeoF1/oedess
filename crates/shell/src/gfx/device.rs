@@ -141,7 +141,7 @@ impl Gfx {
 
             Ok(Self {
                 instances: dynamic_buffer(&device, MAX_INSTANCES * size_of::<Inst>(), D3D11_BIND_VERTEX_BUFFER)?,
-                frame_cb: dynamic_buffer(&device, 32, D3D11_BIND_CONSTANT_BUFFER)?,
+                frame_cb: dynamic_buffer(&device, 64, D3D11_BIND_CONSTANT_BUFFER)?,
                 blur_cb: dynamic_buffer(&device, 16, D3D11_BIND_CONSTANT_BUFFER)?,
                 vs: vs.unwrap(),
                 ps_ui: ps_ui.unwrap(),
@@ -210,6 +210,7 @@ impl Gfx {
     pub(super) fn submit(
         &self,
         target: &super::draw::Target,
+        light: [f32; 8],
         insts: &[Inst],
         runs: &[(Pass, u32)],
         views: [Option<ID3D11ShaderResourceView>; 5],
@@ -217,9 +218,11 @@ impl Gfx {
         unsafe {
             let c = &self.ctx;
             let (w, h) = target.size;
-            let frame: [f32; 8] =
-                [2.0 / w, 2.0 / h, 0.0, target.scale, target.backdrop[0], target.backdrop[1], target.backdrop[2], target.backdrop[3]];
-            self.write(&self.frame_cb, &frame)?;
+            let frame = [[2.0 / w, 2.0 / h, 0.0, target.scale], target.backdrop];
+            let mut all = [0.0f32; 16];
+            all[..8].copy_from_slice(frame.as_flattened());
+            all[8..].copy_from_slice(&light);
+            self.write(&self.frame_cb, &all)?;
 
             c.OMSetRenderTargets(Some(&[Some(target.rtv.clone())]), None);
             if target.clear {

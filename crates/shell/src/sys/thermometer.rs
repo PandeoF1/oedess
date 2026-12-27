@@ -16,14 +16,14 @@ use windows::Win32::Security::Authorization::{
 };
 use windows::Win32::Security::{GetTokenInformation, PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER, TokenUser};
 use windows::Win32::Storage::FileSystem::{CreateFileW, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING};
-use windows::Win32::System::Com::CoTaskMemFree;
+use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoTaskMemFree};
 use windows::Win32::System::IO::DeviceIoControl;
 use windows::Win32::System::Memory::*;
 use windows::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RegGetValueW};
 use windows::Win32::System::SystemInformation::{GetSystemDirectoryW, GetTickCount64};
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::Shell::*;
-use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, GetWindowThreadProcessId, PostMessageW, SW_HIDE};
+use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, GetForegroundWindow, GetWindowThreadProcessId, PostMessageW, SW_HIDE};
 use windows::core::{Error, HSTRING, PCWSTR, PWSTR, Result, w};
 
 use crate::window::WM_HEAT;
@@ -88,8 +88,15 @@ pub fn start() {
 
 /// Sets it up or takes it away. Windows asks the user; `owner` is told once it is over, whatever the answer was.
 pub fn ask(owner: isize, on: bool) {
+    let front = unsafe { GetForegroundWindow() }.0 as isize;
     std::thread::spawn(move || unsafe {
-        let _ = elevated(on);
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        // A refusal is an answer.
+        if let Err(e) = elevated(HWND(front as _), on)
+            && e.code() != ERROR_CANCELLED.to_hresult()
+        {
+            crate::log(&format!("the reader of the temperature: {e}"));
+        }
         if on && installed() {
             let _ = schtasks().args(["/run", "/tn", TASK]).status();
         }
@@ -97,13 +104,15 @@ pub fn ask(owner: isize, on: bool) {
     });
 }
 
-unsafe fn elevated(on: bool) -> Result<()> {
+/// `front`: the window the question belongs to.
+unsafe fn elevated(front: HWND, on: bool) -> Result<()> {
     unsafe {
         let exe = HSTRING::from(std::env::current_exe().map_err(|_| Error::from(E_FAIL))?.as_os_str());
         let args = HSTRING::from(if on { format!("--heat-on {}", user()?) } else { "--heat-off".into() });
         let mut i = SHELLEXECUTEINFOW {
             cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
             fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC,
+            hwnd: front,
             lpVerb: w!("runas"),
             lpFile: PCWSTR(exe.as_ptr()),
             lpParameters: PCWSTR(args.as_ptr()),

@@ -83,9 +83,30 @@ pub struct Input {
 #[derive(Default)]
 pub struct Fades {
     map: HashMap<Id, Spring>,
+    lamp: Option<(Spring, (f32, f32))>,
 }
 
 impl Fades {
+    /// The light the pointer carries: where, and how strong. It dies out where the pointer left.
+    pub fn lamp(&mut self, pointer: Option<(f32, f32)>, dt: f32, instant: bool, moving: &mut bool) -> [f32; 3] {
+        if pointer.is_none() && self.lamp.is_none() {
+            return [0.0; 3];
+        }
+        let (s, at) = self.lamp.get_or_insert((Spring::new(0.0, 0.30, 1.0), (0.0, 0.0)));
+        *at = pointer.unwrap_or(*at);
+        s.target = pointer.is_some() as u8 as f32;
+        if instant {
+            s.jump(s.target);
+        }
+        let more = s.step(dt);
+        *moving |= more;
+        let out = [at.0, at.1, s.value.clamp(0.0, 1.0)];
+        if !more && pointer.is_none() {
+            self.lamp = None;
+        }
+        out
+    }
+
     fn get(&mut self, id: Id, on: bool, dt: f32, instant: bool, moving: &mut bool) -> f32 {
         let target = on as u8 as f32;
         if !on && !self.map.contains_key(&id) {

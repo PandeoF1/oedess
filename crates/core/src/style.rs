@@ -3,6 +3,17 @@
 use crate::color::Color;
 use crate::config::{Appearance, Config, Edge, GlassMode, IconLook, Style};
 
+/// How light plays on the glass.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Light {
+    /// Caught by the rim, from the upper left.
+    Plain,
+    /// Clear glass with a thick edge that shines all around and mirrors what is next to it.
+    Clear,
+    /// Coloured like a film of oil, with veils of an aurora, and a lamp that follows the pointer.
+    Aurora,
+}
+
 /// Optical recipe of the glass. Lengths are in device-independent pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Optics {
@@ -18,6 +29,9 @@ pub struct Optics {
     pub tint: Color,
     /// Brightness of the light caught by the rim.
     pub rim: f32,
+    pub light: Light,
+    /// How far a gleam has crossed the glass, 0..=1. Nothing shows at either end.
+    pub sweep: f32,
 }
 
 /// How the menu bar sits on the screen.
@@ -102,6 +116,13 @@ impl Theme {
             Style::Onde => (26.0, 1.0, 0.25, 0.25, (0.12, 0.20), 1.0),
             Style::Cupertino => (20.0, 0.85, 0.10, 0.30, (0.18, 0.26), 0.90),
             Style::Ilots => (9.0, 0.35, 0.0, 0.85, (0.50, 0.62), 0.30),
+            Style::Cristal => (28.0, 1.0, 0.18, 0.12, (0.04, 0.16), 1.1),
+            Style::Aurore => (28.0, 1.0, 0.45, 0.25, (0.08, 0.18), 1.1),
+        };
+        let light = match c.style {
+            Style::Cristal => Light::Clear,
+            Style::Aurore => Light::Aurora,
+            _ => Light::Plain,
         };
         let optics = |tint: f32, k_tint: f32, k_bezel: f32| {
             let t = c.glass.tint.map_or(tint, |t| (t * k_tint).min(1.0));
@@ -113,6 +134,8 @@ impl Theme {
                 saturation: 1.6,
                 tint: base.alpha(if solid { 1.0 } else { t }),
                 rim: if sys.high_contrast { 0.0 } else { rim },
+                light: if sys.high_contrast || solid { Light::Plain } else { light },
+                sweep: 1.0,
             }
         };
 
@@ -120,9 +143,16 @@ impl Theme {
             Style::Onde => (50.0, 1.55, IconLook::Tile, 10.0, 9.0, 8.0),
             Style::Cupertino => (52.0, 1.5, IconLook::Tile, 8.0, 8.0, 6.0),
             Style::Ilots => (36.0, 1.0, IconLook::Mono, 8.0, 7.0, 8.0),
+            Style::Cristal => (52.0, 1.5, IconLook::Tile, 8.0, 10.0, 8.0),
+            Style::Aurore => (50.0, 1.55, IconLook::Tile, 10.0, 10.0, 9.0),
         };
+        let islands = matches!(c.style, Style::Ilots | Style::Aurore);
         let icon_size = c.dock.icon_size.unwrap_or(icon);
-        let icon_radius = if c.style == Style::Onde { 0.30 } else { 0.25 };
+        let icon_radius = match c.style {
+            Style::Onde | Style::Aurore => 0.30,
+            Style::Cristal => 0.27,
+            _ => 0.25,
+        };
 
         Self {
             dark,
@@ -153,9 +183,9 @@ impl Theme {
             dock: optics(tints.0, 1.0, 1.0),
             bar: optics(tints.0 * 1.15, 1.15, 0.6),
 
-            bar_shape: if c.style == Style::Ilots { BarShape::Islands } else { BarShape::Clear },
-            bar_height: c.bar.height.unwrap_or(if c.style == Style::Ilots { 34.0 } else { 30.0 }),
-            bar_margin: if c.style == Style::Ilots { 8.0 } else { 0.0 },
+            bar_shape: if islands { BarShape::Islands } else { BarShape::Clear },
+            bar_height: c.bar.height.unwrap_or(if islands { 34.0 } else { 30.0 }),
+            bar_margin: if islands { 8.0 } else { 0.0 },
 
             icon_size,
             magnification: c.dock.magnification.unwrap_or(mag),
@@ -167,9 +197,14 @@ impl Theme {
             // Concentric with the icons: outer radius = inner radius + padding.
             dock_radius: icon_size * icon_radius + pad + 2.0,
             icon_radius,
-            split_dock: c.style == Style::Onde,
-            indicator: if c.style == Style::Cupertino { 4.0 } else { 12.0 },
-            panel_radius: if c.style == Style::Ilots { 14.0 } else { 20.0 },
+            split_dock: matches!(c.style, Style::Onde | Style::Aurore),
+            indicator: if matches!(c.style, Style::Cupertino | Style::Cristal) { 4.0 } else { 12.0 },
+            panel_radius: match c.style {
+                Style::Ilots => 14.0,
+                Style::Cristal => 26.0,
+                Style::Aurore => 24.0,
+                _ => 20.0,
+            },
         }
     }
 }

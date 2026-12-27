@@ -3,7 +3,7 @@
 # Lives in %APPDATA%\oedess\config.toml and is applied as soon as you save it.
 # Everything is optional: this file lists the defaults. Commented keys follow the chosen style.
 
-style = "onde"              # onde | cupertino | ilots
+style = "onde"              # onde | cupertino | ilots | cristal | aurore
 appearance = "auto"         # auto | dark | light
 accent = "auto"             # auto (Windows accent) or "#rrggbb"
 language = "auto"           # auto | fr | en

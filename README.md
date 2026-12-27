@@ -13,6 +13,10 @@ sans service en arrière-plan.
 | --- | --- |
 | ![Style Cupertino avec le menu Édition ouvert](docs/cupertino.jpg) | ![Style Îlots avec le panneau mémoire](docs/ilots.jpg) |
 
+| Cristal | Aurore |
+| --- | --- |
+| ![Style Cristal avec le centre de contrôle](docs/cristal.jpg) | ![Style Aurore avec le panneau du processeur](docs/aurore.jpg) |
+
 <sub>Images produites par `oedess --preview`, avec le même moteur de rendu que l'application.</sub>
 
 ## Ce qu'il y a dedans
@@ -49,7 +53,8 @@ sans service en arrière-plan.
   à relier. Quand plusieurs jouent, les autres restent à portée de clic.
 - **Météo** : [open-meteo.com](https://open-meteo.com) reçoit le nom de la ville choisie. Sans ville, rien n'est envoyé.
 - **Gestionnaire des tâches** en verre, ouvert depuis les menus. `apps.task_manager = false` rend celui de Windows.
-- **Trois styles** : `onde` (le sien), `cupertino` (proche de macOS), `ilots` (barres flottantes façon Linux).
+- **Cinq styles** : `cristal` (verre clair aux bords épais, dans l'esprit de macOS 26), `aurore` (irisé, avec une lumière qui suit
+  la souris), `onde`, `cupertino` et `ilots` (barres flottantes façon Linux).
 - [**Réglages**](docs/settings.jpg) dans une fenêtre, ou dans un fichier TOML appliqué dès l'enregistrement, commentaires conservés.
 
 ## Fenêtres agrandies et plein écran

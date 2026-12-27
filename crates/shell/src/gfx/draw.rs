@@ -96,6 +96,9 @@ pub struct Draw<'a> {
     /// Multiplies the opacity of everything that follows.
     pub opacity: f32,
     pub offset: (f32, f32),
+    /// The light the pointer carries: where, and how strong. For glass that has an eye for it.
+    pub lamp: [f32; 3],
+    pub accent: Color,
 }
 
 impl<'a> Draw<'a> {
@@ -110,6 +113,8 @@ impl<'a> Draw<'a> {
             panes: Vec::new(),
             opacity: 1.0,
             offset: (0.0, 0.0),
+            lamp: [0.0; 3],
+            accent: Color::WHITE,
         }
     }
 
@@ -206,7 +211,8 @@ impl<'a> Draw<'a> {
             rect: self.px(g.rect),
             aux: g.second.map_or([0.0; 4], |b| self.px(b)),
             c0: o.tint.array(),
-            c1: [g.picture, g.calm, g.opacity * self.opacity, 0.0],
+            // Which light, then how far the gleam is.
+            c1: [g.picture, g.calm, g.opacity * self.opacity, o.light as u8 as f32 + o.sweep.clamp(0.0, 1.0) * 0.96],
             p: [g.radius * s, o.bezel * s, o.refraction, o.dispersion],
             q: [o.rim, o.saturation, g.reach * s, GLASS],
         };
@@ -279,6 +285,8 @@ impl<'a> Draw<'a> {
     pub fn finish(self, target: &Target, backdrop: Option<&Backdrop>) -> Result<()> {
         let of = |t: fn(&Backdrop) -> &Texture| backdrop.map(|b| t(b).srv.clone());
         let views = [of(|b| &b.sharp), of(|b| &b.soft), Some(self.atlas.srv()), self.icons.srv(), of(|b| &b.mid)];
-        self.gfx.submit(target, &self.insts, &self.runs, views)
+        let ([x, y, strength], a) = (self.lamp, self.accent);
+        let light = [x * self.scale, y * self.scale, strength, 0.0, a.r, a.g, a.b, 0.0];
+        self.gfx.submit(target, light, &self.insts, &self.runs, views)
     }
 }

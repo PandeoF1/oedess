@@ -24,7 +24,7 @@ macro_rules! choice {
 
 choice!(
     /// Overall look.
-    Style { Onde = "onde", Cupertino = "cupertino", Ilots = "ilots" }
+    Style { Onde = "onde", Cupertino = "cupertino", Ilots = "ilots", Cristal = "cristal", Aurore = "aurore" }
 );
 choice!(Appearance { Auto = "auto", Dark = "dark", Light = "light" });
 choice!(
