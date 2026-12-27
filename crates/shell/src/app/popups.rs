@@ -26,7 +26,15 @@ impl App {
         let (sw, sh) = s.size();
         // Position of the pane; the surface around it is larger by the shadow margin.
         let (w, h) = (size.0 - 2.0 * MARGIN, size.1 - 2.0 * MARGIN);
+        // It grows out of the drop in the middle of the bar, and takes its place.
+        let drop = match &anchor {
+            Anchor::Below(r) if source == Action::Panel(PanelKind::Media) && r.w > 1.0 => self.model.bar.island.and(Some(*r)),
+            _ => None,
+        };
         let (x, y, reveal) = match anchor {
+            Anchor::Below(r) if drop.is_some() => {
+                (r.center().0 - w * 0.5, self.theme.bar_margin + 2.0, Reveal::growing((r.w, self.theme.bar_height - 4.0)))
+            }
             // The pill is in the middle of the screen, and so is what hangs from it.
             Anchor::Below(r) if source == Action::Panel(PanelKind::Media) && self.cfg.bar.center.contains(&Module::Media) => {
                 (r.center().0 - w * 0.5, self.theme.bar_height + self.theme.bar_margin + 6.0, Reveal::default())
@@ -46,7 +54,7 @@ impl App {
             Anchor::Middle => ((sw - w) * 0.5, (sh - h) * 0.42, Reveal::rising()),
             Anchor::Same(x, y) => (x, y, Reveal::done()),
         };
-        let (x, y) = (x.clamp(8.0, (sw - w - 8.0).max(8.0)), y.clamp(8.0, (sh - h - 8.0).max(8.0)));
+        let (x, y) = (x.clamp(8.0, (sw - w - 8.0).max(8.0)), y.clamp(if drop.is_some() { 0.0 } else { 8.0 }, (sh - h - 8.0).max(8.0)));
         let at = [s.at.rect.left + s.px(x - MARGIN), s.at.rect.top + s.px(y - MARGIN), s.px(size.0), s.px(size.1)];
         let title = match &content {
             Content::Menu { .. } => "Menu",
@@ -72,7 +80,7 @@ impl App {
         };
         let mut surface = Surface::new(&self.p.gfx, &self.comp, title, Level::Popup, at, k)?;
         surface.exclude_from_capture(self.hidden);
-        if s.bar.as_ref().is_some_and(Surface::shown) {
+        if s.bar.as_ref().is_some_and(Surface::shown) && drop.is_none() {
             surface.let_through(s.at.rect.top + s.px(self.theme.bar_height + self.theme.bar_margin) - at[1]);
         }
         if matches!(content, Content::Panel(PanelKind::Launcher)) {
@@ -83,15 +91,64 @@ impl App {
         if matches!(content, Content::Panel(PanelKind::Calendar)) && self.model.outlook.on && self.outlook.is_none() && old {
             self.outlook_at = Some(Instant::now());
         }
-        self.popup = Some(Popup { surface, screen, content, reveal, source });
+        self.popup = Some(Popup { surface, screen, content, reveal, source, passing: self.passing });
         self.covered();
         // First frame before showing the window: it must not flash empty.
         self.frame()?;
         if let Some(p) = &mut self.popup {
-            p.surface.show(true);
+            // One that opened by itself must not take the keyboard from whoever is writing.
+            p.surface.show(!p.passing);
         }
         self.redraw_bar();
         self.redraw_dock();
+        Ok(())
+    }
+
+    /// The island opens while the pointer stays on it, and closes when it has left.
+    pub(super) fn pass(&mut self, h: isize, at: Option<(f32, f32)>) {
+        let now = Instant::now();
+        if let Some(p) = self.popup.as_ref().filter(|p| p.passing) {
+            if p.surface.hwnd.0 as isize == h {
+                let (w, h) = p.surface.size();
+                let on = at.is_some_and(|(x, y)| Rect::new(0.0, 0.0, w, h).inset(MARGIN - 6.0).contains(x, y));
+                self.pass_at = if on { None } else { self.pass_at.or(Some(now + Duration::from_millis(320))) };
+            }
+            return;
+        }
+        let bar = self.screens.iter().filter_map(|s| s.bar.as_ref()).find(|b| b.hwnd.0 as isize == h);
+        let Some(bar) = bar.filter(|_| self.cfg.bar.island_hover && self.model.bar.island.is_some() && self.popup.is_none()) else {
+            return;
+        };
+        let drop = |n: &Node| n.action == Some(Action::Panel(PanelKind::Media));
+        let on = at.is_some_and(|(x, y)| bar.nodes.iter().any(|n| drop(n) && n.rect.contains(x, y)));
+        // Long enough for those who only cross it.
+        let on = on && matches!(self.gesture, Gesture::None);
+        self.pass_at = if on { self.pass_at.or(Some(now + Duration::from_millis(200))) } else { None };
+    }
+
+    /// The pointer has stayed, or stayed away.
+    pub(super) fn passed(&mut self) -> Result<()> {
+        self.pass_at = None;
+        match &self.popup {
+            Some(p) if p.passing => {
+                if matches!(self.gesture, Gesture::Slide { .. }) {
+                    self.pass_at = Some(Instant::now() + Duration::from_millis(320));
+                } else {
+                    let ours = unsafe { GetForegroundWindow() } == p.surface.hwnd;
+                    self.close_popup(ours);
+                }
+            }
+            Some(_) => {}
+            None => {
+                self.at = self.under_pointer();
+                self.passing = true;
+                let done = self.act(Action::Panel(PanelKind::Media));
+                self.passing = false;
+                done?;
+                // Unless the pointer shows up on it.
+                self.pass_at = Some(Instant::now() + Duration::from_millis(700));
+            }
+        }
         Ok(())
     }
 

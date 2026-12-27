@@ -1,7 +1,7 @@
 //! What the views show. Filled by `sys` on a real desktop and by `preview` when rendering pictures.
 
 use oedess_core::calendar::Date;
-use oedess_core::config::{City, Module, Widget};
+use oedess_core::config::{City, Island, Module, Widget};
 use oedess_core::field::Field;
 use oedess_core::history::History;
 use oedess_core::ics::Event;
@@ -382,6 +382,8 @@ pub struct Bar {
     pub on_top: bool,
     /// It has lent us its title bar: its buttons are ours to show.
     pub merged: bool,
+    /// What the drop with the music is made of, when it is in the middle of the bar: its panel opens out of it.
+    pub island: Option<Island>,
     pub has_window: bool,
     /// Titles of the application's own menus; empty when it has none that can be read.
     pub menus: Vec<String>,

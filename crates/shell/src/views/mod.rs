@@ -36,30 +36,53 @@ use crate::ui::Ui;
 pub const MARGIN: f32 = 32.0;
 
 /// The opening motion shared by every popup: it slides a few pixels into place while fading in.
-pub struct Reveal(Spring, f32);
+pub struct Reveal(Spring, f32, Option<(f32, f32)>);
 
 impl Default for Reveal {
     fn default() -> Self {
         let mut s = Spring::new(0.0, 0.26, 0.86);
         s.target = 1.0;
-        Self(s, -12.0)
+        Self(s, -12.0, None)
     }
 }
 
 impl Reveal {
     /// Skips the motion.
     pub fn done() -> Self {
-        Self(Spring::new(1.0, 0.26, 0.86), 0.0)
+        Self(Spring::new(1.0, 0.26, 0.86), 0.0, None)
     }
 
     /// For what opens above the dock.
     pub fn rising() -> Self {
-        Self(Self::default().0, 12.0)
+        Self(Self::default().0, 12.0, None)
+    }
+
+    /// For what grows out of something of this size, at the middle of its upper edge.
+    pub fn growing(from: (f32, f32)) -> Self {
+        let mut s = Spring::new(0.0, 0.34, 0.80);
+        s.target = 1.0;
+        Self(s, 0.0, Some(from))
+    }
+
+    /// Stopped on its way.
+    pub fn held(from: (f32, f32), at: f32) -> Self {
+        Self(Spring::new(at, 0.34, 0.80), 0.0, Some(from))
+    }
+
+    /// What it grows out of, where it is now, and how far that is, a little past 1 at times.
+    pub fn grow(&mut self, ui: &mut Ui, r: Rect) -> (Rect, Rect, f32) {
+        if ui.still {
+            self.0.jump(self.0.target);
+        }
+        ui.moving |= self.0.step(ui.dt);
+        let (w, h) = self.2.unwrap_or((r.w, r.h));
+        let from = Rect::new(r.center().0 - w * 0.5, r.y, w, h);
+        (from, from.toward(&r, self.0.value.max(0.0)), self.0.value)
     }
 
     pub fn close(&mut self) {
         self.0.target = 0.0;
-        self.0.response = 0.11;
+        self.0.response = if self.2.is_some() { 0.20 } else { 0.11 };
         self.0.damping = 1.0;
     }
 
@@ -67,8 +90,8 @@ impl Reveal {
         self.0.target == 0.0 && self.0.value < 0.02
     }
 
-    /// Draws the pane and leaves `ui` offset so that the content moves with it.
-    pub fn pane(&mut self, ui: &mut Ui, r: Rect) {
+    /// Leaves `ui` offset so that what follows comes in. Says how far it has come.
+    pub fn come(&mut self, ui: &mut Ui) -> f32 {
         if ui.still {
             self.0.jump(self.0.target);
         }
@@ -76,6 +99,12 @@ impl Reveal {
         let k = self.0.value;
         ui.d.opacity = (k * 1.4).clamp(0.0, 1.0);
         ui.d.offset = (0.0, (1.0 - k) * self.1);
+        k.clamp(0.0, 1.0)
+    }
+
+    /// Draws the pane, whose content moves with it.
+    pub fn pane(&mut self, ui: &mut Ui, r: Rect) {
+        let sweep = self.come(ui);
         let t = ui.t;
         // The curved edge of a large pane would leave nothing flat to read on in a small one.
         let bezel = t.panel.bezel.min(r.w.min(r.h) * 0.14);
@@ -84,7 +113,7 @@ impl Reveal {
             second: None,
             radius: t.panel_radius,
             reach: 0.0,
-            optics: oedess_core::style::Optics { sweep: k.clamp(0.0, 1.0), bezel, ..t.panel },
+            optics: oedess_core::style::Optics { sweep, bezel, ..t.panel },
             picture: ui.picture,
             calm: 1.0,
             shadow: t.shadow,

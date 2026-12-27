@@ -1,5 +1,5 @@
 use oedess_core::color::Color;
-use oedess_core::config::Module;
+use oedess_core::config::{Island, Module};
 use oedess_core::geom::Rect;
 use oedess_core::style::BarShape;
 use oedess_core::text::{S, percent};
@@ -248,9 +248,14 @@ impl BarView<'_> {
         if let (What::Module(Module::Media), Some(p)) = (&what, m.playing.as_ref().filter(|_| self.center.contains(&Module::Media))) {
             // An exchange: each cover goes to where the other one was.
             let k = super::player::swapped(ui, m);
-            let home = island(ui, r, p, m.pulse, touch, k);
+            // Its panel has taken its place.
+            if m.bar.island.is_some() && self.open.as_ref() == Some(&action) {
+                return;
+            }
+            let look = m.bar.island.unwrap_or_default();
+            let home = island(ui, r, p, m.pulse, touch, k, look);
             if let Some((d, other)) = drop {
-                let there = other_player(ui, d, other);
+                let there = other_player(ui, d, other, look);
                 let left = m.swap.as_ref().is_some_and(|s| s.left == other.track.source);
                 token(
                     ui,
@@ -368,37 +373,56 @@ fn token(ui: &mut Ui, r: Rect, radius: f32, p: &Playing) {
 }
 
 /// Another player, in a drop of its own: a click exchanges them. Returns the place of its cover.
-fn other_player(ui: &mut Ui, r: Rect, p: &Playing) -> Rect {
+fn other_player(ui: &mut Ui, r: Rect, p: &Playing, look: Island) -> Rect {
     let d = r.w.min(r.h - 4.0);
     let (cx, cy) = r.center();
     let disc = Rect::new(cx - d * 0.5, cy - d * 0.5, d, d);
     let nid = id("other-player");
     let label = format!("{}, {}", p.track.title, p.track.artist);
     let touch = ui.button(nid, r, &label, Action::ShowPlayer(p.track.source.clone()));
-    ui.d.fill(disc, d * 0.5, Color::hex(0x050507));
-    ui.wash(disc, d * 0.5, touch, Color::WHITE);
+    let ink = drop_of(ui, disc, look, p);
+    ui.wash(disc, d * 0.5, touch, ink);
     ui.focus_ring(nid, disc, d * 0.5);
     disc.inset(if p.cover.is_some() { 4.0 } else { 6.0 })
 }
 
-/// What is playing, in the middle of the bar: a black drop, whatever the wallpaper. Returns the place of its cover.
-fn island(ui: &mut Ui, r: Rect, p: &Playing, pulse: Option<[f32; 3]>, touch: Touch, k: f32) -> Rect {
+/// The drop itself. Returns the colour of what is written on it.
+fn drop_of(ui: &mut Ui, r: Rect, look: Island, p: &Playing) -> Color {
+    let t = ui.t;
+    match (look, p.cover) {
+        (Island::Glass, _) => {
+            ui.d.glass(GlassSpec {
+                rect: r,
+                second: None,
+                radius: r.h * 0.5,
+                reach: 0.0,
+                optics: t.bar,
+                picture: ui.picture,
+                calm: 1.0,
+                shadow: t.shadow * 0.4,
+                opacity: 1.0,
+            });
+            return t.text.alpha(1.0);
+        }
+        (Island::Cover, Some(id)) => ui.d.ground(id, r, r.h * 0.5, true),
+        _ => ui.d.fill(r, r.h * 0.5, Color::BLACK),
+    }
+    Color::WHITE
+}
+
+/// What is playing, in the middle of the bar. Returns the place of its cover.
+fn island(ui: &mut Ui, r: Rect, p: &Playing, pulse: Option<[f32; 3]>, touch: Touch, k: f32, look: Island) -> Rect {
     let r = r.inset_xy(0.0, 2.0);
-    ui.d.fill(r, r.h * 0.5, Color::hex(0x050507));
-    ui.wash(r, r.h * 0.5, touch, Color::WHITE);
-    let ink = Color::WHITE.alpha(if p.track.playing { 1.0 } else { 0.62 });
+    let ink = drop_of(ui, r, look, p);
+    ui.wash(r, r.h * 0.5, touch, ink);
+    let ink = ink.alpha(if p.track.playing { 1.0 } else { 0.62 });
     let s = r.h - 8.0;
     let c = Rect::new(r.x + 8.0, r.y + 4.0, s, s);
-    let bars = Rect::new(r.right() - 31.0, r.y, 20.0, r.h);
+    let bars = Rect::new(r.right() - 31.0, r.y + 6.0, 20.0, r.h - 12.0);
     let line = Rect::new(c.right() + 8.0, r.y, bars.x - c.right() - 16.0, r.h);
     ui.d.text(&p.track.title, BODY_MEDIUM, line, Align::Center, ink.alpha(ink.a * k * k));
-    // The latest sound in the middle, on its way to the sides.
-    let accent = ui.t.accent.mix(Color::WHITE, 0.25);
-    let heights = pulse.map_or([0.45, 0.8, 1.0, 0.6, 0.85], |[a, b, c]| [c * 0.8, b * 0.9, a, b * 0.9, c * 0.8]);
-    for (i, h) in heights.into_iter().enumerate() {
-        let h = if p.track.playing { 3.0 + 11.0 * h.clamp(0.0, 1.0) } else { 3.0 };
-        ui.d.fill(Rect::new(bars.x + i as f32 * 4.35, r.y + (r.h - h) * 0.5, 2.6, h), 1.3, accent.alpha(ink.a));
-    }
+    let c1 = if look == Island::Glass { ink } else { super::player::vivid(p, ui.t.accent).alpha(ink.a) };
+    super::player::waves(ui, bars, p, pulse, c1);
     c
 }
 

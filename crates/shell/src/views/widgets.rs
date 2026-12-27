@@ -6,7 +6,7 @@ use oedess_core::color::Color;
 use oedess_core::config::Widget;
 use oedess_core::geom::Rect;
 use oedess_core::style::Optics;
-use oedess_core::text::{S, gigabytes, rate};
+use oedess_core::text::{Lang, S, bytes, gigabytes, rate};
 
 use super::calendar::capital;
 use super::panel::gauge;
@@ -77,6 +77,7 @@ pub fn draw(ui: &mut Ui, r: Rect, w: Widget, m: &Model) {
         Widget::Weather => weather(ui, r, radius, m),
         Widget::Sun => sun(ui, r, radius, m),
         Widget::Media => player::card(ui, r, radius, m),
+        Widget::Memory => memory(ui, r, radius, m),
         Widget::Date => {}
     }
 }
@@ -268,6 +269,43 @@ fn system(ui: &mut Ui, a: Rect, m: &Model) {
         ui.d.text(unit, CAPTION, Rect::new(x + w + 1.0, a.y + 90.0, uw + 2.0, 18.0), Align::Left, t.text_dim);
         ui.d.text(name, CAPTION, Rect::new(cell.x, a.y + 112.0, step, 16.0), Align::Center, t.text_dim);
     }
+}
+
+/// As full as the memory is. The surface is still until the pointer comes by.
+fn memory(ui: &mut Ui, r: Rect, radius: f32, m: &Model) {
+    let (t, l, s) = (ui.t, ui.lang, &m.stats);
+    let v = s.mem.last().clamp(0.0, 1.0);
+    let title = S::Memory.get(l);
+    let of = if l == Lang::Fr { "sur" } else { "of" };
+    let used = format!("{} {of} {}", bytes(s.mem_used, l), bytes(s.mem_total, l));
+    let nid = id("widget-memory");
+    let touch = ui.button(nid, r, &format!("{title} {:.0} %, {used}", v * 100.0), Action::Panel(PanelKind::Memory));
+    let worry = ((v - 0.80) / 0.12).clamp(0.0, 1.0);
+    let c = t.accent.mix(Color::hex(0xff5a3c), worry);
+    // Never so full that it could not move, nor so empty that it could not be seen.
+    let level = r.h * (1.0 - v.clamp(0.07, 0.94));
+    let (swell, phase) = (2.0 + 5.0 * touch.hover, 0.30 + 0.75 * touch.hover);
+    let inside = r.inset(1.0);
+    let deep = c.mix(Color::BLACK, 0.35);
+    ui.d.liquid(inside, radius - 1.0, (level - 3.0, swell * 0.8, 0.45 - phase), c.mix(Color::WHITE, 0.35).alpha(0.55), c.alpha(0.0));
+    ui.d.liquid(inside, radius - 1.0, (level, swell, phase), c.alpha(0.92), deep.alpha(0.92));
+    let a = r.inset(PAD);
+    // On the glass, or already on the liquid.
+    let ink = |y: f32, on_glass: Color| if y > r.y + level { Color::WHITE } else { on_glass };
+    ui.d.text(title, STRONG, Rect::new(a.x, a.y - 3.0, a.w, 20.0), Align::Left, ink(a.y + 7.0, t.text));
+    let value = format!("{:.0}", v * 100.0);
+    let w = ui.d.text(&value, DEGREES, Rect::new(a.x - 2.0, a.y + 13.0, a.w, 56.0), Align::Left, ink(a.y + 41.0, t.text));
+    ui.d.text(
+        "%",
+        TextStyle::new(24.0, Weight::Regular),
+        Rect::new(a.x + w, a.y + 24.0, 40.0, 40.0),
+        Align::Left,
+        ink(a.y + 41.0, t.text_dim),
+    );
+    // The surface never crosses this line: with next to nothing in the vessel, it is written above.
+    let y = if r.y + level > a.bottom() - 24.0 { r.y + level - 28.0 } else { a.bottom() - 15.0 };
+    ui.d.text(&used, BODY_MEDIUM, Rect::new(a.x, y, a.w, 18.0), Align::Left, ink(y + 9.0, t.text));
+    ui.focus_ring(nid, r, radius);
 }
 
 fn disks(ui: &mut Ui, a: Rect, m: &Model) {

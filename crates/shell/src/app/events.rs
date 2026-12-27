@@ -49,6 +49,7 @@ impl App {
         match e {
             Event::Move(h, x, y) => self.pointer_moved(h, x, y)?,
             Event::Leave(h) => {
+                self.pass(h, None);
                 if let Some(s) = self.surface(h) {
                     s.input.pointer = None;
                     s.dirty = true;
@@ -218,6 +219,7 @@ impl App {
         s.input.keyboard = false;
         s.dirty = true;
         let hovered = s.nodes.iter().find(|n| n.rect.contains(at.0, at.1)).and_then(|n| n.action.clone());
+        self.pass(h, Some(at));
 
         let gesture = match self.gesture {
             Gesture::Click { surface, right: false, at, id } if surface == h => Some((at, id)),

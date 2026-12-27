@@ -236,6 +236,34 @@ impl<'a> Draw<'a> {
         self.push(Pass::Ui, i);
     }
 
+    /// A picture out of focus that fills `r`, for text of the theme to be written on.
+    pub fn ground(&mut self, id: IconId, r: Rect, radius: f32, dark: bool) {
+        let Some(info) = self.icons.info(id) else { return };
+        let i = Inst {
+            rect: self.px(r),
+            aux: info.crop,
+            c0: Color::WHITE.fade(self.opacity).array(),
+            p: [radius * self.scale, 0.0, if dark { 1.0 } else { -1.0 }, 0.0],
+            q: [id.0 as f32, 0.0, 0.0, ICON],
+            ..Default::default()
+        };
+        self.push(Pass::Ui, i);
+    }
+
+    /// A liquid in a vessel. `level`: how far its surface is below the edge; `swell`: how high its wave is; `phase`: where it is.
+    pub fn liquid(&mut self, r: Rect, radius: f32, (level, swell, phase): (f32, f32, f32), top: Color, bottom: Color) {
+        let s = self.scale;
+        let i = Inst {
+            rect: self.px(r),
+            c0: top.fade(self.opacity).array(),
+            c1: bottom.fade(self.opacity).array(),
+            p: [radius * s, level.max(0.5) * s, swell * s, phase],
+            q: [0.0, 0.0, 0.0, FILL],
+            ..Default::default()
+        };
+        self.push(Pass::Ui, i);
+    }
+
     pub fn measure(&mut self, text: &str, style: TextStyle, max: f32) -> f32 {
         if text.is_empty() {
             return 0.0;

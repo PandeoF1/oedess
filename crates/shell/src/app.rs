@@ -16,7 +16,9 @@ use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
 use oedess_core::calendar::Date;
-use oedess_core::config::{self, City, Config, DeskIcons, Edge, GlassMode, Module, Motion, Screens, Visibility, Widget};
+use oedess_core::config::{
+    self, Appearance, City, Config, DeskIcons, Edge, GlassMode, Island, Module, Motion, Screens, Visibility, Widget,
+};
 use oedess_core::field::{Field, Go};
 use oedess_core::geom::Rect;
 use oedess_core::ics;
@@ -100,6 +102,8 @@ struct Popup {
     reveal: Reveal,
     /// The action that opened it; doing it again closes it.
     source: Action,
+    /// Opened by the pointer that stayed there: it closes when the pointer leaves.
+    passing: bool,
 }
 
 #[derive(Clone, PartialEq)]
@@ -164,6 +168,8 @@ pub struct App {
     cfg_src: String,
     sys: System,
     theme: Theme,
+    /// The same in the dark, for what is black whatever the theme.
+    night: Theme,
     lang: Lang,
     text_scale: f32,
 
@@ -306,6 +312,9 @@ pub struct App {
     recents_at: Option<Instant>,
     /// When Explorer, started again, can be told about the icons it has missed.
     icons_at: Option<Instant>,
+    /// See `pass`.
+    pass_at: Option<Instant>,
+    passing: bool,
     /// When we last asked for the title bar of a window, and how many times in a row it did not last.
     captions: HashMap<isize, (Instant, u8)>,
     save_at: Option<Instant>,
@@ -417,6 +426,7 @@ impl App {
             cfg,
             cfg_src,
             sys,
+            night: theme.clone(),
             theme,
             lang,
             text_scale,
@@ -513,6 +523,8 @@ impl App {
             recents: std::fs::read_to_string(popups::recents_file()).map(|t| recent::read(&t)).unwrap_or_default(),
             recents_at: None,
             icons_at: None,
+            pass_at: None,
+            passing: false,
             save_at: None,
             trim_at: Some(now + Duration::from_secs(3)),
             quit: false,
@@ -669,6 +681,7 @@ impl App {
             self.save_at,
             self.recents_at,
             self.icons_at,
+            self.pass_at,
             self.trim_at,
             self.strips_at,
             self.switching.as_ref().and_then(Switching::next),
@@ -775,6 +788,9 @@ impl App {
                     self.fit_popup()?;
                 }
             }
+        }
+        if due(self.pass_at) {
+            self.passed()?;
         }
         if due(self.icons_at) {
             self.icons_at = None;
@@ -977,6 +993,10 @@ impl App {
             let (reveal, content) = (&mut p.reveal, &p.content);
             let on = &self.screens[p.screen];
             let picture = on.live_picture.as_ref().filter(|_| p.surface.live).or(on.wallpaper.as_deref());
+            // Black, or the cover: white is written on both.
+            let dark =
+                matches!(content, Content::Panel(PanelKind::Media)) && matches!(model.bar.island, Some(Island::Black | Island::Cover));
+            let theme = if dark { &self.night } else { theme };
             p.surface.paint(&mut self.p, on.at.rect, env(theme, lang, pace, picture), |ui| match content {
                 Content::Menu { entries, armed } => menu::draw(ui, reveal, size, entries, *armed),
                 Content::Panel(kind) => panel::draw(ui, reveal, size, *kind, model),
@@ -1087,6 +1107,8 @@ impl App {
     /// Brings every surface and service in line with the configuration. Safe to call at any time.
     fn configure(&mut self, wallpaper: bool) -> Result<()> {
         self.theme = Theme::resolve(&self.cfg, &self.sys);
+        self.night = Theme::resolve(&Config { appearance: Appearance::Dark, ..self.cfg.clone() }, &self.sys);
+        self.model.bar.island = self.cfg.bar.center.contains(&Module::Media).then_some(self.cfg.bar.island);
         self.lang = Lang::pick(&self.cfg.language, &look::language());
         if suite::language() != self.lang {
             suite::speak(self.lang);
@@ -1676,6 +1698,9 @@ impl App {
             self.redraw_bar();
         }
         self.model.pulse = Some(new);
+        if self.panel() == Some(PanelKind::Media) && self.model.bar.island.is_some() {
+            self.redraw_popup();
+        }
     }
 
     fn weather_came(&mut self) {
@@ -1729,7 +1754,7 @@ impl App {
         self.redraw_bar();
         self.screens.iter_mut().for_each(Screen::redraw_widgets);
         // Players come and go: the list of the others with them.
-        if self.panel() == Some(PanelKind::Media) { self.fit_popup() } else { Ok(()) }
+        if matches!(self.panel(), Some(PanelKind::Media | PanelKind::Control)) { self.fit_popup() } else { Ok(()) }
     }
 
     /// Reads the list of windows again and derives the dock and the menu bar from it.
@@ -2229,7 +2254,7 @@ impl App {
         let shown = |m| [&self.cfg.bar.left, &self.cfg.bar.center, &self.cfg.bar.right].iter().any(|l| l.contains(&m));
         let detail = matches!(self.panel(), Some(PanelKind::Cpu | PanelKind::Memory | PanelKind::Gpu));
         let bar = shown(Module::Cpu) || shown(Module::Memory) || shown(Module::Gpu);
-        let card = self.widget(Widget::System) || self.widget(Widget::Network);
+        let card = [Widget::System, Widget::Network, Widget::Memory].iter().any(|w| self.widget(*w));
         detail
             || self.tasks.is_some()
             || self.screens.iter().any(|s| bar && s.bar.is_some() && !s.fullscreen || card && s.widgets.is_some() && !s.widgets_covered)
@@ -2281,7 +2306,7 @@ impl App {
         }
         self.redraw_bar();
         self.read_traffic();
-        if self.widget(Widget::System) || self.widget(Widget::Network) {
+        if [Widget::System, Widget::Network, Widget::Memory].iter().any(|w| self.widget(*w)) {
             self.screens.iter_mut().for_each(Screen::redraw_widgets);
         }
     }

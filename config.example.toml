@@ -47,6 +47,8 @@ screens = "all"             # all | primary
 ultrawide = "edges"         # edges | center: on screens wider than 2:1, gather the bar above the middle
 app_menus = true            # real menus of the applications that have some, instead of the usual shortcuts
 solid = true                # hide the wallpaper behind the bar while a maximised window touches it
+island = "black"            # black | glass | cover: the drop with the music, in the middle of the bar, and what it opens into
+island_hover = true         # it opens under the pointer, without a click
 merge_titles = false        # maximised windows lose their title bar, and their buttons move next to the name in the bar
 # height = 30               # 22..48
 date = "ddd d MMM"          # Windows date pattern, empty to hide
@@ -76,7 +78,7 @@ city = ""                   # asked to open-meteo.com; nothing leaves this compu
 
 [widgets]
 enabled = false             # cards on the desktop of the main screen, below every window
-# weather | world-clocks | music | calendar | sun | clock | network | system | disks | date | dial
+# weather | world-clocks | music | calendar | sun | clock | network | system | disks | date | dial | memory
 items = ["weather", "world-clocks", "music", "calendar", "sun", "clock", "network", "system"]
 # paris | london | new-york | montreal | los-angeles | mexico | sao-paulo | casablanca | cairo | istanbul | moscow | dubai
 # mumbai | bangkok | beijing | seoul | tokyo | sydney | auckland | reunion. Four of them fit.

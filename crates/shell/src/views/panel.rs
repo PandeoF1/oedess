@@ -55,6 +55,7 @@ pub fn size(kind: PanelKind, m: &Model) -> (f32, f32) {
             let heat = if m.stats.card.is_some_and(|c| c.heat.is_some()) { GAP + HEAT } else { 0.0 };
             (W, hero + heat + GAP + facts(m, Lang::En).len() as f32 * FACT + 16.0)
         }
+        PanelKind::Media if m.bar.island.is_some() => (player::ISLAND, player::island_height(m) - 2.0 * PAD),
         PanelKind::Media => (W, player::height(m)),
         PanelKind::Pads => {
             let rows = if m.bar.pads.is_empty() { 32.0 } else { m.bar.pads.iter().map(pad_row).sum() };
@@ -82,7 +83,18 @@ pub fn size(kind: PanelKind, m: &Model) -> (f32, f32) {
 
 pub fn draw(ui: &mut Ui, reveal: &mut Reveal, size: (f32, f32), kind: PanelKind, m: &Model) {
     let pane = Rect::new(MARGIN, MARGIN, size.0 - 2.0 * MARGIN, size.1 - 2.0 * MARGIN);
+    if let (PanelKind::Media, Some(look), Some(p)) = (kind, m.bar.island, &m.playing) {
+        return player::island(ui, reveal, pane, look, p, m);
+    }
+    if kind == PanelKind::Control {
+        // Many small panes rather than a large one.
+        let sweep = reveal.come(ui);
+        return control::draw(ui, pane, m, sweep);
+    }
     reveal.pane(ui, pane);
+    if let (PanelKind::Media, Some(p)) = (kind, &m.playing) {
+        player::ground(ui, pane, ui.t.panel_radius, p);
+    }
     let area = pane.inset(PAD);
     match kind {
         PanelKind::Cpu => cpu(ui, area, m),
@@ -93,7 +105,7 @@ pub fn draw(ui: &mut Ui, reveal: &mut Reveal, size: (f32, f32), kind: PanelKind,
         PanelKind::Media => player::draw(ui, area, m),
         PanelKind::Volume => volume(ui, area, m),
         PanelKind::Tray => tray(ui, area, m),
-        PanelKind::Control => control::draw(ui, area, m),
+        PanelKind::Control => {}
         PanelKind::Calendar => calendar::draw(ui, area, m),
         PanelKind::Network => network::draw(ui, area, m),
         PanelKind::Battery => network::battery(ui, area, m),
