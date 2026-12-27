@@ -204,7 +204,11 @@ impl Screen {
         let hide = self.fullscreen && !self.called;
         for s in self.bar.iter_mut().chain(&mut self.dock) {
             match (hide, s.shown()) {
-                (true, true) => s.hide(),
+                (true, true) => {
+                    // Hidden from under the pointer, it is not told that the pointer has left.
+                    s.input = Default::default();
+                    s.hide();
+                }
                 (false, false) => {
                     s.dirty = true;
                     s.show(false);

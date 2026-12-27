@@ -49,6 +49,8 @@ public static class Win {
     [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint c);
     public static void Topmost(IntPtr h) { SetWindowPos(h, new IntPtr(-1), 0, 0, 0, 0, 3); }
     public static bool Above(IntPtr a, IntPtr b) { for (IntPtr h = GetWindow(a, 2); h != IntPtr.Zero; h = GetWindow(h, 2)) if (h == b) return true; return false; }
+    // PowerShell cannot pass a null string.
+    public static IntPtr Named(string title) { return FindWindowEx(IntPtr.Zero, IntPtr.Zero, null, title); }
     public static IntPtr Ours(string title) { return FindWindowEx(IntPtr.Zero, IntPtr.Zero, "oedess", title); }
     // Height of what the dock keeps for itself: two pixels when it is out of sight.
     public static int Catches(IntPtr h) { RECT r; return GetWindowRgnBox(h, out r) == 0 ? -1 : r.B - r.T; }
@@ -318,27 +320,28 @@ Check 'and stays once there is room' ([Win]::Catches($dock) -gt 40)
 # A game
 $game = @'
 Add-Type -AssemblyName System.Windows.Forms
-$f = New-Object Windows.Forms.Form -Property @{ Text = 'Game - Level 1'; Width = 800; Height = 500; BackColor = 'DarkGreen' }
+$f = New-Object Windows.Forms.Form -Property @{ Text = 'Game - Level 1'; Width = 800; Height = 500; Left = 1000; Top = 300; StartPosition = 'Manual'; BackColor = 'DarkGreen' }
 $f.Add_Shown({ $f.Activate() })
 [void]$f.ShowDialog()
 '@
 $g = Start-Process powershell.exe -PassThru -WindowStyle Minimized -ArgumentList '-NoProfile', '-EncodedCommand', ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($game)))
 $h = [IntPtr]::Zero
-for ($i = 0; $i -lt 60 -and $h -eq [IntPtr]::Zero; $i++) { Start-Sleep -Milliseconds 250; $h = [Win]::FindWindowEx([IntPtr]::Zero, [IntPtr]::Zero, $null, 'Game - Level 1') }
-[void][Win]::SetForegroundWindow($h); Start-Sleep 1
+for ($i = 0; $i -lt 60 -and $h -eq [IntPtr]::Zero; $i++) { Start-Sleep -Milliseconds 250; $h = [Win]::Named('Game - Level 1') }
+Check 'the game has started' ($h -ne [IntPtr]::Zero)
 [void][Win]::ShowWindow($h, 9); Start-Sleep 1 # it starts minimised, like the console it comes from
 # Some games claim to be above everything, like us.
-[void][Win]::SetForegroundWindow($notepad.MainWindowHandle); Start-Sleep -Milliseconds 500
-[Win]::Topmost($h); [void][Win]::SetForegroundWindow($h); Start-Sleep -Milliseconds 700
+Click 1890 900 # the desktop
+[Win]::Topmost($h); Click 1400 600
+Shot '23-on-top'
 Check 'the bar and the dock stay above a window that wants to be on top' ([Win]::Above($dock, $h) -and [Win]::Above($bar, $h))
 $ms = [Win]::Cover($h, $bar, 1920, 1080)
 Write-Host ("the bar is gone {0:N0} ms after the game went full screen" -f $ms)
 Check 'full screen hides the bar at once' ($ms -lt 60)
 Start-Sleep 1
 Check 'and the dock' (-not [Win]::IsWindowVisible($dock))
-Shot '23-game'
+Shot '24-game'
 [Win]::Tap(0x5B); Start-Sleep -Milliseconds 1500
-Shot '24-over-the-game'
+Shot '25-over-the-game'
 Check 'the Windows key brings everything over the game' ([Win]::IsWindowVisible($bar) -and [Win]::IsWindowVisible($dock) -and (Surfaces '^(Launcher|Lanceur)$').Count -eq 1)
 [Win]::Tap(0x5B); Start-Sleep 2
 Check 'and sends it away' (-not [Win]::IsWindowVisible($bar) -and -not [Win]::IsWindowVisible($dock))
@@ -390,8 +393,12 @@ Shot 'explorer-restarted'
 Start-Process $Exe -ArgumentList '--quit' -Wait
 [void]$p.WaitForExit(5000)
 $env:OEDESS_SCREENS = '0,0,960,1080,1;960,0,1920,1080,1.25'
+# The icon of Notepad crashes whoever reads it: the others must come all the same, and its window gives its own.
+$env:OEDESS_FAULT = 'notepad'
 Start-Oedess
 $env:OEDESS_SCREENS = $null
+$env:OEDESS_FAULT = $null
+Shot '26-icons-after-a-crash'
 [void][Win]::SetCursorPos(480, 500)
 $bars = Surfaces 'Menu Bar|Barre des menus'
 $docks = Surfaces '^Dock$'

@@ -409,6 +409,10 @@ fn icon(target: &str) -> Result<Vec<u8>> {
 const E_PENDING: HRESULT = HRESULT(0x8000000Au32 as i32);
 
 fn from_shell(target: &str) -> Result<Vec<u8>> {
+    // For tests: an extension of the shell that takes the process down when it meets this file.
+    if std::env::var("OEDESS_FAULT").is_ok_and(|f| target.to_lowercase().contains(&f)) {
+        std::process::abort();
+    }
     let at = |f: &IShellItemImageFactory, side: i32, flags| unsafe {
         let mut tries = 0;
         let bmp = loop {
