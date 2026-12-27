@@ -608,7 +608,12 @@ impl App {
             return Ok(());
         }
         let shift = unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;
+        let media = self.panel() == Some(PanelKind::Media) && self.popup.as_ref().is_some_and(|p| p.surface.hwnd.0 as isize == h);
         let Some(s) = self.surface(h) else { return Ok(()) };
+        // As in any player, unless the keyboard has gone to a button.
+        if media && VIRTUAL_KEY(vk) == VK_SPACE && !(s.input.keyboard && s.input.focus.is_some()) {
+            return self.act(Action::Media(MediaOp::Toggle));
+        }
         let usable: Vec<Node> = s.nodes.iter().filter(|n| n.action.is_some() || n.range.is_some()).cloned().collect();
         let at = s.input.focus.and_then(|f| usable.iter().position(|n| n.id == f));
         let mut go = |step: isize| {
