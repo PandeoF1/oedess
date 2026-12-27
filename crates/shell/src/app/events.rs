@@ -116,7 +116,7 @@ impl App {
         }
         let Some(s) = self.surface(h) else { return Ok(()) };
         let at = (x as f32 / s.scale, y as f32 / s.scale);
-        s.input.pointer = Some(at);
+        let entered = s.input.pointer.replace(at).is_none();
         s.input.keyboard = false;
         s.dirty = true;
         let hovered = s.nodes.iter().find(|n| n.rect.contains(at.0, at.1)).and_then(|n| n.action.clone());
@@ -126,6 +126,9 @@ impl App {
             _ => None,
         };
         if let Some(s) = self.screens.iter_mut().find(|s| s.holds(h)) {
+            if entered && self.popup.is_none() {
+                s.to_front();
+            }
             s.hide_at = None;
         }
         if let Some(Screen { dock: Some(s), dock_view: v, .. }) = self.dock_of(h) {
@@ -510,6 +513,10 @@ impl App {
                     EVENT_SYSTEM_FOREGROUND => {
                         if let Some(t) = &self.tray {
                             t.raise();
+                        }
+                        // Before a menu of ours, which must stay in front of them.
+                        if self.popup.is_none() {
+                            self.screens.iter().for_each(Screen::to_front);
                         }
                         self.refresh_at = Some(Instant::now());
                     }

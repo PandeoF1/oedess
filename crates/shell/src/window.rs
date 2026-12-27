@@ -363,7 +363,7 @@ impl Surface {
         }
     }
 
-    /// Puts a desktop surface under every window, or above everything while the desktop itself is being shown.
+    /// Puts a surface above everything, others that claim to be there included, or under every window.
     pub fn raise(&self, on: bool) {
         let after = if on { HWND_TOPMOST } else { HWND_BOTTOM };
         let _ = unsafe { SetWindowPos(self.hwnd, Some(after), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) };

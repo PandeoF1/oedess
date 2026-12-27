@@ -208,6 +208,7 @@ impl Screen {
                 (false, false) => {
                     s.dirty = true;
                     s.show(false);
+                    s.raise(true);
                 }
                 _ => {}
             }
@@ -231,6 +232,11 @@ impl Screen {
 
     pub fn stop_live(&mut self) {
         (self.live, self.live_picture, self.live_waiting) = (None, None, None);
+    }
+
+    /// Games and players may also claim to be above everything. Windows then puts the last one that moved in front.
+    pub fn to_front(&self) {
+        self.bar.iter().chain(&self.dock).filter(|s| s.shown()).for_each(|s| s.raise(true));
     }
 
     /// Is this window our bar or our dock?

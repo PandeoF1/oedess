@@ -46,6 +46,9 @@ public static class Win {
     [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int w, int t, uint f);
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+    [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint c);
+    public static void Topmost(IntPtr h) { SetWindowPos(h, new IntPtr(-1), 0, 0, 0, 0, 3); }
+    public static bool Above(IntPtr a, IntPtr b) { for (IntPtr h = GetWindow(a, 2); h != IntPtr.Zero; h = GetWindow(h, 2)) if (h == b) return true; return false; }
     public static IntPtr Ours(string title) { return FindWindowEx(IntPtr.Zero, IntPtr.Zero, "oedess", title); }
     // Height of what the dock keeps for itself: two pixels when it is out of sight.
     public static int Catches(IntPtr h) { RECT r; return GetWindowRgnBox(h, out r) == 0 ? -1 : r.B - r.T; }
@@ -323,6 +326,11 @@ $g = Start-Process powershell.exe -PassThru -WindowStyle Minimized -ArgumentList
 $h = [IntPtr]::Zero
 for ($i = 0; $i -lt 60 -and $h -eq [IntPtr]::Zero; $i++) { Start-Sleep -Milliseconds 250; $h = [Win]::FindWindowEx([IntPtr]::Zero, [IntPtr]::Zero, $null, 'Game - Level 1') }
 [void][Win]::SetForegroundWindow($h); Start-Sleep 1
+[void][Win]::ShowWindow($h, 9); Start-Sleep 1 # it starts minimised, like the console it comes from
+# Some games claim to be above everything, like us.
+[void][Win]::SetForegroundWindow($notepad.MainWindowHandle); Start-Sleep -Milliseconds 500
+[Win]::Topmost($h); [void][Win]::SetForegroundWindow($h); Start-Sleep -Milliseconds 700
+Check 'the bar and the dock stay above a window that wants to be on top' ([Win]::Above($dock, $h) -and [Win]::Above($bar, $h))
 $ms = [Win]::Cover($h, $bar, 1920, 1080)
 Write-Host ("the bar is gone {0:N0} ms after the game went full screen" -f $ms)
 Check 'full screen hides the bar at once' ($ms -lt 60)
