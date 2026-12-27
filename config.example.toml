@@ -98,5 +98,5 @@ files = true                # folders opened from here, and Win+E, in Œdess Fil
 shell = ""                  # command to start; empty: PowerShell 7 if it is there, or the one of Windows
 font = ""                   # empty: Cascadia Mono
 size = 13.0
-opacity = 0.55              # 0: as clear as the other panels, 1: plain
+opacity = 0.35              # 0: as clear as the other panels, 1: plain
 scrollback = 5000           # lines that are remembered

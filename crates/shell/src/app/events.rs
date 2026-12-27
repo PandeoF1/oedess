@@ -735,13 +735,15 @@ impl App {
                 }
                 if let Some(b) = s.live_waiting.take() {
                     s.live_picture = Some(b);
-                    self.covered();
                 }
-                let s = &self.screens[i];
                 if let Some(b) = &s.live_picture {
                     for a in &s.live_areas {
                         b.blur(&self.p.gfx, self.theme.dock.frost, s.share(a))?;
                     }
+                }
+                if s.live.as_ref().is_some_and(crate::live::Live::served) && s.live_seen != s.live_areas {
+                    s.live_seen = s.live_areas.clone();
+                    self.covered();
                 }
                 self.surfaces().filter(|s| s.live).for_each(|s| s.dirty = true);
             }

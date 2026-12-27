@@ -30,6 +30,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{HSTRING, Result, w};
 
 use crate::access::Request;
+use crate::behind::{self, Behind, WM_BEHIND};
 use crate::gfx::Backdrop;
 use crate::model::{Action, Do};
 use crate::paint::Painter;
@@ -57,7 +58,9 @@ const LAZY: Duration = Duration::from_millis(16);
 const QUICK: Duration = Duration::from_millis(6);
 
 /// The glass bends what is far and blurred: a quarter of the picture is plenty.
-const SHRINK: u32 = 4;
+const SHRINK: u32 = 2;
+/// The windows behind are looked at no more often than this: a film has fewer pictures.
+const BEHIND: Duration = Duration::from_millis(32);
 
 struct Wall {
     monitor: isize,
@@ -120,6 +123,14 @@ struct Win {
     swallow: bool,
     title: String,
     closing: bool,
+    /// It may show what is behind.
+    clear: bool,
+    /// The windows behind, when the glass shows them itself. Else Windows blurs them, or the wallpaper stands in.
+    behind: Option<Behind>,
+    /// When to list them again, and when to take their pictures.
+    look_at: Option<Instant>,
+    take_at: Option<Instant>,
+    taken: Instant,
 }
 
 impl Win {
@@ -166,6 +177,8 @@ pub struct Suite {
     /// Terminals that write without a pause, and when to read them next.
     floods: Vec<(usize, Instant)>,
     game: bool,
+    /// The windows behind cannot be captured here.
+    blind: bool,
     shells: Vec<Shell>,
     places: Vec<Place>,
     cut: Vec<String>,
@@ -193,10 +206,19 @@ fn turn() {
 
 thread_local! {
     static ANOTHER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static STACK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 unsafe extern "system" fn another(_: HWINEVENTHOOK, _: u32, _: HWND, _: i32, _: i32, _: u32, _: u32) {
     ANOTHER.set(true);
+    STACK.set(true);
+}
+
+/// The windows on the desktop are no longer the same ones, or not in the same order.
+unsafe extern "system" fn stacked(_: HWINEVENTHOOK, _: u32, h: HWND, object: i32, child: i32, _: u32, _: u32) {
+    if object == 0 && child == 0 && unsafe { GetAncestor(h, GA_ROOT) } == h {
+        STACK.set(true);
+    }
 }
 
 /// Whether the window in front has a whole screen for itself, and is not there to show a film.
@@ -311,6 +333,7 @@ impl Suite {
             front_at: None,
             floods: Vec::new(),
             game: false,
+            blind: false,
             shells: Vec::new(),
             places: Vec::new(),
             cut: Vec::new(),
@@ -324,6 +347,14 @@ impl Suite {
         unsafe {
             let e = EVENT_SYSTEM_FOREGROUND;
             SetWinEventHook(e, e, None, Some(another), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+            for (from, to) in [
+                (EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZEEND),
+                (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND),
+                (EVENT_OBJECT_SHOW, EVENT_OBJECT_HIDE),
+                (EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED),
+            ] {
+                SetWinEventHook(from, to, None, Some(stacked), 0, 0, WINEVENT_OUTOFCONTEXT);
+            }
         }
         Ok(me)
     }
@@ -332,7 +363,9 @@ impl Suite {
     fn settle(&mut self) -> Result<()> {
         let frost = std::mem::replace(&mut self.theme, Theme::resolve(&self.cfg, &self.sys)).panel.frost;
         if frost != self.theme.panel.frost {
-            self.walls.clear();
+            for b in self.walls.iter().filter_map(|w| w.picture.as_ref()) {
+                b.blur(&self.p.gfx, self.theme.panel.frost, Rect::new(0.0, 0.0, 1.0, 1.0))?;
+            }
         }
         self.lang = Lang::pick(&self.cfg.language, &look::language());
         self.still = match self.cfg.motion.mode {
@@ -343,7 +376,11 @@ impl Suite {
         self.set_font()?;
         for w in &mut self.wins {
             (w.s.dirty, w.s.stale) = (true, true);
+            if let Some(b) = &mut w.behind {
+                b.again();
+            }
         }
+        (0..self.wins.len()).for_each(|i| self.glaze(i));
         Ok(())
     }
 
@@ -368,8 +405,6 @@ impl Suite {
             self.shells.clear();
         }
         (self.cfg, self.sys) = (cfg, sys);
-        // The blur of the picture depends on the style.
-        self.walls.clear();
         if let Err(e) = self.settle() {
             crate::log(&format!("windows: {e}"));
         }
@@ -423,9 +458,15 @@ impl Suite {
             swallow: false,
             title: String::new(),
             closing: false,
+            clear: false,
+            behind: None,
+            look_at: None,
+            take_at: None,
+            taken: now,
         });
         let i = self.wins.len() - 1;
         self.new_tab(i, folder, None);
+        self.glaze(i);
         // The first frame is there when the window appears.
         self.draw(i)?;
         self.wins[i].s.show(true);
@@ -648,10 +689,25 @@ impl Suite {
                     crate::log(&format!("windows: {e}"));
                 }
             }
+            WM_BEHIND => {
+                let now = Instant::now();
+                if let Some(w) = self.wins.iter_mut().find(|w| w.id() as usize == wp && w.behind.is_some()) {
+                    if lp == 0 {
+                        w.take_at.get_or_insert(now.max(w.taken + BEHIND));
+                    } else {
+                        w.look_at = Some(now + Duration::from_millis(50));
+                    }
+                }
+            }
             WM_PTY if lp == 0 && self.flooded(wp) => {}
             WM_PTY => self.heard(wp, lp != 0),
             WM_READ => self.answers(),
             WM_LOADED => self.loaded(),
+            WM_SETTINGCHANGE if wp as u32 == SPI_SETDESKWALLPAPER.0 => {
+                self.walls.clear();
+                self.wins.iter_mut().for_each(|w| (w.s.dirty, w.s.stale) = (true, true));
+                (0..self.wins.len()).for_each(|i| self.look(i));
+            }
             WM_RELOAD | WM_SETTINGCHANGE | WM_DWMCOLORIZATIONCOLORCHANGED => {
                 // They come in bursts.
                 self.reload_at = Some(Instant::now() + Duration::from_millis(250));
@@ -722,11 +778,83 @@ impl Suite {
         let saving = unsafe { GetSystemPowerStatus(&mut power) }.is_ok() && power.SystemStatusFlag == 1;
         let small = self.p.gfx.memory < 1 << 30;
         let plain = self.p.gfx.software || saving || self.game || self.cfg.glass.mode == GlassMode::Solid || self.theme.panel.tint.a >= 1.0;
+        let clear = (self.wins[i].front || !small) && !self.wins[i].zoomed && !plain;
+        let see = clear && !self.wins[i].hidden && !self.blind && self.cfg.glass.mode == GlassMode::Live;
         let w = &mut self.wins[i];
-        let target = if (w.front || !small) && !w.zoomed && !plain { 0.0 } else { 1.0 };
+        w.clear = clear;
+        if !see {
+            (w.behind, w.look_at, w.take_at) = (None, None, None);
+        } else {
+            if w.behind.is_none() {
+                match Behind::new(&self.p.gfx, self.host, w.id() as usize) {
+                    Ok(b) => w.behind = Some(b),
+                    Err(e) => crate::log(&format!("the windows behind: {e}")),
+                }
+            }
+            w.look_at.get_or_insert(Instant::now() + Duration::from_millis(16));
+        }
+        self.shine(i);
+    }
+
+    /// Takes the pictures of the windows behind if they are all there, whatever Windows can do meanwhile, or the wallpaper.
+    fn shine(&mut self, i: usize) {
+        let seen = self.wins[i].behind.as_ref().is_some_and(|b| b.ready() && b.area.right > b.area.left);
+        let w = &mut self.wins[i];
+        let clear = w.clear;
+        let target = if clear && !seen { 0.0 } else { 1.0 };
         if w.s.picture.target != target {
             w.s.picture.target = target;
             w.s.dirty = true;
+        }
+    }
+
+    /// The part of the desktop that shows through a window, as far as its glass reaches past its edges.
+    fn seen(&self, i: usize) -> (RECT, u32) {
+        let s = &self.wins[i].s;
+        let (r, m) = (s.screen_rect(), monitor_info(unsafe { MonitorFromWindow(s.hwnd, MONITOR_DEFAULTTONEAREST) }).rcMonitor);
+        let far = (100.0 * s.scale) as i32;
+        let area = RECT {
+            left: (r.left - far).max(m.left).min(r.left),
+            top: (r.top - far).max(m.top).min(r.top),
+            right: (r.right + far).min(m.right).max(r.right),
+            bottom: (r.bottom + far).min(m.bottom).max(r.bottom),
+        };
+        (area, (m.right - m.left).min(m.bottom - m.top) as u32)
+    }
+
+    /// Lists the windows behind this one.
+    fn look(&mut self, i: usize) {
+        let area = self.seen(i).0;
+        let own = self.wins[i].s.screen_rect();
+        let w = &mut self.wins[i];
+        let Some(b) = &mut w.behind else { return };
+        if let Err(e) = b.look(w.s.hwnd, own, area) {
+            crate::log(&format!("the windows behind cannot be seen, Windows blurs instead: {e}"));
+            self.blind = true;
+            return (0..self.wins.len()).for_each(|i| self.glaze(i));
+        }
+        self.take(i);
+    }
+
+    /// Takes the latest pictures of the windows behind this one, and draws it again if they are others.
+    fn take(&mut self, i: usize) {
+        let (area, short) = self.seen(i);
+        let open = self.wins[i].behind.as_ref().is_some_and(|b| b.open);
+        let wall = open.then(|| self.wall(i));
+        let Self { p, wins, walls, theme, .. } = self;
+        let w = &mut wins[i];
+        w.taken = Instant::now();
+        let Some(b) = w.behind.as_mut().filter(|b| !b.resting) else { return };
+        let wall = wall.map(|n| (walls[n].picture.as_ref(), walls[n].rect));
+        // Without the wallpaper there would be a hole where it belongs.
+        let whole = b.ready() && wall.is_none_or(|w| w.0.is_some());
+        if b.take(&p.gfx) && whole {
+            let wall = wall.and_then(|w| Some((w.0?, w.1)));
+            if let Err(e) = b.compose(&p.gfx, wall, area, short, theme.panel.frost) {
+                crate::log(&format!("the windows behind: {e}"));
+            }
+            (w.s.dirty, w.s.stale) = (true, true);
+            self.shine(i);
         }
     }
 
@@ -753,7 +881,13 @@ impl Suite {
                     for w in self.walls.iter_mut().filter(|w| screens.contains(&w.monitor)) {
                         w.picture = Backdrop::from_image(&self.p.gfx, &image, frost).ok();
                     }
-                    self.wins.iter_mut().for_each(|w| (w.s.dirty, w.s.stale) = (true, true));
+                    for w in &mut self.wins {
+                        (w.s.dirty, w.s.stale) = (true, true);
+                        if let Some(b) = &mut w.behind {
+                            b.again();
+                            w.take_at = Some(Instant::now());
+                        }
+                    }
                 }
                 Done::Icon { key, px } => {
                     let icon = self.p.icons.insert(&self.p.gfx, &px).ok();
@@ -1007,13 +1141,8 @@ impl Suite {
     fn sleep(&self) -> (u32, Vec<HANDLE>) {
         let now = Instant::now();
         let frames = self.wins.iter().filter(|w| w.s.dirty && !w.hidden).map(|w| w.not_before.unwrap_or(now));
-        let next = frames
-            .chain(self.rest_at)
-            .chain(self.reload_at)
-            .chain(self.front_at)
-            .chain(self.floods.iter().map(|f| f.1))
-            .chain(self.next_reading())
-            .min();
+        let next = frames.chain(self.rest_at).chain(self.reload_at).chain(self.front_at).chain(self.floods.iter().map(|f| f.1));
+        let next = next.chain(self.wins.iter().flat_map(|w| w.look_at.into_iter().chain(w.take_at))).chain(self.next_reading()).min();
         let ms = next.map_or(INFINITE, |t| (t.saturating_duration_since(now).as_micros() as u32).div_ceil(1000));
         // Windows waits for 63 things at most, and for its own messages.
         (ms, self.watched().take(60).collect())
@@ -1028,6 +1157,21 @@ impl Suite {
         while let Some(n) = self.floods.iter().position(|f| f.1 <= now) {
             let (id, _) = self.floods.swap_remove(n);
             self.heard(id, false);
+        }
+        let (moved, stacked) = (behind::moved(), STACK.take());
+        for w in self.wins.iter_mut().filter(|w| w.behind.is_some() && (moved || stacked)) {
+            // Several windows may come or go at once.
+            let soon = now + if moved { Duration::ZERO } else { Duration::from_millis(60) };
+            w.look_at = Some(w.look_at.map_or(soon, |t| t.min(soon)));
+        }
+        for i in 0..self.wins.len() {
+            if self.wins[i].look_at.is_some_and(|t| t <= now) {
+                (self.wins[i].look_at, self.wins[i].take_at) = (None, None);
+                self.look(i);
+            } else if self.wins[i].take_at.is_some_and(|t| t <= now) {
+                self.wins[i].take_at = None;
+                self.take(i);
+            }
         }
         if ANOTHER.take() {
             // Games take the screen a moment after they have come to the front.
@@ -1103,8 +1247,10 @@ impl Suite {
         self.icons = Icons::default();
         self.walls.clear();
         for w in &mut self.wins {
+            w.behind = None;
             w.s.revive(&self.p.gfx)?;
         }
+        (0..self.wins.len()).for_each(|i| self.glaze(i));
         self.set_font()
     }
 
@@ -1112,22 +1258,29 @@ impl Suite {
         // Only when it shows: most windows live and die without ever needing it.
         let wall = (self.wins[i].s.picture.target > 0.0).then(|| self.wall(i));
         self.want_icons(i);
+        let (area, short) = self.seen(i);
         let now = Instant::now();
         let Self { p, wins, walls, theme, lang, cfg, icons, places, cut, cell, still, .. } = self;
         let w = &mut wins[i];
         let known = wall.map(|n| &walls[n]);
-        let env = SurfaceEnv {
-            backdrop: known.and_then(|w| w.picture.as_ref()),
-            theme,
-            lang: *lang,
-            dt: now.duration_since(w.last).as_secs_f32().min(1.0 / 50.0),
-            still: *still,
-        };
-        let screen = known.map_or(w.s.screen_rect(), |w| w.rect);
+        let body = w.body();
+        let mut screen = known.map_or(w.s.screen_rect(), |w| w.rect);
+        let mut backdrop = known.and_then(|w| w.picture.as_ref());
+        if w.s.picture.target > 0.0
+            && let Some(b) = w.behind.as_mut().filter(|b| b.picture.is_some())
+        {
+            // It may have moved since.
+            let wall = known.and_then(|w| Some((w.picture.as_ref()?, w.rect)));
+            if !b.open || wall.is_some() {
+                b.compose(&p.gfx, wall, area, short, theme.panel.frost)?;
+            }
+            (screen, backdrop) = (b.area, b.picture.as_ref());
+        }
+        let env = SurfaceEnv { backdrop, theme, lang: *lang, dt: now.duration_since(w.last).as_secs_f32().min(1.0 / 50.0), still: *still };
         w.last = now;
         let size = w.s.size();
         let kind = w.tabs.kind();
-        let veil = if kind == Kind::Terminal { cfg.terminal.opacity } else { 0.42 };
+        let veil = if kind == Kind::Terminal { cfg.terminal.opacity } else { 0.25 };
         let home = S::Computer.get(*lang);
         let names: Vec<String> = match &w.tabs {
             Tabs::Terminal(v) => v.iter().map(|s| s.title().to_owned()).collect(),
@@ -1142,7 +1295,6 @@ impl Suite {
             front: w.front,
         };
         let (zoomed, at, front) = (w.zoomed, w.at, w.front);
-        let body = w.body();
         let lines = w.clip.trim_end().lines().count().to_string();
         let (tabs, pop, doubt) = (&mut w.tabs, &w.pop, w.doubt);
         if let Tabs::Files(v) = tabs

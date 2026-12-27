@@ -22,6 +22,8 @@ pub struct Backdrop {
     pub mid: Texture,
     pub soft: Texture,
     scratch: Texture,
+    /// Short side of the whole monitor, in pixels of `soft`: what the width of the blur is a share of.
+    short: f32,
     /// Luminance of the picture on a coarse grid, to pick a text colour that can be read on it.
     lum: Vec<f32>,
 }
@@ -47,12 +49,29 @@ impl Backdrop {
         Self::around(gfx, gfx.shared(w, h)?, lum)
     }
 
+    /// Room for a part of what a monitor shows, as sharp as it is there. `short`: the short side of that monitor.
+    pub fn part(gfx: &Gfx, w: u32, h: u32, short: u32) -> Result<Self> {
+        Self::reduced(gfx, gfx.texture(w, h, None, true)?, Vec::new(), short)
+    }
+
     fn around(gfx: &Gfx, sharp: Texture, lum: Vec<f32>) -> Result<Self> {
+        let short = sharp.w.min(sharp.h);
+        Self::reduced(gfx, sharp, lum, short)
+    }
+
+    fn reduced(gfx: &Gfx, sharp: Texture, lum: Vec<f32>, short: u32) -> Result<Self> {
         let small = |lines: u32| {
-            let k = (sharp.w.min(sharp.h) / lines).max(1);
+            let k = (short / lines).max(1);
             gfx.texture((sharp.w / k).max(1), (sharp.h / k).max(1), None, true)
         };
-        Ok(Self { mid: small(MID)?, soft: small(SOFT)?, scratch: small(SOFT)?, sharp, lum })
+        Ok(Self {
+            mid: small(MID)?,
+            soft: small(SOFT)?,
+            scratch: small(SOFT)?,
+            short: short as f32 / (short / SOFT).max(1) as f32,
+            sharp,
+            lum,
+        })
     }
 
     /// Room for a picture of `below` with something laid over it.
@@ -71,7 +90,7 @@ impl Backdrop {
     pub fn blur(&self, gfx: &Gfx, frost: f32, area: Rect) -> Result<()> {
         // From 1.8 to 6 % of the monitor's short side: about 19 to 65 px on a 1080p screen. This is what lies behind text: any
         // less, and the lines of a document underneath stay lines. Clearer glass looks at the sharper pictures instead.
-        let sigma = (0.018 + 0.042 * (frost * 2.0 - 1.0).clamp(0.0, 1.0)) * self.soft.w.min(self.soft.h) as f32;
+        let sigma = (0.018 + 0.042 * (frost * 2.0 - 1.0).clamp(0.0, 1.0)) * self.short;
         let margin = 3.0 * sigma / self.soft.w as f32;
         let wide = area.inset_xy(-margin, -margin * self.soft.w as f32 / self.soft.h as f32);
         gfx.shrink(&self.sharp, &self.mid, wide)?;

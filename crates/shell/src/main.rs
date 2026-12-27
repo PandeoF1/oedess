@@ -10,6 +10,8 @@ mod access;
 #[cfg(windows)]
 mod app;
 #[cfg(windows)]
+mod behind;
+#[cfg(windows)]
 mod gfx;
 #[cfg(windows)]
 mod live;

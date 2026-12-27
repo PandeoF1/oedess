@@ -275,7 +275,26 @@ impl Gfx {
         self.pass(src, dst, [0.0, 0.0, 0.0, -1.0], area, blend)
     }
 
+    /// All of `src` over the part `at` of `dst`, in pixels: left, top, width, height. It may go past the edges.
+    pub fn put(&self, src: &Texture, dst: &Texture, at: [f32; 4], blend: bool) -> Result<()> {
+        self.pass_at(src, dst, [0.0, 0.0, 0.0, -1.0], Rect::new(0.0, 0.0, 1.0, 1.0), blend, at)
+    }
+
+    /// Lets shaders read a texture that somebody else has made.
+    pub fn view(&self, tex: ID3D11Texture2D) -> Result<Texture> {
+        unsafe {
+            let (mut srv, mut desc) = (None, D3D11_TEXTURE2D_DESC::default());
+            tex.GetDesc(&mut desc);
+            self.device.CreateShaderResourceView(&tex, None, Some(&mut srv))?;
+            Ok(Texture { tex, srv: srv.unwrap(), rtv: None, w: desc.Width, h: desc.Height })
+        }
+    }
+
     fn pass(&self, src: &Texture, dst: &Texture, how: [f32; 4], area: Rect, blend: bool) -> Result<()> {
+        self.pass_at(src, dst, how, area, blend, [0.0, 0.0, dst.w as f32, dst.h as f32])
+    }
+
+    fn pass_at(&self, src: &Texture, dst: &Texture, how: [f32; 4], area: Rect, blend: bool, at: [f32; 4]) -> Result<()> {
         use windows::Win32::Foundation::RECT;
         unsafe {
             let c = &self.ctx;
@@ -283,7 +302,14 @@ impl Gfx {
             let (w, h) = (dst.w as f32, dst.h as f32);
             c.PSSetShaderResources(0, Some(&[None]));
             c.OMSetRenderTargets(Some(std::slice::from_ref(&dst.rtv)), None);
-            c.RSSetViewports(Some(&[D3D11_VIEWPORT { TopLeftX: 0.0, TopLeftY: 0.0, Width: w, Height: h, MinDepth: 0.0, MaxDepth: 1.0 }]));
+            c.RSSetViewports(Some(&[D3D11_VIEWPORT {
+                TopLeftX: at[0],
+                TopLeftY: at[1],
+                Width: at[2],
+                Height: at[3],
+                MinDepth: 0.0,
+                MaxDepth: 1.0,
+            }]));
             c.RSSetState(&self.raster_scissor);
             c.RSSetScissorRects(Some(&[RECT {
                 left: (area.x * w).floor().max(0.0) as i32,

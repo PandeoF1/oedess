@@ -228,10 +228,16 @@ float4 ps_glass(Varying i) : SV_Target
     // The edge is a quarter of a circle in cross-section: flat in the middle, vertical at the rim. A ray entering it is
     // pulled towards the centre, more and more as the surface steepens.
     float bezel = max(min(i.p.y, min(i.rect.z, i.rect.w) * 0.5), 0.5);
-    float t = saturate(1 + d / bezel);
+    // A curved edge wider than the corner is round would fold along the diagonal: what bends light has rounder corners than what
+    // one sees.
+    float2 m = n;
+    float e = d;
+    if (bezel > i.p.x)
+        e = bodies(i.px, i.rect, i.aux, bezel, i.q.z, m);
+    float t = saturate(1 + e / bezel);
     float bend = lerp(1 - sqrt(saturate(1 - t * t)), t * t * t, 0.3);
     // Past 1 the edge, already wider, bends little more.
-    float2 pull = -n * bend * bezel * (min(i.p.z, 1) + 0.25 * max(i.p.z - 1, 0)) * 1.5;
+    float2 pull = -m * bend * bezel * (min(i.p.z, 1) + 0.25 * max(i.p.z - 1, 0)) * 1.5;
     // All of the slab magnifies too, though a long one no more than a short one.
     float2 lens = (i.rect.xy + i.rect.zw * 0.5 - i.px) * 0.045 * i.p.z * i.p.z;
     pull += i.aux.z > 0 ? 0 : lens / (1 + length(lens) / (56 * g_view.w));
@@ -277,7 +283,7 @@ float4 ps_glass(Varying i) : SV_Target
         // A thick edge also mirrors what lies next to it.
         [branch] if (kind > 0)
         {
-            float2 beside = i.px + n * (bezel * 0.9 - 2 * d);
+            float2 beside = i.px + m * (bezel * 0.9 - 2 * min(e, 0));
             float3 mirrored = t_mid.SampleLevel(s_linear, beside * g_backdrop.zw + g_backdrop.xy, 0).rgb;
             c = lerp(c, mirrored, 0.42 * smoothstep(0.62, 1, t));
         }

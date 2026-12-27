@@ -344,7 +344,7 @@ pub struct Terminal {
 
 impl Default for Terminal {
     fn default() -> Self {
-        Self { shell: String::new(), font: String::new(), size: 13.0, opacity: 0.55, scrollback: 5000 }
+        Self { shell: String::new(), font: String::new(), size: 13.0, opacity: 0.35, scrollback: 5000 }
     }
 }
 
@@ -481,7 +481,7 @@ impl Config {
         clamp(&mut c.bar.height, 22.0, 48.0);
         let within = |v: f32, lo: f32, hi: f32, or: f32| if v.is_finite() { v.clamp(lo, hi) } else { or };
         c.terminal.size = within(c.terminal.size, 7.0, 40.0, 13.0);
-        c.terminal.opacity = within(c.terminal.opacity, 0.0, 1.0, 0.55);
+        c.terminal.opacity = within(c.terminal.opacity, 0.0, 1.0, 0.35);
         c.terminal.scrollback = c.terminal.scrollback.min(100_000);
         c.motion.speed = if c.motion.speed.is_finite() { c.motion.speed.clamp(0.25, 4.0) } else { 1.0 };
         c.monitor.interval = if c.monitor.interval.is_finite() { c.monitor.interval.clamp(0.5, 60.0) } else { 3.0 };

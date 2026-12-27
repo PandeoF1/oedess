@@ -1852,7 +1852,12 @@ impl App {
         // While a screenshot is taken the picture stands still, and new glass makes do with the blur of the system.
         let shot = self.shot_until.is_some();
         // The rectangle to watch, if a window is behind this glass and the live picture is worth having.
-        let judge = |s: &mut Surface, r: RECT, ready: bool, reach: f32| {
+        // `seen`: what the picture holds. Elsewhere it is black, or a memory: glass that has just appeared lets Windows blur
+        // until it is in the picture. Glass that moves keeps looking at what there is.
+        let judge = |s: &mut Surface, r: RECT, (seen, at): (&[RECT], RECT), reach: f32| {
+            let inside =
+                RECT { left: r.left.max(at.left), top: r.top.max(at.top), right: r.right.min(at.right), bottom: r.bottom.min(at.bottom) };
+            let ready = !seen.is_empty() && (s.live || seen.iter().any(|a| contains(a, &inside)));
             let behind = rects.iter().any(|w| overlap(w, &r)) || windows.iter().any(|(h, w)| *h != s.hwnd && overlap(w, &r));
             let live = behind && ready && (!shot || s.live);
             let target = if blur && behind && !live { 0.0 } else { 1.0 };
@@ -1870,7 +1875,8 @@ impl App {
         let islands = self.theme.bar_shape == BarShape::Islands;
         let mut areas: Vec<Vec<RECT>> = Vec::new();
         for s in &mut self.screens {
-            let ready = s.live_picture.is_some();
+            let held = if s.live_picture.is_some() { s.live_seen.clone() } else { Vec::new() };
+            let ready = (&held[..], s.at.rect);
             let mut mine = Vec::new();
             if let Some(b) = &mut s.bar {
                 let r = judge(b, inner(b), ready, 40.0);
@@ -1899,7 +1905,9 @@ impl App {
         for s in windows.chain(self.popup.iter_mut().chain(&mut self.closing).map(|p| &mut p.surface)) {
             let on = home(&self.screens, &s.screen_rect());
             // As far as the blur reaches: beyond, an old picture would show through.
-            areas[on].extend(judge(s, inner(s), self.screens[on].live_picture.is_some(), 100.0));
+            let there = &self.screens[on];
+            let held = if there.live_picture.is_some() { &there.live_seen[..] } else { &[] };
+            areas[on].extend(judge(s, inner(s), (held, there.at.rect), 100.0));
         }
         if !may_live {
             self.screens.iter_mut().for_each(Screen::stop_live);
@@ -1932,11 +1940,21 @@ impl App {
                 right: r.right.min(at.right),
                 bottom: r.bottom.min(at.bottom),
             };
-            s.live_areas = areas.into_iter().map(cut).filter(|r| r.left < r.right && r.top < r.bottom).collect();
+            let areas: Vec<RECT> = areas.into_iter().map(cut).filter(|r| r.left < r.right && r.top < r.bottom).collect();
+            if areas != s.live_areas
+                && let Some(b) = &s.live_picture
+            {
+                // Glass on the move: what it comes to has been copied with the rest, but not blurred.
+                for a in &areas {
+                    let _ = b.blur(&self.p.gfx, self.theme.dock.frost, s.share(a));
+                }
+            }
+            s.live_areas = areas;
             if s.live_areas.is_empty() {
                 // What it holds is out of date from now on.
                 if let Some(b) = s.live_picture.take() {
                     s.live_waiting = Some(b);
+                    s.live_seen.clear();
                     s.fixtures().for_each(|s| s.live = false);
                 }
                 if s.live.is_some() && s.live_idle.is_none() {

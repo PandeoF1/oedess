@@ -9,7 +9,7 @@
 //! Our own windows must stay out of the picture, or the glass would refract itself. That is why they are excluded from
 //! every capture meanwhile. `App::photograph` steps aside when a screenshot is being taken.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -35,6 +35,9 @@ struct Shared {
     /// Rung when they change, and to stop.
     bell: Condvar,
     fresh: AtomicBool,
+    /// How many times the regions have changed, and what that was when the latest picture was taken.
+    asked: AtomicU32,
+    served: AtomicU32,
     stop: AtomicBool,
     /// A change was announced and not handled yet.
     pending: AtomicBool,
@@ -99,9 +102,15 @@ impl Live {
         let mut r = self.0.regions.lock().unwrap();
         if *r != regions {
             *r = regions.to_vec();
+            self.0.asked.fetch_add(1, Ordering::AcqRel);
             self.0.fresh.store(true, Ordering::Release);
             self.0.bell.notify_all();
         }
+    }
+
+    /// Whether the picture holds all the regions asked for. Before that, there is nothing where the new ones are.
+    pub fn served(&self) -> bool {
+        self.0.served.load(Ordering::Acquire) == self.0.asked.load(Ordering::Acquire)
     }
 
     /// Call when a `WM_LIVE` message has been dealt with.
@@ -204,12 +213,18 @@ unsafe fn duplicate(r: &Remote, shared: &Shared, window: (isize, usize)) -> Resu
                 }
                 Err(e) => return Err(e),
             }
-            // 0 means that only the pointer moved.
-            if info.LastPresentTime != 0 || first {
+            // 0 means that only the pointer moved. The picture that comes with it is still the one of the desktop, and there may be
+            // a new place to look at.
+            if info.LastPresentTime != 0 || first || shared.fresh.load(Ordering::Acquire) {
                 let desk: ID3D11Texture2D = res.as_ref().unwrap().cast()?;
                 let mut size = D3D11_TEXTURE2D_DESC::default();
                 desk.GetDesc(&mut size);
-                let moved = shared.fresh.swap(false, Ordering::AcqRel).then(|| shared.regions.lock().unwrap().clone());
+                let moved = shared.fresh.swap(false, Ordering::AcqRel).then(|| {
+                    let r = shared.regions.lock().unwrap();
+                    (r.clone(), shared.asked.load(Ordering::Acquire))
+                });
+                let revision = moved.as_ref().map(|m| m.1);
+                let moved = moved.map(|m| m.0);
                 if moved.as_ref().is_some_and(|m| m.is_empty()) {
                     return Ok(());
                 }
@@ -224,6 +239,9 @@ unsafe fn duplicate(r: &Remote, shared: &Shared, window: (isize, usize)) -> Resu
                         p.changed(r, &desk)?;
                     }
                     r.finish();
+                    if let Some(n) = revision {
+                        shared.served.store(n, Ordering::Release);
+                    }
                     first = false;
                     notify(pending, window);
                 } else if let Some(dirty) = dirty(&dup, &info, &mut rects) {

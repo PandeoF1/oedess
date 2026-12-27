@@ -70,7 +70,7 @@ pub fn ground(ui: &mut Ui, size: (f32, f32), zoomed: bool, veil: f32) {
         // As the system cuts the corners.
         radius: if zoomed { 0.0 } else { 8.0 },
         reach: 0.0,
-        optics: Optics { tint: tint.alpha(a), bezel: t.panel.bezel.min(18.0), ..t.panel },
+        optics: Optics { tint: tint.alpha(a), bezel: t.panel.bezel * 0.65, ..t.panel },
         picture: ui.picture,
         calm: 1.0,
         shadow: 0.0,

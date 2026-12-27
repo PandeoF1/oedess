@@ -111,6 +111,8 @@ pub struct Screen {
     pub live_waiting: Option<Backdrop>,
     /// Places it is watching, in pixels of the desktop.
     pub live_areas: Vec<RECT>,
+    /// Those that `live_picture` really holds.
+    pub live_seen: Vec<RECT>,
     /// Since when it has had nothing to do.
     pub live_idle: Option<Instant>,
     /// It does not work here: do not try again before something changes.
@@ -148,6 +150,7 @@ impl Screen {
             live_picture: None,
             live_waiting: None,
             live_areas: Vec::new(),
+            live_seen: Vec::new(),
             live_idle: None,
             live_failed: false,
             fullscreen: false,
@@ -290,6 +293,7 @@ impl Screen {
     pub fn stop_live(&mut self) {
         (self.live, self.live_picture, self.live_waiting, self.live_idle) = (None, None, None, None);
         self.live_areas.clear();
+        self.live_seen.clear();
         self.fixtures().for_each(|s| s.live = false);
     }
 
