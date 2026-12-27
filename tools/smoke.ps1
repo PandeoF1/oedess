@@ -82,6 +82,32 @@ public static class Win {
         while (IsWindowVisible(bar) && c.ElapsedMilliseconds < 3000) System.Threading.Thread.Sleep(1);
         return c.Elapsed.TotalMilliseconds;
     }
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+    public static IntPtr Settings() {
+        IntPtr h = IntPtr.Zero;
+        while ((h = FindWindowEx(IntPtr.Zero, h, "oedess", null)) != IntPtr.Zero) {
+            var s = new StringBuilder(80); GetWindowText(h, s, 80);
+            if (IsWindowVisible(h) && (s.ToString().EndsWith("Settings") || s.ToString().EndsWith("glages"))) return h;
+        }
+        return IntPtr.Zero;
+    }
+    [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr h);
+    [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr h, IntPtr dc);
+    [DllImport("gdi32.dll")] static extern uint GetPixel(IntPtr dc, int x, int y);
+    public static void Put(IntPtr h, int x, int y) { SetWindowPos(h, IntPtr.Zero, x, y, 0, 0, 0x15); }
+    // Moves a window down as fast as a hand does, and says how blue it was at worst, that far from its corner.
+    public static int Drop(IntPtr h, int x, int y, int by, int dx, int dy) {
+        IntPtr dc = GetDC(IntPtr.Zero); int worst = -255, step = 0;
+        var c = System.Diagnostics.Stopwatch.StartNew();
+        while (c.ElapsedMilliseconds < 900) {
+            if (step < 5) { step++; Put(h, x, y + by * step / 5); }
+            uint p = GetPixel(dc, x + dx, y + by * step / 5 + dy);
+            worst = Math.Max(worst, (int)(p >> 16 & 255) - (int)(p & 255));
+            System.Threading.Thread.Sleep(8);
+        }
+        ReleaseDC(IntPtr.Zero, dc);
+        return worst;
+    }
     public static string WorkArea() { var r = new RECT(); SystemParametersInfo(0x30, 0, ref r, 0); return r.L + "," + r.T + "," + r.R + "," + r.B; }
 }
 '@
@@ -541,6 +567,36 @@ if (Want 'live') {
     Check 'it rests for good' ($cpu -lt 1)
     Get-Process SnippingTool, ScreenClippingHost -ErrorAction SilentlyContinue | Stop-Process -Force
     [void][Win]::ShowWindow($notepad.MainWindowHandle, 9)
+    # Our own windows look at those behind them one by one. When another one comes into view, they must not show the bare wallpaper
+    # until its picture is there.
+    $blue = "$Out\blue.png"
+    $b = New-Object System.Drawing.Bitmap 64, 36
+    $g = [System.Drawing.Graphics]::FromImage($b); $g.Clear([System.Drawing.Color]::Blue); $g.Dispose(); $b.Save($blue); $b.Dispose()
+    [void][Win]::SystemParametersInfo(20, 0, $blue, 3)
+    [void][Win]::ShowWindow($notepad.MainWindowHandle, 6)
+    $grey = Start-Process powershell -PassThru -WindowStyle Hidden -ArgumentList '-NoProfile', '-Command', @"
+Add-Type -AssemblyName System.Windows.Forms
+foreach (`$r in @(200, 0, 1400, 850), @(200, 850, 1400, 230)) {
+    `$f = New-Object Windows.Forms.Form -Property @{ FormBorderStyle = 'None'; StartPosition = 'Manual'; Text = 'Grey'; BackColor = [Drawing.Color]::FromArgb(60, 60, 60) }
+    `$f.Bounds = New-Object Drawing.Rectangle `$r; `$f.Show()
+}
+[Windows.Forms.Application]::Run()
+"@
+    [void](Until 10 { [Win]::Named('Grey') -ne [IntPtr]::Zero }); Start-Sleep 2
+    Start-Process $Exe -Wait
+    [void](Until 5 { [Win]::Settings() -ne [IntPtr]::Zero }); Start-Sleep 2
+    $h = [Win]::Settings()
+    [Win]::Put($h, 500, -30); Start-Sleep 1
+    $rest = [Win]::Drop($h, 500, -30, 0, 90, 640)
+    $worst = 0
+    foreach ($n in 1..5) { [Win]::Put($h, 500, -30); Start-Sleep -Milliseconds 900; $worst = [math]::Max($worst, [Win]::Drop($h, 500, -30, 270, 90, 640)) }
+    Shot '27-dropped'
+    Write-Host "        blue at rest: $rest, while it moves: $worst"
+    Check 'a window that moves fast never shows the bare wallpaper' ($h -ne [IntPtr]::Zero -and $rest -lt 40 -and $worst -lt 40)
+    Send '{ESC}'
+    Stop-Process -Id $grey.Id -Force
+    [void][Win]::SystemParametersInfo(20, 0, "$Out\preview-wallpaper.png", 3)
+    [void][Win]::ShowWindow($notepad.MainWindowHandle, 9); Start-Sleep 1
     # Without anything to say, there is no log at all.
     $log = "$env:LOCALAPPDATA\oedess\oedess.log"
     Check 'glass was never unavailable' (-not (Test-Path $log) -or -not (Select-String -Path $log -Pattern 'live glass unavailable' -Quiet))
