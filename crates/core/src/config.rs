@@ -87,6 +87,10 @@ choice!(
     Screens { All = "all", Primary = "primary" }
 );
 choice!(
+    /// On which monitor something shows for a moment.
+    Place { Primary = "primary", Pointer = "pointer" }
+);
+choice!(
     /// Where the menu bar puts its ends on a very wide screen.
     Wide {
         /// In the corners.
@@ -433,6 +437,7 @@ pub struct Apps {
     pub task_manager: bool,
     /// The list of windows of Alt+Tab.
     pub switcher: bool,
+    pub switcher_screen: Place,
     /// A right click on the title bar of any window.
     pub title_menu: bool,
     /// The folders opened from here, and Win+E.
@@ -476,7 +481,7 @@ impl Default for Plugins {
 
 impl Default for Apps {
     fn default() -> Self {
-        Self { task_manager: true, switcher: true, title_menu: true, files: true }
+        Self { task_manager: true, switcher: true, switcher_screen: Place::Primary, title_menu: true, files: true }
     }
 }
 

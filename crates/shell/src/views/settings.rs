@@ -2,8 +2,8 @@ use std::collections::HashMap;
 
 use oedess_core::color::Color;
 use oedess_core::config::{
-    Appearance, City, Config, DeskIcons, Edge, GlassMode, IconLook, Island, Knob, Module, Motion, Screens, Spot, Style, Visibility, Wide,
-    Widget,
+    Appearance, City, Config, DeskIcons, Edge, GlassMode, IconLook, Island, Knob, Module, Motion, Place, Screens, Spot, Style, Visibility,
+    Wide, Widget,
 };
 use oedess_core::field::Field;
 use oedess_core::geom::Rect;
@@ -782,17 +782,24 @@ fn plugins(ui: &mut Ui, p: &mut Page, c: &Config, m: &Model, edit: Option<&(Writ
 }
 
 fn general(ui: &mut Ui, p: &mut Page, c: &Config, m: &Model) {
-    let g = p.group(ui, 10);
-    let recent = c.launcher.recent;
-    p.switch(ui, g, 9, S::RecentApps, recent, Action::Set("launcher.recent", Setting::Flag(!recent)));
-    p.switch(ui, g, 8, S::AppMenus, c.bar.app_menus, Action::Set("bar.app_menus", Setting::Flag(!c.bar.app_menus)));
-    p.switch(ui, g, 7, S::MergeTitles, c.bar.merge_titles, Action::Set("bar.merge_titles", Setting::Flag(!c.bar.merge_titles)));
-    let folders = c.apps.files;
-    p.switch(ui, g, 6, S::FoldersInOwn, folders, Action::Set("apps.files", Setting::Flag(!folders)));
-    let menu = c.apps.title_menu;
-    p.switch(ui, g, 5, S::TitleMenu, menu, Action::Set("apps.title_menu", Setting::Flag(!menu)));
     let switcher = c.apps.switcher;
+    // One more row while Alt+Tab is ours.
+    let n = usize::from(switcher);
+    let g = p.group(ui, 10 + n);
+    let recent = c.launcher.recent;
+    p.switch(ui, g, 9 + n, S::RecentApps, recent, Action::Set("launcher.recent", Setting::Flag(!recent)));
+    p.switch(ui, g, 8 + n, S::AppMenus, c.bar.app_menus, Action::Set("bar.app_menus", Setting::Flag(!c.bar.app_menus)));
+    p.switch(ui, g, 7 + n, S::MergeTitles, c.bar.merge_titles, Action::Set("bar.merge_titles", Setting::Flag(!c.bar.merge_titles)));
+    let folders = c.apps.files;
+    p.switch(ui, g, 6 + n, S::FoldersInOwn, folders, Action::Set("apps.files", Setting::Flag(!folders)));
+    let menu = c.apps.title_menu;
+    p.switch(ui, g, 5 + n, S::TitleMenu, menu, Action::Set("apps.title_menu", Setting::Flag(!menu)));
     p.switch(ui, g, 4, S::OwnSwitcher, switcher, Action::Set("apps.switcher", Setting::Flag(!switcher)));
+    if switcher {
+        let o = [(S::PlacePrimary, Place::Primary), (S::PlacePointer, Place::Pointer)];
+        let o = o.map(|(s, v)| (s, c.apps.switcher_screen == v, text("apps.switcher_screen", v.key()))).to_vec();
+        p.choice(ui, g, 5, S::SwitcherScreen, "switcher-screen", 300.0, o);
+    }
     let own = c.apps.task_manager;
     p.switch(ui, g, 3, S::OwnTaskManager, own, Action::Set("apps.task_manager", Setting::Flag(!own)));
     p.switch(ui, g, 0, S::StartWithWindows, m.autostart, Action::Autostart(!m.autostart));

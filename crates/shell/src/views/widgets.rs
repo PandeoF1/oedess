@@ -4,7 +4,7 @@ use std::f32::consts::TAU;
 
 use oedess_core::color::Color;
 use oedess_core::config::Widget;
-use oedess_core::geom::Rect;
+use oedess_core::geom::{self, Rect};
 use oedess_core::text::{Lang, S, bytes, gigabytes, rate};
 
 use super::calendar::capital;
@@ -329,22 +329,15 @@ fn disks(ui: &mut Ui, a: Rect, m: &Model) {
 
 /// A curve through these heights, 0..=1, and the light that falls from it. As wide as the card: the past fades out on the left.
 fn curve(ui: &mut Ui, g: Rect, heights: &[f32], c: Color) {
-    let last = heights.len().saturating_sub(1).max(1) as f32;
-    let at = |i: isize| heights.get(i.clamp(0, last as isize) as usize).copied().unwrap_or(0.0);
-    let height = |x: f32| {
-        let k = (x / g.w * last).max(0.0);
-        let (i, f) = (k as isize, k.fract());
-        // Smooth, and never past the points themselves.
-        let f = f * f * (3.0 - 2.0 * f);
-        2.0 + (g.h - 2.0) * (at(i) + (at(i + 1) - at(i)) * f)
-    };
-    for x in 0..g.w as u32 {
-        let (h, before) = (height(x as f32), height(x as f32 - 1.0));
-        let age = (x as f32 / g.w * 3.0).min(1.0);
-        let column = Rect::new(g.x + x as f32, g.bottom() - h, 1.0, h);
-        ui.d.gradient(column, 0.0, c.fade(0.42 * age), c.fade(0.0));
-        // On a slope, down to where the last column stopped.
-        ui.d.fill(Rect { y: column.y.min(g.bottom() - before), h: (h - before).abs().max(1.8), ..column }, 0.0, c.fade(age));
+    const LINE: f32 = 1.8;
+    let last = heights.len().saturating_sub(1).max(1) as isize;
+    let at = |i: isize| g.h - LINE * 0.5 - (g.h - LINE) * heights.get(i.clamp(0, last) as usize).copied().unwrap_or(0.0);
+    let slope = |i: isize| geom::slope(at(i) - at(i - 1), at(i + 1) - at(i));
+    let step = g.w / last as f32;
+    for i in 0..last {
+        let ink = |i: isize| c.fade((i as f32 / last as f32 * 3.0).min(1.0));
+        let piece = Rect::new(g.x + i as f32 * step, g.y, step, g.h);
+        ui.d.curve(piece, [at(i), at(i + 1)], [slope(i), slope(i + 1)], LINE, 0.42, [ink(i), ink(i + 1)]);
     }
 }
 

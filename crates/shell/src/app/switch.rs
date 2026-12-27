@@ -1,5 +1,6 @@
 //! Alt+Tab, from the key to the window.
 
+use oedess_core::config::Place;
 use windows::Win32::Graphics::Dwm::*;
 
 use super::*;
@@ -176,7 +177,9 @@ impl App {
                 return Ok(());
             }
             let mut list = std::mem::take(&mut s.list);
-            self.at = self.under_pointer();
+            // The main one may be turned off.
+            let main = self.screens.iter().position(|s| s.at.primary && !s.dark);
+            self.at = main.filter(|_| self.cfg.apps.switcher_screen == Place::Primary).unwrap_or_else(|| self.under_pointer());
             let (w, h) = self.screens[self.at].size();
             list.arrange((w * 0.86, h * 0.80));
             self.open(Action::SwitchTo(0), Content::Switch(list, Vec::new()), Anchor::Middle)?;

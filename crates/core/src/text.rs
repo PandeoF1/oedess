@@ -316,6 +316,9 @@ strings! {
     Switcher: "Open windows", "Fenêtres ouvertes";
     TitleMenu: "Our menu when right-clicking a title bar", "Notre menu au clic droit en haut d’une fenêtre";
     OwnSwitcher: "Alt+Tab made of glass", "Alt+Tab en verre";
+    SwitcherScreen: "Alt+Tab shows on", "Alt+Tab s’affiche sur";
+    PlacePrimary: "Main display", "Écran principal";
+    PlacePointer: "Where the mouse is", "Là où est la souris";
     Name: "Name", "Nom";
     Cores: "Cores", "Cœurs";
     Appearance: "Appearance", "Apparence";
@@ -440,7 +443,7 @@ strings! {
     MoreChoices: "More choices…", "Plus de choix…";
     ShowHidden: "Show hidden files", "Afficher les fichiers cachés";
     Refresh: "Refresh", "Actualiser";
-    OwnTerminal: "Œdess Terminal", "Œdess Terminal";
+    OwnTerminal: "Terminal", "Terminal";
     OwnFiles: "Œdess Files", "Œdess Fichiers";
     FoldersInOwn: "Open folders in Œdess Files, and with Win+E", "Ouvrir les dossiers dans Œdess Fichiers, et avec Win+E";
     Running: "running", "ouverte";
