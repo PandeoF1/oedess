@@ -302,10 +302,7 @@ impl Gfx {
 
 unsafe fn create_device() -> Result<(ID3D11Device, ID3D11DeviceContext)> {
     unsafe {
-        // On laptops with two GPUs, stay on the one that drives the display and never wake the big one up.
-        let adapter = CreateDXGIFactory1::<IDXGIFactory6>()
-            .and_then(|f| f.EnumAdapterByGpuPreference::<IDXGIAdapter>(0, DXGI_GPU_PREFERENCE_MINIMUM_POWER))
-            .ok();
+        let adapter = CreateDXGIFactory1::<IDXGIFactory6>().ok().and_then(|f| display_adapter(&f));
         let attempts = [(adapter, D3D_DRIVER_TYPE_UNKNOWN), (None, D3D_DRIVER_TYPE_HARDWARE), (None, D3D_DRIVER_TYPE_WARP)];
         let mut last = windows::core::Error::from_hresult(DXGI_ERROR_UNSUPPORTED);
         for (adapter, kind) in attempts {
@@ -319,6 +316,19 @@ unsafe fn create_device() -> Result<(ID3D11Device, ID3D11DeviceContext)> {
         }
         Err(last)
     }
+}
+
+/// The card the main monitor is plugged into: the screen can only be captured from there. On a laptop with two of them that
+/// is normally the small one, and the big one stays asleep. A desktop computer may also have one that drives nothing.
+unsafe fn display_adapter(f: &IDXGIFactory6) -> Option<IDXGIAdapter> {
+    let at = |i| unsafe { f.EnumAdapterByGpuPreference::<IDXGIAdapter>(i, DXGI_GPU_PREFERENCE_MINIMUM_POWER).ok() };
+    let all: Vec<IDXGIAdapter> = (0..).map_while(at).collect();
+    let main = |a: &&IDXGIAdapter| {
+        let mut outputs = (0..).map_while(|i| unsafe { a.EnumOutputs(i).ok()?.GetDesc().ok() }).map(|d| d.DesktopCoordinates);
+        outputs.any(|r| (r.left, r.top) == (0, 0))
+    };
+    let any = |a: &&IDXGIAdapter| unsafe { a.EnumOutputs(0) }.is_ok();
+    all.iter().find(main).or_else(|| all.iter().find(any)).or(all.first()).cloned()
 }
 
 pub fn device_on(adapter: Option<&IDXGIAdapter>, kind: D3D_DRIVER_TYPE) -> Result<(ID3D11Device, ID3D11DeviceContext)> {
