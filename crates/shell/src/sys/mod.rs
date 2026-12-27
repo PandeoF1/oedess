@@ -14,6 +14,7 @@ pub mod stats;
 pub mod taskbar;
 pub mod tray;
 pub mod wallpaper;
+pub mod winkey;
 pub mod wlan;
 
 use windows::core::HSTRING;

@@ -41,6 +41,23 @@ public static class Win {
         }
         return false;
     }
+    [DllImport("user32.dll")] static extern int GetWindowRgnBox(IntPtr h, out RECT r);
+    [DllImport("user32.dll")] static extern int SetWindowLong(IntPtr h, int i, int v);
+    [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int w, int t, uint f);
+    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+    public static IntPtr Ours(string title) { return FindWindowEx(IntPtr.Zero, IntPtr.Zero, "oedess", title); }
+    // Height of what the dock keeps for itself: two pixels when it is out of sight.
+    public static int Catches(IntPtr h) { RECT r; return GetWindowRgnBox(h, out r) == 0 ? -1 : r.B - r.T; }
+    public static void Tap(byte vk) { keybd_event(vk, 0, 1, UIntPtr.Zero); System.Threading.Thread.Sleep(40); keybd_event(vk, 0, 3, UIntPtr.Zero); }
+    // Turns a window into a borderless one that covers the screen, and says how long `bar` stays in sight.
+    public static double Cover(IntPtr h, IntPtr bar, int w, int t) {
+        SetWindowLong(h, -16, unchecked((int)0x90000000));
+        var c = System.Diagnostics.Stopwatch.StartNew();
+        SetWindowPos(h, IntPtr.Zero, 0, 0, w, t, 0x0024);
+        while (IsWindowVisible(bar) && c.ElapsedMilliseconds < 3000) System.Threading.Thread.Sleep(1);
+        return c.Elapsed.TotalMilliseconds;
+    }
     public static string WorkArea() { var r = new RECT(); SystemParametersInfo(0x30, 0, ref r, 0); return r.L + "," + r.T + "," + r.R + "," + r.B; }
 }
 '@
@@ -252,6 +269,7 @@ $area = [Win]::WorkArea()
 Edit-Config '(\[widgets\]\s*enabled = )false' '${1}true'
 Check 'widgets show up on the desktop' ($null -ne (Find '^Widgets$' 'Memory|M.moire'))
 $notepad | Stop-Process -ErrorAction SilentlyContinue
+Edit-Config '(?m)^visibility = "smart"' 'visibility = "always"'
 Edit-Config '(?m)^position = "bottom"' 'position = "left"'
 Start-Sleep 1
 Shot '18-left-dock-widgets'
@@ -259,12 +277,63 @@ $side = [Win]::WorkArea()
 Write-Host "work area: $area -> $side"
 Check 'a dock on the left reserves the left' ([int]($side -split ',')[0] -gt 40)
 Edit-Config '(?m)^position = "left"' 'position = "bottom"'
+Edit-Config '(?m)^visibility = "always"' 'visibility = "smart"'
 Edit-Config '(\[widgets\]\s*enabled = )true' '${1}false'
 Start-Sleep 1
 Check 'and gives it back' ([Win]::WorkArea() -eq $area)
 Weigh 'widgets'
 $notepad = Start-Process notepad -PassThru
 Start-Sleep 2
+
+# The Windows key
+[Win]::Tap(0x5B); Start-Sleep -Milliseconds 1500
+Shot '20-windows-key'
+Check 'the Windows key opens the launcher' ((Surfaces '^(Launcher|Lanceur)$').Count -eq 1)
+[Win]::Tap(0x5B); Start-Sleep -Milliseconds 1200
+Check 'and closes it' ((Surfaces '^(Launcher|Lanceur)$').Count -eq 0)
+
+# A maximised window gets the place of the dock, which comes back at the edge
+$dock = [Win]::Ours('Dock'); $bar = [Win]::Ours('Menu Bar')
+[void][Win]::SetCursorPos(960, 500)
+$notepad.Refresh()
+[void][Win]::ShowWindow($notepad.MainWindowHandle, 3); Start-Sleep 2
+Shot '21-maximised'
+Write-Host "the dock catches $([Win]::Catches($dock)) px"
+Check 'the dock leaves when a window is maximised' ([Win]::Catches($dock) -in 1..4)
+[void][Win]::SetCursorPos(960, 1079); Start-Sleep -Milliseconds 300
+[void][Win]::SetCursorPos(962, 1079); Start-Sleep -Milliseconds 900
+Shot '22-dock-called'
+Check 'and comes back at the edge' ([Win]::Catches($dock) -gt 40)
+[void][Win]::SetCursorPos(960, 500); Start-Sleep 2
+Check 'then leaves again' ([Win]::Catches($dock) -in 1..4)
+[void][Win]::ShowWindow($notepad.MainWindowHandle, 9); Start-Sleep 1
+Check 'and stays once there is room' ([Win]::Catches($dock) -gt 40)
+
+# A game
+$game = @'
+Add-Type -AssemblyName System.Windows.Forms
+$f = New-Object Windows.Forms.Form -Property @{ Text = 'Game - Level 1'; Width = 800; Height = 500; BackColor = 'DarkGreen' }
+$f.Add_Shown({ $f.Activate() })
+[void]$f.ShowDialog()
+'@
+$g = Start-Process powershell.exe -PassThru -WindowStyle Minimized -ArgumentList '-NoProfile', '-EncodedCommand', ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($game)))
+$h = [IntPtr]::Zero
+for ($i = 0; $i -lt 60 -and $h -eq [IntPtr]::Zero; $i++) { Start-Sleep -Milliseconds 250; $h = [Win]::FindWindowEx([IntPtr]::Zero, [IntPtr]::Zero, $null, 'Game - Level 1') }
+[void][Win]::SetForegroundWindow($h); Start-Sleep 1
+$ms = [Win]::Cover($h, $bar, 1920, 1080)
+Write-Host ("the bar is gone {0:N0} ms after the game went full screen" -f $ms)
+Check 'full screen hides the bar at once' ($ms -lt 60)
+Start-Sleep 1
+Check 'and the dock' (-not [Win]::IsWindowVisible($dock))
+Shot '23-game'
+[Win]::Tap(0x5B); Start-Sleep -Milliseconds 1500
+Shot '24-over-the-game'
+Check 'the Windows key brings everything over the game' ([Win]::IsWindowVisible($bar) -and [Win]::IsWindowVisible($dock) -and (Surfaces '^(Launcher|Lanceur)$').Count -eq 1)
+[Win]::Tap(0x5B); Start-Sleep 2
+Check 'and sends it away' (-not [Win]::IsWindowVisible($bar) -and -not [Win]::IsWindowVisible($dock))
+$g | Stop-Process -Force -ErrorAction SilentlyContinue
+Start-Sleep 2
+Check 'the bar is back after the game' ([Win]::IsWindowVisible($bar))
 
 # Starting it again opens the settings
 Start-Process $Exe -Wait

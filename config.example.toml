@@ -28,7 +28,7 @@ enabled = true
 # icon_size = 50            # 24..96
 # magnification = 1.55      # 1 (off)..2.2
 # icons = "tile"            # tile | natural | mono | tinted
-visibility = "always"       # always (keeps its space) | overlay | auto-hide
+visibility = "smart"        # smart (leaves when a window needs the place) | always | overlay | auto-hide
 position = "bottom"         # bottom | left | right
 screens = "all"             # all | primary
 launcher = true             # an icon that opens the launcher, also on Ctrl+Alt+Space
@@ -49,6 +49,9 @@ time = "HH:mm"
 left = ["logo", "app", "menus"]
 center = []
 right = ["tray", "memory", "cpu", "volume", "network", "battery", "input", "search", "control", "clock"]
+
+[launcher]
+windows_key = true          # the Windows key alone opens it, instead of the Start menu
 
 [widgets]
 enabled = false             # cards on the desktop of the main screen, below every window

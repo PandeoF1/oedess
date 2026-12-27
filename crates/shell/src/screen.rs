@@ -97,6 +97,10 @@ pub struct Screen {
 
     /// An application fills this monitor: stay out of its way.
     pub fullscreen: bool,
+    /// A window takes the place of the dock.
+    pub crowded: bool,
+    /// Shown over a full-screen application, because the user asked.
+    pub called: bool,
     pub hide_at: Option<Instant>,
 }
 
@@ -118,6 +122,8 @@ impl Screen {
             live_picture: None,
             live_waiting: None,
             fullscreen: false,
+            crowded: false,
+            called: false,
             hide_at: None,
         }
     }
@@ -195,7 +201,7 @@ impl Screen {
     }
 
     pub fn show_fixtures(&mut self) {
-        let hide = self.fullscreen;
+        let hide = self.fullscreen && !self.called;
         for s in self.bar.iter_mut().chain(&mut self.dock) {
             match (hide, s.shown()) {
                 (true, true) => s.hide(),
@@ -227,9 +233,27 @@ impl Screen {
         (self.live, self.live_picture, self.live_waiting) = (None, None, None);
     }
 
+    /// Is this window our bar or our dock?
+    pub fn holds(&self, h: isize) -> bool {
+        self.bar.iter().chain(&self.dock).any(|s| s.hwnd.0 as isize == h)
+    }
+
+    /// Whether the dock is out of sight until it is called.
+    pub fn hides(&self, v: Visibility) -> bool {
+        v == Visibility::AutoHide || v == Visibility::Smart && self.crowded
+    }
+
+    /// Where the glass of the dock is when it is there.
+    pub fn dock_rect(&self) -> Option<RECT> {
+        let d = self.dock.as_ref()?;
+        let r = self.dock_view.hot_area(d.size(), false).scale(d.scale);
+        let (left, top) = (d.pos.0 + r.x as i32, d.pos.1 + r.y as i32);
+        (r.w > 0.0).then_some(RECT { left, top, right: left + r.w as i32, bottom: top + r.h as i32 })
+    }
+
     /// The dock slides away once the pointer has left it.
     pub fn hide_dock(&mut self, v: Visibility) {
-        if v == Visibility::AutoHide {
+        if self.hides(v) {
             self.dock_view.shown.target = 0.0;
             self.redraw_dock();
         }

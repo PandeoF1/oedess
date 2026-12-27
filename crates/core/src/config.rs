@@ -35,7 +35,18 @@ choice!(
     }
 );
 choice!(IconLook { Tile = "tile", Natural = "natural", Mono = "mono", Tinted = "tinted" });
-choice!(Visibility { Always = "always", Overlay = "overlay", AutoHide = "auto-hide" });
+choice!(
+    Visibility {
+        /// There, until a window needs the place. Comes back when the pointer touches the edge.
+        Smart = "smart",
+        /// Windows never go under it.
+        Always = "always",
+        /// Above the windows, always.
+        Overlay = "overlay",
+        /// Only when the pointer touches the edge.
+        AutoHide = "auto-hide",
+    }
+);
 choice!(
     /// Side of the screen the dock is attached to.
     Edge { Bottom = "bottom", Left = "left", Right = "right" }
@@ -77,6 +88,7 @@ pub struct Config {
     pub motion: MotionCfg,
     pub dock: Dock,
     pub bar: Bar,
+    pub launcher: Launcher,
     pub widgets: Widgets,
     pub monitor: Monitor,
 }
@@ -135,6 +147,13 @@ pub struct Bar {
     pub right: Vec<Module>,
 }
 
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Launcher {
+    /// The Windows key, pressed alone, opens the launcher instead of the Start menu.
+    pub windows_key: bool,
+}
+
 /// Cards on the desktop, below every window.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(default)]
@@ -162,6 +181,7 @@ impl Default for Config {
             motion: MotionCfg::default(),
             dock: Dock::default(),
             bar: Bar::default(),
+            launcher: Launcher::default(),
             widgets: Widgets::default(),
             monitor: Monitor::default(),
         }
@@ -187,7 +207,7 @@ impl Default for Dock {
             icon_size: None,
             magnification: None,
             icons: None,
-            visibility: Visibility::Always,
+            visibility: Visibility::Smart,
             position: Edge::Bottom,
             screens: Screens::All,
             launcher: true,
@@ -214,6 +234,12 @@ impl Default for Bar {
             center: vec![],
             right: vec![Tray, Memory, Cpu, Volume, Network, Battery, Input, Search, Control, Clock],
         }
+    }
+}
+
+impl Default for Launcher {
+    fn default() -> Self {
+        Self { windows_key: true }
     }
 }
 
@@ -248,6 +274,21 @@ impl Config {
         c.monitor.interval = if c.monitor.interval.is_finite() { c.monitor.interval.clamp(0.5, 60.0) } else { 3.0 };
         Ok(c)
     }
+}
+
+/// Early versions wrote `visibility = "always"` in every file, for lack of anything better. Their files have no `[launcher]`
+/// section; what they say about the dock was never a choice. Returns the file to write, if it needs one.
+pub fn upgrade(src: &str) -> Option<String> {
+    let doc: DocumentMut = src.parse().ok()?;
+    if doc.contains_key("launcher") || !doc.contains_key("dock") {
+        return None;
+    }
+    let old = Config::parse(src).ok()?;
+    let src = edit(src, "launcher.windows_key", Some(true.into())).ok()?;
+    if old.dock.visibility != Visibility::Always {
+        return Some(src);
+    }
+    edit(&src, "dock.visibility", Some(Visibility::Smart.key().into())).ok()
 }
 
 /// Sets `path` (`"dock.icon_size"`) in a TOML document, keeping the user's comments and formatting. `None` removes the key.
@@ -323,6 +364,17 @@ mod tests {
     fn the_shipped_example_parses_and_equals_the_defaults() {
         let c = Config::parse(include_str!("../../../config.example.toml")).unwrap();
         assert_eq!(c, Config::default());
+    }
+
+    #[test]
+    fn old_files_are_upgraded_once() {
+        let old = "style = \"ilots\"\n[dock]\nvisibility = \"always\"  # comment\n";
+        let new = upgrade(old).unwrap();
+        let c = Config::parse(&new).unwrap();
+        assert!(c.dock.visibility == Visibility::Smart && c.launcher.windows_key && c.style == Style::Ilots && new.contains("# comment"));
+        assert!(upgrade(&new).is_none() && upgrade(include_str!("../../../config.example.toml")).is_none());
+        let kept = upgrade("[dock]\nvisibility = \"overlay\"").unwrap();
+        assert_eq!(Config::parse(&kept).unwrap().dock.visibility, Visibility::Overlay);
     }
 
     #[test]

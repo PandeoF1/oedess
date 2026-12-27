@@ -360,7 +360,12 @@ fn dock(ui: &mut Ui, p: &mut Page, c: &Config) {
         S::Visibility,
         "visibility",
         350.0,
-        vec![vis(S::Always, Visibility::Always), vis(S::Overlay, Visibility::Overlay), vis(S::AutoHide, Visibility::AutoHide)],
+        vec![
+            vis(S::Smart, Visibility::Smart),
+            vis(S::Always, Visibility::Always),
+            vis(S::Overlay, Visibility::Overlay),
+            vis(S::AutoHide, Visibility::AutoHide),
+        ],
     );
     let g = p.group(ui, 2);
     let edge = |s, v: Edge| (s, c.dock.position == v, text("dock.position", v.key()));
@@ -408,9 +413,11 @@ fn bar(ui: &mut Ui, p: &mut Page, c: &Config) {
 }
 
 fn general(ui: &mut Ui, p: &mut Page, c: &Config, m: &Model) {
-    let g = p.group(ui, 2);
+    let g = p.group(ui, 3);
     p.switch(ui, g, 0, S::StartWithWindows, m.autostart, Action::Autostart(!m.autostart));
-    let (r, _) = p.row(ui, g, 1, S::Language, 270.0);
+    let k = c.launcher.windows_key;
+    p.switch(ui, g, 1, S::WindowsKey, k, Action::Set("launcher.windows_key", Setting::Flag(!k)));
+    let (r, _) = p.row(ui, g, 2, S::Language, 270.0);
     let o = [("auto", "Auto"), ("fr", "Français"), ("en", "English")].map(|(k, s)| (s, c.language == k, text("language", k)));
     ui.segmented("language", r.inset_xy(0.0, 8.0), &o, p.thumbs);
     if let Some(e) = &m.config_error {

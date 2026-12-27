@@ -89,9 +89,7 @@ impl App {
             self.sample_at = self.sample_at.max(Instant::now() + Duration::from_secs(1));
         }
         self.trim_at = Some(Instant::now() + Duration::from_secs(2));
-        if self.cfg.dock.visibility == Visibility::AutoHide {
-            self.screens[screen].hide_at = Some(Instant::now() + Duration::from_millis(400));
-        }
+        self.leave(screen);
         self.redraw_bar();
         self.redraw_dock();
     }

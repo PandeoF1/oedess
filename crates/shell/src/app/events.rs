@@ -40,10 +40,8 @@ impl App {
                     s.input.pointer = None;
                     s.dirty = true;
                 }
-                if self.cfg.dock.visibility == Visibility::AutoHide
-                    && let Some(s) = self.dock_of(h)
-                {
-                    s.hide_at = Some(Instant::now() + Duration::from_millis(400));
+                if let Some(i) = self.screens.iter().position(|s| s.holds(h)) {
+                    self.leave(i);
                 }
             }
             Event::Down(h, right) => self.pointer_down(h, right),
@@ -77,6 +75,9 @@ impl App {
                 } else if let Some(s) = self.surface(h) {
                     (s.input.focus, s.input.keyboard) = (None, false);
                     s.dirty = true;
+                    if let Some(i) = self.screens.iter().position(|s| s.holds(h)) {
+                        self.leave(i);
+                    }
                 }
             }
             Event::Access(h, r) => self.assist(h, r)?,
@@ -124,8 +125,10 @@ impl App {
             Gesture::Click { surface, right: false, at, id } if surface == h => Some((at, id)),
             _ => None,
         };
-        if let Some(Screen { dock: Some(s), dock_view: v, hide_at, .. }) = self.dock_of(h) {
-            *hide_at = None;
+        if let Some(s) = self.screens.iter_mut().find(|s| s.holds(h)) {
+            s.hide_at = None;
+        }
+        if let Some(Screen { dock: Some(s), dock_view: v, .. }) = self.dock_of(h) {
             v.shown.target = 1.0;
             if let Some((from, id)) = gesture {
                 let x = v.along(s.size(), at);
@@ -355,10 +358,8 @@ impl App {
             f.input.focus = f.nodes.iter().find(|n| n.action.is_some()).map(|n| n.id);
             f.dirty = true;
             let _ = unsafe { SetForegroundWindow(f.hwnd) };
-            if dock {
-                s.dock_view.shown.target = 1.0;
-            }
             self.at = i;
+            self.call(i);
             return;
         }
     }
@@ -401,20 +402,19 @@ impl App {
             WM_LOADED => {
                 while let Ok(d) = self.loader.rx.try_recv() {
                     match d {
-                        Done::Icon { key, px } => {
-                            let id = self.p.icons.insert(&self.p.gfx, &px)?;
-                            for i in self.model.dock.iter_mut().filter(|i| i.key == key) {
-                                i.icon = Some(id);
-                            }
-                            let names = &self.process_keys;
-                            let st = &mut self.model.stats;
-                            for p in st.by_cpu.iter_mut().chain(&mut st.by_memory).filter(|p| names.get(&p.name) == Some(&key)) {
-                                p.icon = Some(id);
-                            }
-                            if let Some(Some(old)) = self.icons.insert(key, Some(id)) {
-                                self.p.icons.remove(old);
+                        // The window has already given a better one.
+                        Done::Icon { key, .. } if self.dressed.contains(&key) => {}
+                        Done::Icon { key, px } => self.icon_found(key, &px)?,
+                        Done::Missing { key, why } if self.icons.contains_key(&key) => {
+                            // What the taskbar would show.
+                            let own = self.wins.iter().filter(|w| w.key == key).find_map(|w| pictures::of_window(HWND(w.hwnd as _)));
+                            match own {
+                                Some(px) => self.icon_found(key, &px)?,
+                                None => crate::log(&format!("no icon for {key}: {why}")),
                             }
                         }
+                        // An entry of the launcher: it keeps the generic picture.
+                        Done::Missing { .. } => {}
                         Done::Wallpaper { image, screens } => {
                             let b = Rc::new(Backdrop::from_image(&self.p.gfx, &image, self.theme.dock.frost)?);
                             for s in self.screens.iter_mut().filter(|s| screens.contains(&s.at.monitor)) {
@@ -514,12 +514,16 @@ impl App {
                         self.refresh_at = Some(Instant::now());
                     }
                     EVENT_OBJECT_LOCATIONCHANGE if lp != self.front => return Ok(()),
+                    EVENT_OBJECT_LOCATIONCHANGE => self.glance(),
                     _ => {}
                 }
                 soon(&mut self.refresh_at, 60);
             }
-            WM_HOTKEY if wp == HOTKEY_LAUNCHER => {
+            WM_HOTKEY if wp == HOTKEY_LAUNCHER || wp == HOTKEY_WINDOWS => {
                 self.at = self.here();
+                if self.panel() != Some(PanelKind::Launcher) {
+                    self.call(self.at);
+                }
                 self.act(Action::Panel(PanelKind::Launcher))?;
             }
             WM_HOTKEY => self.focus_fixture(wp == HOTKEY_DOCK),

@@ -140,6 +140,12 @@ fn app_of(h: HWND) -> Option<String> {
     }
 }
 
+/// Programs that run other programs: their own name and icon tell nothing about what is on the screen.
+pub fn is_host(key: &str) -> bool {
+    const HOSTS: [&str; 8] = ["java.exe", "javaw.exe", "python.exe", "pythonw.exe", "electron.exe", "node.exe", "mshta.exe", "love.exe"];
+    key.rsplit('\\').next().is_some_and(|n| HOSTS.contains(&n))
+}
+
 pub fn key_of(p: &Path) -> String {
     p.to_string_lossy().to_lowercase()
 }

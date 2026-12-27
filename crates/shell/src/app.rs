@@ -4,7 +4,7 @@ mod actions;
 mod events;
 mod popups;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -37,7 +37,8 @@ use crate::sys::audio::Audio;
 use crate::sys::helper::{Answer, Ask, Helper, Topic};
 use crate::sys::pictures::{Done, Job, Loader, Source};
 use crate::sys::tray::Tray;
-use crate::sys::{about, commands, config_dir, look, menus, net, stats, taskbar, wallpaper};
+use crate::sys::winkey::{PHANTOM, WinKey};
+use crate::sys::{about, commands, config_dir, look, menus, net, pictures, stats, taskbar, wallpaper};
 use crate::ui::{Id, Input, Node};
 use crate::views::bar::BarView;
 use crate::views::dock::Drag;
@@ -49,6 +50,7 @@ use crate::window::*;
 const HOTKEY_DOCK: usize = 1;
 const HOTKEY_BAR: usize = 2;
 const HOTKEY_LAUNCHER: usize = 3;
+const HOTKEY_WINDOWS: usize = 4;
 
 enum Content {
     Menu { entries: Vec<Entry>, armed: Option<usize> },
@@ -128,6 +130,9 @@ pub struct App {
     /// Our own `TaskbarCreated` broadcast is about to reach us.
     echo: bool,
     loader: Loader,
+    winkey: Option<WinKey>,
+    /// Java, Python and the like whose window has given its own icon.
+    dressed: HashSet<String>,
     audio: Option<Audio>,
     tray: Option<Tray>,
     helper: Option<Helper>,
@@ -178,7 +183,10 @@ fn fills(h: HWND, screen: &RECT) -> bool {
     unsafe {
         // A maximised window covers everything too when nothing is reserved, but keeps its title bar.
         let framed = GetWindowLongPtrW(h, GWL_STYLE) as u32 & WS_CAPTION.0 == WS_CAPTION.0;
-        contains(&visible_rect(h), screen) && !(framed && IsZoomed(h).as_bool())
+        // The frame may still be on its way when a window without one already has its new size.
+        let mut r = RECT::default();
+        let _ = GetWindowRect(h, &mut r);
+        (contains(&visible_rect(h), screen) || !framed && contains(&r, screen)) && !(framed && IsZoomed(h).as_bool())
     }
 }
 
@@ -192,6 +200,11 @@ fn visible_rect(h: HWND) -> RECT {
         }
     }
     r
+}
+
+/// Overlays of recorders and graphics drivers cover everything and let every click through.
+fn see_through(h: HWND) -> bool {
+    unsafe { GetWindowLongPtrW(h, GWL_EXSTYLE) as u32 & WS_EX_TRANSPARENT.0 != 0 }
 }
 
 /// The wallpaper itself, or the icons on it.
@@ -216,6 +229,10 @@ impl App {
             let _ = std::fs::write(&path, &example);
             example
         });
+        let cfg_src = match config::upgrade(&cfg_src) {
+            Some(new) if std::fs::write(&path, &new).is_ok() => new,
+            _ => cfg_src,
+        };
         let (cfg, config_error) = match Config::parse(&cfg_src) {
             Ok(c) => (c, None),
             Err(e) => (Config::default(), Some(e)),
@@ -259,6 +276,8 @@ impl App {
             strips_tries: 0,
             echo: false,
             loader: Loader::new(ctl, WM_LOADED),
+            winkey: None,
+            dressed: HashSet::new(),
             audio: Audio::new(ctl, WM_AUDIO).ok(),
             tray: None,
             helper: None,
@@ -290,6 +309,7 @@ impl App {
             let _ = RegisterHotKey(Some(ctl), HOTKEY_DOCK as i32, mods, b'D' as u32);
             let _ = RegisterHotKey(Some(ctl), HOTKEY_BAR as i32, mods, b'B' as u32);
             let _ = RegisterHotKey(Some(ctl), HOTKEY_LAUNCHER as i32, mods, VK_SPACE.0 as u32);
+            let _ = RegisterHotKey(Some(ctl), HOTKEY_WINDOWS as i32, MOD_WIN | MOD_NOREPEAT, PHANTOM.0 as u32);
         }
         for r in [
             EVENT_SYSTEM_FOREGROUND..=EVENT_SYSTEM_FOREGROUND,
@@ -437,11 +457,17 @@ impl App {
             self.save_at = None;
             let _ = std::fs::write(config_dir().join("config.toml"), &self.cfg_src);
         }
-        let menu = self.popup.as_ref().filter(|p| matches!(p.source, Action::DockMenu(_))).map(|p| p.screen);
+        let open = self.popup.as_ref().map(|p| (p.screen, matches!(p.source, Action::DockMenu(_) | Action::Panel(PanelKind::Launcher))));
         for (i, s) in self.screens.iter_mut().enumerate().filter(|(_, s)| due(s.hide_at)) {
             s.hide_at = None;
-            if menu != Some(i) {
+            // Leaving the dock, or closing what is open, starts the countdown again.
+            let used = open.is_some_and(|(at, dock)| at == i && (dock || s.called))
+                || s.bar.iter().chain(&s.dock).any(|f| f.input.pointer.is_some() || f.input.keyboard && f.input.focus.is_some());
+            if !used {
                 s.hide_dock(self.cfg.dock.visibility);
+                if std::mem::take(&mut s.called) {
+                    s.show_fixtures();
+                }
             }
         }
         if due(self.trim_at) {
@@ -698,7 +724,7 @@ impl App {
                 } else {
                     s.dock_strip = None;
                 }
-                s.dock_view.shown.target = (cfg.dock.visibility != Visibility::AutoHide) as u8 as f32;
+                s.dock_view.shown.target = !s.hides(cfg.dock.visibility) as u8 as f32;
             } else {
                 (s.dock_strip, s.dock) = (None, None);
             }
@@ -723,6 +749,10 @@ impl App {
             } else {
                 s.widgets = None;
             }
+        }
+
+        if self.cfg.launcher.windows_key != self.winkey.is_some() {
+            self.winkey = if self.cfg.launcher.windows_key { WinKey::start() } else { None };
         }
 
         // Notification icons
@@ -874,6 +904,17 @@ impl App {
         }
         let front = self.wins.iter().find(|w| w.hwnd == self.front).map(|w| w.key.clone());
 
+        // The icon of a program that runs others says nothing. It may take its window a moment to have one.
+        let wins = &self.wins;
+        self.dressed.retain(|k| wins.iter().any(|w| w.key == *k));
+        let bare = self.wins.iter().filter(|w| apps::is_host(&w.key) && !self.dressed.contains(&w.key));
+        let found: Vec<_> = bare.filter_map(|w| Some((w.key.clone(), pictures::of_window(HWND(w.hwnd as _))?))).collect();
+        for (key, px) in found {
+            if self.dressed.insert(key.clone()) && self.icon_found(key, &px).is_err() {
+                return;
+            }
+        }
+
         let running = |k: &str| self.wins.iter().any(|w| w.key == k);
         self.extras.retain(|k| running(k) && !self.pins.iter().any(|p| p.key == *k));
         let mut jobs = Vec::new();
@@ -894,6 +935,9 @@ impl App {
                 active: false,
             });
         }
+        let hosts: Vec<String> = self.pins.iter().map(|p| &p.key).chain(&self.extras).filter(|k| apps::is_host(k)).cloned().collect();
+        let hosts: HashMap<String, String> = hosts.into_iter().map(|k| (k.clone(), self.label(&k))).collect();
+        let running = |k: &str| self.wins.iter().any(|w| w.key == k);
         let pins = self.pins.iter().map(|p| (&p.key, p.target.as_str(), true));
         for (key, target, pinned) in pins.chain(self.extras.iter().map(|k| (k, k.as_str(), false))) {
             let icon = *self.icons.entry(key.clone()).or_insert_with(|| {
@@ -901,7 +945,7 @@ impl App {
                 None
             });
             items.push(DockItem {
-                name: self.windows.name(key),
+                name: hosts.get(key).cloned().unwrap_or_else(|| self.windows.name(key)),
                 icon,
                 kind: ItemKind::App,
                 pinned,
@@ -925,7 +969,10 @@ impl App {
         self.model.dock = items;
         self.sync_dock();
 
-        let app = front.as_ref().map_or_else(|| S::Desktop.get(self.lang).to_owned(), |k| self.windows.name(k));
+        let app = match &front {
+            Some(k) => self.label(k),
+            None => S::Desktop.get(self.lang).to_owned(),
+        };
         let input = look::input_language(self.front);
         let menus = if self.cfg.bar.app_menus && front.is_some() { menus::titles(self.front) } else { Vec::new() };
         let b = &mut self.model.bar;
@@ -956,8 +1003,11 @@ impl App {
         unsafe { GetWindowThreadProcessId(front, Some(&mut pid)) };
         let shell = pid == self.explorer.0 || class_of(front) == "Windows.UI.Core.CoreWindow";
         let asks = !ours && !desktop && !shell && !front.is_invalid();
-        let up: Vec<HWND> = self.wins.iter().map(|w| HWND(w.hwnd as _)).filter(|h| !unsafe { IsIconic(*h) }.as_bool()).collect();
-        for s in &mut self.screens {
+        let up: Vec<HWND> =
+            self.wins.iter().map(|w| HWND(w.hwnd as _)).filter(|h| !unsafe { IsIconic(*h) }.as_bool() && !see_through(*h)).collect();
+        let v = self.cfg.dock.visibility;
+        let menu = self.popup.as_ref().filter(|p| matches!(p.source, Action::DockMenu(_))).map(|p| p.screen);
+        for (i, s) in self.screens.iter_mut().enumerate() {
             let r = s.at.rect;
             let mut full = asks && fills(front, &r);
             for h in &up {
@@ -972,7 +1022,20 @@ impl App {
             }
             if s.fullscreen != full {
                 s.fullscreen = full;
+                s.called = false;
                 s.show_fixtures();
+            }
+            let crowded = full || s.dock_rect().is_some_and(|d| up.iter().any(|h| overlap(&visible_rect(*h), &d)));
+            if v == Visibility::Smart && s.crowded != crowded {
+                s.crowded = crowded;
+                if !crowded {
+                    s.dock_view.shown.target = 1.0;
+                    s.redraw_dock();
+                } else if s.dock_view.hovering() || menu == Some(i) {
+                    s.hide_at = Some(Instant::now() + Duration::from_millis(400));
+                } else {
+                    s.hide_dock(v);
+                }
             }
             if let Some(w) = &s.widgets {
                 let raised = desktop && !up.iter().any(|h| overlap(&visible_rect(*h), &r));
@@ -981,6 +1044,69 @@ impl App {
                     w.raise(raised);
                 }
             }
+        }
+    }
+
+    /// The window in front has just moved. Going full screen must not wait for the next full look at the desktop.
+    fn glance(&mut self) {
+        let h = HWND(self.front as _);
+        let r = visible_rect(h);
+        let s = &self.screens[home(&self.screens, &r)];
+        let blocks = self.cfg.dock.visibility == Visibility::Smart && !s.crowded && s.dock_rect().is_some_and(|d| overlap(&r, &d));
+        if blocks || fills(h, &s.at.rect) != s.fullscreen {
+            self.make_way(h, false);
+        }
+    }
+
+    /// Brings the bar and the dock of a monitor back, even over a full-screen application.
+    fn call(&mut self, i: usize) {
+        let v = self.cfg.dock.visibility;
+        let Some(s) = self.screens.get_mut(i) else { return };
+        s.hide_at = None;
+        if s.fullscreen && !s.called {
+            s.called = true;
+            s.dock_view.shown.jump(0.0);
+            s.show_fixtures();
+        }
+        if s.called || s.hides(v) {
+            s.dock_view.shown.target = 1.0;
+            s.redraw_dock();
+        }
+    }
+
+    /// The dock, or the bar, has just lost the pointer, the keyboard or its menu.
+    fn leave(&mut self, i: usize) {
+        let v = self.cfg.dock.visibility;
+        if let Some(s) = self.screens.get_mut(i).filter(|s| s.called || s.hides(v)) {
+            s.hide_at = Some(Instant::now() + Duration::from_millis(400));
+        }
+    }
+
+    /// Puts a picture in the dock and wherever else the application appears.
+    fn icon_found(&mut self, key: String, px: &[u8]) -> Result<()> {
+        let id = self.p.icons.insert(&self.p.gfx, px)?;
+        for i in self.model.dock.iter_mut().filter(|i| i.key == key) {
+            i.icon = Some(id);
+        }
+        let names = &self.process_keys;
+        let st = &mut self.model.stats;
+        for p in st.by_cpu.iter_mut().chain(&mut st.by_memory).filter(|p| names.get(&p.name) == Some(&key)) {
+            p.icon = Some(id);
+        }
+        if let Some(Some(old)) = self.icons.insert(key, Some(id)) {
+            self.p.icons.remove(old);
+        }
+        Ok(())
+    }
+
+    /// Name shown for an application.
+    fn label(&mut self, key: &str) -> String {
+        // Minecraft is only "OpenJDK Platform binary" to Windows: its window knows better.
+        let window = apps::is_host(key).then(|| self.wins.iter().find(|w| w.key == key)).flatten();
+        let title = window.map(|w| apps::title(w.hwnd)).unwrap_or_default();
+        match title.split(" - ").next().map(str::trim) {
+            Some(t) if !t.is_empty() => t.to_owned(),
+            _ => self.windows.name(key),
         }
     }
 

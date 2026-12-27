@@ -193,8 +193,10 @@ strings! {
     IconTinted: "Tinted", "Teintées";
     Visibility: "Visibility", "Affichage";
     Always: "Always", "Toujours";
+    Smart: "Smart", "Intelligent";
+    WindowsKey: "Windows key opens the launcher", "La touche Windows ouvre le lanceur";
     Overlay: "Over windows", "Par-dessus";
-    AutoHide: "Auto-hide", "Masquage auto";
+    AutoHide: "Hidden", "Masqué";
     Labels: "Show labels", "Afficher les noms";
     ShowTrash: "Show Recycle Bin", "Afficher la corbeille";
     ShowDock: "Show the Dock", "Afficher le Dock";

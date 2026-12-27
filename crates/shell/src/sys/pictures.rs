@@ -3,16 +3,18 @@
 use std::collections::VecDeque;
 use std::io::{Read, Write};
 use std::path::PathBuf;
-use std::process::{ChildStdin, Command, Stdio};
+use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Condvar, Mutex};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
-use windows::Win32::Foundation::{HWND, LPARAM, SIZE, WPARAM};
+use windows::Win32::Foundation::{E_FAIL, HANDLE, HWND, LPARAM, MAX_PATH, SIZE, WPARAM};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
-use windows::Win32::System::Threading::CREATE_NO_WINDOW;
+use windows::Win32::System::Threading::{CREATE_NO_WINDOW, CreateSemaphoreW, ReleaseSemaphore};
 use windows::Win32::UI::Shell::{IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY};
-use windows::Win32::UI::WindowsAndMessaging::{DI_NORMAL, DrawIconEx, HICON, PostMessageW};
+use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::{Error, HRESULT, Result};
 
 use oedess_core::search;
 
@@ -21,6 +23,7 @@ use crate::gfx::icons::SIDE;
 use crate::gfx::image::{self, Fit, Image};
 use crate::model::Program;
 
+#[derive(Clone)]
 pub enum Job {
     Icon {
         key: String,
@@ -48,10 +51,24 @@ pub struct Source {
 }
 
 pub enum Done {
-    Icon { key: String, px: Vec<u8> },
-    Wallpaper { image: Image, screens: Vec<isize> },
+    Icon {
+        key: String,
+        px: Vec<u8>,
+    },
+    Wallpaper {
+        image: Image,
+        screens: Vec<isize>,
+    },
     Programs(Vec<Program>),
-    ProgramIcon { target: String, px: Vec<u8> },
+    ProgramIcon {
+        target: String,
+        px: Vec<u8>,
+    },
+    /// Neither the shell nor the file itself has a picture for this key.
+    Missing {
+        key: String,
+        why: String,
+    },
 }
 
 /// Asking the shell for icons makes it load what other programs plug into it: cloud drives, archivers, version control. They
@@ -61,7 +78,15 @@ pub struct Loader {
     pub rx: Receiver<Done>,
     window: isize,
     message: u32,
-    clerk: Option<ChildStdin>,
+    clerk: Option<Clerk>,
+}
+
+/// What was asked and not answered yet.
+type Pending = Arc<Mutex<Vec<Job>>>;
+
+struct Clerk {
+    ask: ChildStdin,
+    pending: Pending,
 }
 
 impl Loader {
@@ -84,9 +109,12 @@ impl Loader {
                 self.clerk = self.hire();
             }
             let Some(c) = &mut self.clerk else { break };
-            if c.write_all(lines.as_bytes()).is_ok() {
+            c.pending.lock().unwrap().extend(shell.iter().cloned());
+            if c.ask.write_all(lines.as_bytes()).is_ok() {
                 return;
             }
+            // Asked again below, not by the thread that listened to this one.
+            c.pending.lock().unwrap().retain(|p| !shell.iter().any(|j| line(j) == line(p)));
             self.clerk = None;
         }
         self.here(shell);
@@ -97,27 +125,27 @@ impl Loader {
         self.clerk = None;
     }
 
-    fn hire(&self) -> Option<ChildStdin> {
-        use std::os::windows::process::CommandExt;
-        let mut child = Command::new(std::env::current_exe().ok()?)
-            .arg("--clerk")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .creation_flags(CREATE_NO_WINDOW.0)
-            .spawn()
-            .ok()?;
-        let (stdin, mut stdout) = (child.stdin.take()?, child.stdout.take()?);
-        let send = self.sender();
+    fn hire(&self) -> Option<Clerk> {
+        let (child, ask) = start_clerk()?;
+        let pending = Pending::default();
+        let (send, left) = (self.sender(), pending.clone());
         std::thread::spawn(move || {
-            while let Some(d) = receive(&mut stdout) {
-                if !send(d) {
-                    break;
+            listen(child, &left, &send);
+            // Something it loaded made it crash or hang. Ask again one by one, so that only the culprit goes without.
+            let left = std::mem::take(&mut *left.lock().unwrap());
+            for j in left.into_iter().filter(|j| !matches!(j, Job::ProgramIcon(_))) {
+                let alone = Pending::new(Mutex::new(vec![j.clone()]));
+                if let Some((child, mut ask)) = start_clerk() {
+                    let _ = ask.write_all(line(&j).as_bytes());
+                    drop(ask);
+                    listen(child, &alone, &send);
+                }
+                if let (false, Job::Icon { key, .. }) = (alone.lock().unwrap().is_empty(), j) {
+                    send(Done::Missing { key, why: "the shell did not survive the question".into() });
                 }
             }
-            let _ = child.wait();
         });
-        Some(stdin)
+        Some(Clerk { ask, pending })
     }
 
     fn sender(&self) -> impl Fn(Done) -> bool + Send + 'static {
@@ -144,15 +172,51 @@ impl Loader {
     }
 }
 
+fn start_clerk() -> Option<(Child, ChildStdin)> {
+    use std::os::windows::process::CommandExt;
+    let mut child = Command::new(std::env::current_exe().ok()?)
+        .arg("--clerk")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW.0)
+        .spawn()
+        .ok()?;
+    let ask = child.stdin.take()?;
+    Some((child, ask))
+}
+
+/// Passes the answers of a clerk on until it ends.
+fn listen(mut child: Child, pending: &Pending, send: &impl Fn(Done) -> bool) {
+    if let Some(mut out) = child.stdout.take() {
+        while let Some(d) = receive(&mut out) {
+            pending.lock().unwrap().retain(|j| match (&d, j) {
+                (Done::Icon { key, .. } | Done::Missing { key, .. }, Job::Icon { key: k, .. }) => key != k,
+                (Done::ProgramIcon { target, .. } | Done::Missing { key: target, .. }, Job::ProgramIcon(t)) => target != t,
+                (Done::Programs(_), Job::Programs) => false,
+                _ => true,
+            });
+            if !send(d) {
+                break;
+            }
+        }
+    }
+    let _ = child.wait();
+}
+
 fn perform(j: Job) -> Option<Done> {
+    let found = |r: Result<Vec<u8>>, key: String, done: fn(String, Vec<u8>) -> Done| match r {
+        Ok(px) => done(key, px),
+        Err(e) => Done::Missing { key, why: e.to_string() },
+    };
     match j {
-        Job::Icon { key, target } => icon(&target).map(|px| Done::Icon { key, px }),
+        Job::Icon { key, target } => Some(found(icon(&target), key, |key, px| Done::Icon { key, px })),
         Job::Wallpaper { source: s, screens } => {
             let image = s.path.and_then(|p| image::load(&p, s.screen, s.size, s.fit, s.background).ok());
             Some(Done::Wallpaper { image: image.unwrap_or_else(|| plain(s.size, s.background)), screens })
         }
         Job::Programs => Some(Done::Programs(super::apps::installed())),
-        Job::ProgramIcon(target) => icon(&target).map(|px| Done::ProgramIcon { target, px }),
+        Job::ProgramIcon(target) => Some(found(icon(&target), target, |target, px| Done::ProgramIcon { target, px })),
     }
 }
 
@@ -189,43 +253,75 @@ impl Pile {
 }
 
 /// The second process: answers what it reads, and ends when nobody is left to ask.
+///
+/// Extensions of the shell are COM objects that call each other across threads. Every thread here must therefore handle
+/// messages while it waits, this one included: a thread that merely sleeps blocks the others for good.
 pub fn clerk() {
-    let pile = (Mutex::new(Pile::default()), Condvar::new());
-    let work = || {
-        let com = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok();
-        let mut p = pile.0.lock().unwrap();
-        loop {
-            if let Some(j) = p.next() {
-                drop(p);
-                if let Some(d) = perform(j)
-                    && send(&mut std::io::stdout().lock(), &d).is_err()
-                {
-                    // oedess is gone.
-                    std::process::exit(0);
+    const PATIENCE: Duration = Duration::from_secs(8);
+    type Busy = Vec<Option<Instant>>;
+    let threads = std::thread::available_parallelism().map_or(2, |n| n.get().clamp(2, 4));
+    let Ok(bell) = (unsafe { CreateSemaphoreW(None, 0, 1 << 20, None) }) else { return };
+    let bell = bell.0 as isize;
+    let pile = Arc::new(Mutex::new(Pile::default()));
+    let busy: Arc<Mutex<Busy>> = Arc::new(Mutex::new(vec![None; threads]));
+    let workers: Vec<_> = (0..threads)
+        .map(|n| {
+            let (pile, busy) = (pile.clone(), busy.clone());
+            std::thread::spawn(move || {
+                let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+                loop {
+                    let (job, over) = {
+                        let mut p = pile.lock().unwrap();
+                        (p.next(), p.over)
+                    };
+                    let Some(j) = job else {
+                        if over {
+                            break;
+                        }
+                        wait(Some(bell), u32::MAX);
+                        continue;
+                    };
+                    busy.lock().unwrap()[n] = Some(Instant::now());
+                    let d = perform(j);
+                    busy.lock().unwrap()[n] = None;
+                    if d.is_some_and(|d| send(&mut std::io::stdout().lock(), &d).is_err()) {
+                        // oedess is gone.
+                        std::process::exit(0);
+                    }
                 }
-                p = pile.0.lock().unwrap();
-            } else if p.over {
-                break;
-            } else {
-                p = pile.1.wait(p).unwrap();
-            }
+            })
+        })
+        .collect();
+    std::thread::spawn(move || {
+        let ring = |n| drop(unsafe { ReleaseSemaphore(HANDLE(bell as _), n, None) });
+        for l in std::io::stdin().lines().map_while(|l| l.ok()) {
+            pile.lock().unwrap().add(&l);
+            ring(1);
         }
-        drop(p);
-        if com {
-            unsafe { CoUninitialize() };
-        }
-    };
-    std::thread::scope(|s| {
-        for _ in 0..std::thread::available_parallelism().map_or(2, |n| n.get().clamp(2, 4)) {
-            s.spawn(work);
-        }
-        for l in std::io::stdin().lines().map_while(Result::ok) {
-            pile.0.lock().unwrap().add(&l);
-            pile.1.notify_one();
-        }
-        pile.0.lock().unwrap().close();
-        pile.1.notify_all();
+        pile.lock().unwrap().close();
+        ring(threads as i32);
     });
+    while !workers.iter().all(|w| w.is_finished()) {
+        wait(None, 50);
+        if busy.lock().unwrap().iter().flatten().any(|since| since.elapsed() > PATIENCE) {
+            // One request hangs. The parent asks again for all that is missing.
+            std::process::exit(1);
+        }
+    }
+    // Without the farewells: extensions are known to crash on the way out.
+    std::process::exit(0);
+}
+
+/// Waits for `bell`, or `ms`, while handling messages.
+fn wait(bell: Option<isize>, ms: u32) {
+    let bell = bell.map(|b| [HANDLE(b as _)]);
+    unsafe {
+        MsgWaitForMultipleObjectsEx(bell.as_ref().map(|b| &b[..]), ms, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        let mut m = MSG::default();
+        while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
+            DispatchMessageW(&m);
+        }
+    }
 }
 
 // Neither names nor paths can hold a tab or a line break on Windows.
@@ -258,6 +354,7 @@ fn send(out: &mut impl Write, d: &Done) -> std::io::Result<()> {
             list = all.iter().map(|p| format!("{}\t{}\n", p.name, p.target)).collect();
             (b'l', "", list.as_bytes())
         }
+        Done::Missing { key, why } => (b'x', key.as_str(), why.as_bytes()),
         Done::Wallpaper { .. } => return Ok(()),
     };
     out.write_all(&[kind])?;
@@ -284,6 +381,7 @@ fn receive(from: &mut impl Read) -> Option<Done> {
     match kind[0] {
         b'i' if picture => Some(Done::Icon { key: name, px: data }),
         b'p' if picture => Some(Done::ProgramIcon { target: name, px: data }),
+        b'x' => Some(Done::Missing { key: name, why: String::from_utf8_lossy(&data).into_owned() }),
         b'l' => {
             let program = |l: &str| {
                 let (name, target) = l.split_once('\t')?;
@@ -300,19 +398,77 @@ fn plain((w, h): (u32, u32), [r, g, b]: [u8; 3]) -> Image {
 }
 
 /// The best picture Windows has for a file, a shortcut or a packaged application.
-fn icon(target: &str) -> Option<Vec<u8>> {
-    unsafe {
-        let f: IShellItemImageFactory = SHCreateItemFromParsingName(&wide(target), None).ok()?;
-        let at = |side: i32, flags| {
-            let bmp = f.GetImage(SIZE { cx: side, cy: side }, flags).ok()?;
-            let r = from_bitmap(bmp);
-            let _ = DeleteObject(bmp.into());
-            r
-        };
-        // Ask for the largest size: scaling 256 down beats scaling 48 up.
-        let px = at(256, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK)?;
-        if adrift(&px) { at(48, SIIGBF_ICONONLY).or(Some(px)) } else { Some(px) }
+fn icon(target: &str) -> Result<Vec<u8>> {
+    match from_shell(target) {
+        Ok(px) => Ok(px),
+        // The shell may be confused by an extension; the file still holds its icon.
+        Err(e) => from_file(target).ok_or(e),
     }
+}
+
+const E_PENDING: HRESULT = HRESULT(0x8000000Au32 as i32);
+
+fn from_shell(target: &str) -> Result<Vec<u8>> {
+    let at = |f: &IShellItemImageFactory, side: i32, flags| unsafe {
+        let mut tries = 0;
+        let bmp = loop {
+            match f.GetImage(SIZE { cx: side, cy: side }, flags) {
+                // Being prepared, for example downloaded.
+                Err(e) if e.code() == E_PENDING && tries < 20 => {
+                    tries += 1;
+                    wait(None, 100);
+                }
+                r => break r?,
+            }
+        };
+        let r = from_bitmap(bmp);
+        let _ = DeleteObject(bmp.into());
+        r.ok_or_else(|| Error::from(E_FAIL))
+    };
+    let f: IShellItemImageFactory = unsafe { SHCreateItemFromParsingName(&wide(target), None)? };
+    // Ask for the largest size: scaling 256 down beats scaling 48 up.
+    let px = at(&f, 256, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK)?;
+    if adrift(&px) { at(&f, 48, SIIGBF_ICONONLY).or(Ok(px)) } else { Ok(px) }
+}
+
+fn from_file(path: &str) -> Option<Vec<u8>> {
+    let mut name = [0u16; MAX_PATH as usize];
+    let w: Vec<u16> = path.encode_utf16().collect();
+    name.get_mut(..w.len()).filter(|n| n.len() < MAX_PATH as usize)?.copy_from_slice(&w);
+    let mut found = [HICON::default()];
+    unsafe {
+        let n = PrivateExtractIconsW(&name, 0, 256, 256, Some(&mut found), None, 0);
+        if n == 0 || n == u32::MAX || found[0].is_invalid() {
+            return None;
+        }
+        let px = from_hicon(found[0], 256);
+        let _ = DestroyIcon(found[0]);
+        px
+    }
+}
+
+/// The icon a window shows in its corner and on the taskbar.
+pub fn of_window(h: HWND) -> Option<Vec<u8>> {
+    let ask = |kind: u32| unsafe {
+        let mut r = 0usize;
+        SendMessageTimeoutW(h, WM_GETICON, WPARAM(kind as usize), LPARAM(0), SMTO_ABORTIFHUNG | SMTO_BLOCK, 60, Some(&mut r));
+        (r != 0).then_some(HICON(r as _))
+    };
+    let class = || {
+        let r = unsafe { GetClassLongPtrW(h, GCLP_HICON) };
+        (r != 0).then_some(HICON(r as _))
+    };
+    let icon = ask(ICON_BIG).or_else(class).or_else(|| ask(ICON_SMALL2))?;
+    let mut i = ICONINFO::default();
+    let mut b = BITMAP::default();
+    unsafe {
+        GetIconInfo(icon, &mut i).ok()?;
+        let of = if i.hbmColor.is_invalid() { i.hbmMask } else { i.hbmColor };
+        GetObjectW(of.into(), size_of::<BITMAP>() as i32, Some((&mut b as *mut BITMAP).cast()));
+        let _ = DeleteObject(i.hbmMask.into());
+        let _ = DeleteObject(i.hbmColor.into());
+    }
+    from_hicon(icon, b.bmWidth.clamp(16, 256))
 }
 
 /// Old programs only have small icons. Asked for a large one, Windows leaves them in the middle of an empty square, with
