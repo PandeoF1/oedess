@@ -31,6 +31,15 @@ sans service en arrière-plan.
 - **Trois styles** : `onde` (le sien), `cupertino` (proche de macOS), `ilots` (barres flottantes façon Linux).
 - [**Réglages**](docs/settings.jpg) dans une fenêtre, ou dans un fichier TOML appliqué dès l'enregistrement, commentaires conservés.
 
+## Fenêtres agrandies et plein écran
+
+Par défaut (`dock.visibility = "smart"`), le dock s'efface dès qu'une fenêtre a besoin de sa place et revient quand la
+souris touche le bord de l'écran. `always` lui garde sa place, `overlay` le laisse par-dessus, `auto-hide` le cache toujours.
+
+En plein écran, barre et dock disparaissent entièrement : rien ne reste par-dessus un jeu, pas même une bande invisible.
+La touche Windows les ramène avec le lanceur, et les renvoie. Seule exception, le plein écran *exclusif* de certains jeux,
+par-dessus lequel aucun programme ne peut dessiner : choisir « fenêtré sans bordure » dans leurs options.
+
 ## Plusieurs écrans et ultra-large
 
 Chaque écran a sa barre, son dock, son verre, son échelle et son propre passage en plein écran : un film sur l'un ne
@@ -62,7 +71,8 @@ oedess --quit       quitter
 oedess --restore    rendre la barre des tâches, en dernier recours
 ```
 
-Au clavier : `Ctrl+Alt+Espace` ouvre le lanceur, `Ctrl+Alt+D` va au dock, `Ctrl+Alt+B` à la barre. Ensuite flèches, `Tab`, `Entrée`, `Maj+F10` pour le menu,
+Au clavier : la touche Windows seule ou `Ctrl+Alt+Espace` ouvre le lanceur (`launcher.windows_key = false` rend le menu
+Démarrer), `Ctrl+Alt+D` va au dock, `Ctrl+Alt+B` à la barre. Ensuite flèches, `Tab`, `Entrée`, `Maj+F10` pour le menu,
 `Échap` pour revenir.
 
 ## Le verre
@@ -110,6 +120,8 @@ suivies depuis Windows, contraste du texte testé sur fond clair et sombre.
   accès : elles gardent les raccourcis standards.
 - Depuis Windows 11 24H2, la liste des réseaux Wi-Fi exige l'accès à la localisation. Le panneau le dit et mène au réglage.
 - La luminosité d'un écran externe demande qu'il accepte DDC/CI ; sinon le curseur n'apparaît pas.
+- Quand une fenêtre lancée en administrateur a le focus, Windows cache les touches aux autres programmes : la touche
+  Windows ouvre alors le menu Démarrer.
 - Les notifications restent celles de Windows.
 - Essayé en CI avec deux écrans simulés, mais pas encore avec deux vrais. Wi-Fi, Bluetooth, luminosité, batterie et
   lecture en cours n'existent pas sur ces machines : ce code n'a pas encore rencontré de matériel.
