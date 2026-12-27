@@ -95,8 +95,9 @@ jobs:
       - name: Package
         shell: pwsh
         run: |
-          $setup = Get-Item target/installer/oedess-*-setup.exe
-          $version = $setup.Name -replace '^oedess-(.+)-setup\.exe$', '$1'
+          $version = [regex]::Match((Get-Content Cargo.toml -Raw), '(?m)^version = "([\d.]+)"').Groups[1].Value
+          # By its name: one of an earlier version may still be there.
+          $setup = Get-Item "target/installer/oedess-$version-setup.exe"
           New-Item -ItemType Directory dist | Out-Null
           Copy-Item $setup dist
           Compress-Archive target/release/oedess.exe, config.example.toml "dist/oedess-$version-portable.zip"

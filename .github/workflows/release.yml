@@ -78,6 +78,8 @@ jobs:
           TAG: ${{ needs.version.outputs.tag }}
         run: |
           (cd dist && sha256sum -c SHA256SUMS)
+          # These, and nothing else.
+          diff <(LC_ALL=C ls dist) <(printf '%s\n' SHA256SUMS "oedess-${TAG#v}-portable.zip" "oedess-${TAG#v}-setup.exe" | LC_ALL=C sort)
           awk -v v="${TAG#v}" '/^## /{on = ($2 == v); next} on' CHANGELOG.md > notes.md
           # 0.x versions are marked as previews.
           case "$TAG" in v0.*) early=--prerelease ;; *) early= ;; esac
