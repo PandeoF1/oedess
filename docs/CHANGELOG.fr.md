@@ -16,6 +16,7 @@ Alt+Tab là où on le cherche, et une nouvelle tête pour le terminal.
 ### Corrigé
 
 - La courbe du widget réseau était en escalier. Elle est lisse maintenant.
+- Lecture et pause laissent chaque musique à sa place. Elles l'échangeaient avec l'autre.
 
 ## 0.3.1 - 2026-12-27
 

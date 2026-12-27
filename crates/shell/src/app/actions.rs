@@ -149,7 +149,7 @@ impl App {
             }
             Action::Media(op) => {
                 match (&self.player, &self.model.playing) {
-                    (Some(p), Some(m)) if self.helper.is_none() => p.tell(Note::Do(m.track.source.clone(), op)),
+                    (Some(p), Some(m)) => p.tell(Note::Do(m.track.source.clone(), op)),
                     _ => self.ask(Ask::Media(op)),
                 }
                 return Ok(());

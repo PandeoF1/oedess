@@ -16,6 +16,7 @@ Alt+Tab where one looks for it, and a new face for the terminal.
 ### Fixed
 
 - The curve of the network widget was made of steps. It is smooth now.
+- Play and pause on a player leave it where it is. They used to exchange it with the other one.
 
 ## 0.3.1 - 2026-12-27
 
