@@ -1,8 +1,10 @@
 //! Hiding the Windows taskbar, putting it back whatever happens, and reserving screen space.
 
 use std::sync::atomic::{AtomicIsize, Ordering::Relaxed};
+use std::time::Duration;
 
-use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, RECT};
+use windows::Win32::Foundation::{COLORREF, CloseHandle, FILETIME, HWND, LPARAM, RECT};
+use windows::Win32::System::SystemInformation::GetSystemTimeAsFileTime;
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -29,6 +31,32 @@ fn bars() -> Vec<HWND> {
 
 pub fn main_bar() -> Option<HWND> {
     bars().into_iter().next()
+}
+
+/// How long Explorer is left alone after it has started.
+pub const STARTING: Duration = Duration::from_secs(10);
+
+/// Whether the Explorer behind this taskbar has had the time to start.
+pub fn settled(h: HWND) -> bool {
+    // Asked for every message passed on: once true, it stays so for as long as the window lives.
+    static KNOWN: AtomicIsize = AtomicIsize::new(0);
+    if KNOWN.load(Relaxed) == h.0 as isize {
+        return true;
+    }
+    let settled = unsafe {
+        let mut pid = 0;
+        GetWindowThreadProcessId(h, Some(&mut pid));
+        let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return true };
+        let [mut born, mut a, mut b, mut c] = [FILETIME::default(); 4];
+        let known = GetProcessTimes(p, &mut born, &mut a, &mut b, &mut c).is_ok();
+        let _ = CloseHandle(p);
+        let at = |t: FILETIME| (t.dwHighDateTime as u64) << 32 | t.dwLowDateTime as u64;
+        !known || at(GetSystemTimeAsFileTime()).saturating_sub(at(born)) as u128 > STARTING.as_nanos() / 100
+    };
+    if settled {
+        KNOWN.store(h.0 as isize, Relaxed);
+    }
+    settled
 }
 
 /// Our window that stands in front of the taskbar to see the icons go by. See `tray`.

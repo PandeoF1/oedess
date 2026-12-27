@@ -298,6 +298,8 @@ pub struct App {
     /// The programs used last, the latest first, and when to write that down.
     recents: Vec<recent::Recent>,
     recents_at: Option<Instant>,
+    /// When Explorer, started again, can be told about the icons it has missed.
+    icons_at: Option<Instant>,
     /// When we last asked for the title bar of a window, and how many times in a row it did not last.
     captions: HashMap<isize, (Instant, u8)>,
     save_at: Option<Instant>,
@@ -500,6 +502,7 @@ impl App {
             recent: Vec::new(),
             recents: std::fs::read_to_string(popups::recents_file()).map(|t| recent::read(&t)).unwrap_or_default(),
             recents_at: None,
+            icons_at: None,
             save_at: None,
             trim_at: Some(now + Duration::from_secs(3)),
             quit: false,
@@ -569,6 +572,7 @@ impl App {
         }
         if let Some(t) = &self.tray {
             t.raise();
+            self.icons_at = Some(Instant::now() + taskbar::STARTING + Duration::from_secs(1));
         }
         self.strips_tries = 8;
         self.strips_until = Some(Instant::now() + Duration::from_secs(30));
@@ -652,6 +656,7 @@ impl App {
             self.shot_until,
             self.save_at,
             self.recents_at,
+            self.icons_at,
             self.trim_at,
             self.strips_at,
             self.switching.as_ref().and_then(Switching::next),
@@ -751,6 +756,13 @@ impl App {
                 if self.panel() == Some(PanelKind::Pads) {
                     self.fit_popup()?;
                 }
+            }
+        }
+        if due(self.icons_at) {
+            self.icons_at = None;
+            if let Some(t) = &self.tray {
+                self.echo = true;
+                t.ask_again();
             }
         }
         self.pane_timers();

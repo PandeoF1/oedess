@@ -38,6 +38,7 @@ A desktop of its own, windows made of glass, and glass that bends what is really
 - A terminal or a folder shows the task manager and the settings behind it, and these show up in shared screens.
 - Panels no longer open black, and live glass survives the lock screen.
 - The taskbar of Windows no longer flashes when the style changes.
+- Explorer can start over while oedess runs without crashing again and again.
 - Applications that keep each version in its own folder, such as Discord, have a single icon.
 
 ## 0.1.0 - 2026-12-26
