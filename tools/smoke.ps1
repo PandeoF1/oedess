@@ -307,8 +307,22 @@ Write-Host "        notifications: $($n.Setting)"
 $n.Show([Windows.UI.Notifications.ToastNotification]::new($x))
 '@
     Set-Content "$Out\toast.ps1" $toast
+    # Off on a server, where nobody has an account to speak of.
+    foreach ($root in 'HKLM:', 'HKCU:') {
+        $key = "$root\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\userNotificationListener"
+        New-Item $key -Force | Set-ItemProperty -Name Value -Value Allow
+        New-Item "$key\NonPackaged" -Force | Set-ItemProperty -Name Value -Value Allow
+    }
+    $access = powershell -NoProfile -Command '[Windows.UI.Notifications.Management.UserNotificationListener, Windows.UI.Notifications.Management, ContentType = WindowsRuntime]::Current.GetAccessStatus()'
+    Write-Host "        access to the notifications: $access"
     powershell -NoProfile -ExecutionPolicy Bypass -File "$Out\toast.ps1" | Write-Host
-    Check 'a notification rings the bell' (Until 8 { $null -ne (Find 'Menu Bar|Barre des menus' '^Notifications \d') })
+    $rang = Until 8 { $null -ne (Find 'Menu Bar|Barre des menus' '^Notifications \d') }
+    if ($rang -or "$access" -match 'Allowed') { Check 'a notification rings the bell' $rang }
+    else {
+        # Then the user is told, and the bubbles of Windows stay.
+        Write-Host '        NOT TESTED: this machine does not let programs read the notifications'
+        Check 'it says why there are no notifications' ([bool](Select-String 'does not let us read them: ' "$env:LOCALAPPDATA\oedess\oedess.log" -Quiet))
+    }
     $e = Find 'Menu Bar|Barre des menus' '^Notifications \d'
     if ($e) {
         $x, $y = Middle $e; Click $x $y; Start-Sleep 1

@@ -427,6 +427,8 @@ strings! {
     GlassNotices: "Notifications in glass", "Notifications en verre";
     GlassNoticesHint: "Below the bar, instead of those of Windows. Quiet when Windows is set to Do not disturb.",
         "Sous la barre, à la place de celles de Windows. En silence quand Windows est sur Ne pas déranger.";
+    NoticesDenied: "Windows does not let programs read them. See its settings, Privacy, Notifications.",
+        "Windows ne laisse pas les programmes les lire. Voir ses paramètres, Confidentialité, Notifications.";
     PlainNoticesHint: "Windows shows them. The bell in the bar still lists them.",
         "Windows les affiche. La cloche de la barre les liste toujours.";
     NoticesInGames: "Also during games", "Aussi pendant les jeux";

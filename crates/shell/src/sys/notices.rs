@@ -108,12 +108,12 @@ pub fn duration() -> u32 {
     s.clamp(5, 300)
 }
 
-/// Reads them all, the latest first, and posts `message` when done. `None`: Windows does not let us.
-pub fn read(window: HWND, message: u32) -> Receiver<Option<Vec<Notice>>> {
+/// Reads them all, the latest first, and posts `message` when done. Otherwise says why Windows does not let us.
+pub fn read(window: HWND, message: u32) -> Receiver<std::result::Result<Vec<Notice>, String>> {
     let (tx, rx) = channel();
     let window = window.0 as isize;
     std::thread::spawn(move || {
-        let _ = tx.send(apart(all).ok().flatten());
+        let _ = tx.send(apart(all).map_err(|e| e.to_string()).and_then(|v| v.ok_or_else(|| "access is off".into())));
         let _ = unsafe { PostMessageW(Some(HWND(window as _)), message, WPARAM(1), LPARAM(0)) };
     });
     rx

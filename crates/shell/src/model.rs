@@ -835,6 +835,8 @@ pub struct Model {
     pub picked: Vec<String>,
     /// The latest first.
     pub notices: Vec<Notice>,
+    /// Windows does not let us read them.
+    pub notices_denied: bool,
     /// The one being given a name.
     pub naming: Option<(String, Field)>,
     pub agenda: Agenda,

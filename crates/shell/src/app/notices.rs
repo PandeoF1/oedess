@@ -12,7 +12,7 @@ const HIDDEN: Duration = Duration::from_secs(15);
 #[derive(Default)]
 pub(super) struct Notices {
     watch: Option<notices::Watch>,
-    reading: Option<Receiver<Option<Vec<Notice>>>>,
+    reading: Option<Receiver<std::result::Result<Vec<Notice>, String>>>,
     /// Something came while reading.
     again: bool,
     /// Those that were there at the last look. Nothing yet: whatever is found is old.
@@ -22,7 +22,6 @@ pub(super) struct Notices {
     pub veiled: Option<Instant>,
     /// Since when, with a bubble of theirs behind all along.
     since: Option<Instant>,
-    denied: bool,
 }
 
 /// Those on display, on the main screen.
@@ -69,7 +68,9 @@ impl App {
     pub(super) fn notice_heard(&mut self) {
         // One of theirs that is still there waits for an answer: a call, an alarm. It stays in sight.
         let waits = self.notices.veiled.is_none() && notices::staged();
-        if self.cfg.notifications.bubbles && !waits && notices::welcome(self.cfg.notifications.games) {
+        // Nor is there anything to show instead of theirs before the first look, or without being allowed one.
+        let able = self.notices.known.is_some() && !self.model.notices_denied;
+        if self.cfg.notifications.bubbles && able && !waits && notices::welcome(self.cfg.notifications.games) {
             // Before it comes on display, which takes longer than reading what it says. It is not hidden for good: with the time
             // they are given, only those that wait for an answer are still there.
             let now = Instant::now();
@@ -97,13 +98,18 @@ impl App {
         if std::mem::take(&mut self.notices.again) {
             self.read_notices();
         }
-        let Some(mut list) = answer else {
-            if !std::mem::replace(&mut self.notices.denied, true) {
-                crate::log("notifications: Windows does not let us read them");
+        let mut list = match answer {
+            Ok(l) => l,
+            Err(why) => {
+                if !std::mem::replace(&mut self.model.notices_denied, true) {
+                    crate::log(&format!("notifications: Windows does not let us read them: {why}"));
+                    self.redraw_settings();
+                }
+                self.unveil();
+                return Ok(());
             }
-            self.unveil();
-            return Ok(());
         };
+        self.model.notices_denied = false;
         let known = self.notices.known.replace(list.iter().map(|n| n.id).collect());
         let mut jobs = Vec::new();
         for n in &mut list {

@@ -1020,6 +1020,7 @@ fn demo(p: &mut Painter, lang: Lang) -> Result<Model> {
             .into(),
         picked: vec!["Budget.xlsx".into()],
         notices,
+        notices_denied: false,
         dark: true,
         autostart: true,
         config_error: None,

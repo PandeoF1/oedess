@@ -128,7 +128,7 @@ impl SettingsView {
             Tab::Appearance => appearance(ui, &mut p, c, m),
             Tab::Glass => glass(ui, &mut p, c, self.spot),
             Tab::Music => music(ui, &mut p, c),
-            Tab::Notices => notices(ui, &mut p, c),
+            Tab::Notices => notices(ui, &mut p, c, m.notices_denied),
             Tab::Dock => dock(ui, &mut p, c),
             Tab::Bar => bar(ui, &mut p, c, m),
             Tab::Widgets => widgets(ui, &mut p, c, self.edit.as_ref()),
@@ -691,14 +691,19 @@ fn bar(ui: &mut Ui, p: &mut Page, c: &Config, m: &Model) {
     p.y += h + 8.0;
 }
 
-fn notices(ui: &mut Ui, p: &mut Page, c: &Config) {
+fn notices(ui: &mut Ui, p: &mut Page, c: &Config, denied: bool) {
     let n = &c.notifications;
     let g = p.group(ui, 1 + n.bubbles as usize);
     p.switch(ui, g, 0, S::GlassNotices, n.bubbles, Action::Set("notifications.bubbles", Setting::Flag(!n.bubbles)));
     if n.bubbles {
         p.switch(ui, g, 1, S::NoticesInGames, n.games, Action::Set("notifications.games", Setting::Flag(!n.games)));
     }
-    p.hint(ui, if n.bubbles { S::GlassNoticesHint } else { S::PlainNoticesHint });
+    let hint = match (denied, n.bubbles) {
+        (true, _) => S::NoticesDenied,
+        (_, true) => S::GlassNoticesHint,
+        _ => S::PlainNoticesHint,
+    };
+    p.hint(ui, hint);
     p.link(ui, S::Notifications, Action::System(SystemOp::Notifications));
 }
 
