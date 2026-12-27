@@ -42,7 +42,7 @@ pub fn files() -> Vec<DeskFile> {
         let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
         let bare = matches!(ext.as_str(), "lnk" | "url") && m.is_file();
         let name = if bare { path.file_stem() } else { path.file_name() }.unwrap_or_default().to_string_lossy().into_owned();
-        out.push((m.is_file(), DeskFile { path: path.to_string_lossy().into_owned(), name }));
+        out.push((m.is_file(), DeskFile { path: path.to_string_lossy().into_owned(), name, folder: m.is_dir() }));
     }
     // Folders first, as Explorer does.
     out.sort_by_cached_key(|(file, f)| (*file, f.name.to_lowercase()));
@@ -115,7 +115,16 @@ pub fn show_explorers() {
     }
 }
 
-/// Shows the menu of a file from another copy of oedess: it loads whatever other programs plug into the shell.
+/// The properties of a file, from another copy of oedess.
+pub fn properties(path: &str) {
+    let Ok(exe) = std::env::current_exe() else { return };
+    if let Ok(c) = std::process::Command::new(exe).args(["--properties", path]).spawn() {
+        let _ = unsafe { AllowSetForegroundWindow(c.id()) };
+    }
+}
+
+/// Shows the menu of a file from another copy of oedess: it loads whatever other programs plug into the shell. Without a path,
+/// that of the desktop itself.
 pub fn menu(path: &str) {
     let mut p = POINT::default();
     let _ = unsafe { GetCursorPos(&mut p) };
@@ -166,8 +175,12 @@ pub fn run_menu(path: &str, x: i32, y: i32) -> Result<()> {
             CreateWindowExW(WS_EX_TOOLWINDOW, w!("oedess.menu"), PCWSTR::null(), WS_POPUP, x, y, 0, 0, None, None, Some(instance), None)?;
         let _ = SetForegroundWindow(owner);
 
-        let item: IShellItem = SHCreateItemFromParsingName(&wide(path), None)?;
-        let c: IContextMenu = item.BindToHandler(None, &BHID_SFUIObject)?;
+        let c: IContextMenu = if path.is_empty() {
+            SHGetDesktopFolder()?.CreateViewObject(owner)?
+        } else {
+            let item: IShellItem = SHCreateItemFromParsingName(&wide(path), None)?;
+            item.BindToHandler(None, &BHID_SFUIObject)?
+        };
         let m = CreatePopupMenu()?;
         c.QueryContextMenu(m, 0, 1, 0x7fff, CMF_NORMAL).ok()?;
         SHOWN.with(|s| *s.borrow_mut() = Some(c.clone()));
@@ -191,7 +204,7 @@ pub fn run_menu(path: &str, x: i32, y: i32) -> Result<()> {
 }
 
 /// The properties of a file, or the progress of a deletion, are windows of this process: stay as long as they do.
-unsafe fn linger() {
+pub(super) unsafe fn linger() {
     unsafe extern "system" fn each(h: HWND, found: LPARAM) -> BOOL {
         unsafe {
             let mut pid = 0;

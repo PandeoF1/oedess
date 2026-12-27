@@ -143,9 +143,45 @@ strings! {
     WidgetDial: "Clock with hands", "Horloge à aiguilles";
     WidgetWeather: "Weather", "Météo";
     WidgetMedia: "Music", "Musique";
-    DeskIcons: "Place the desktop icons myself", "Icônes du bureau, placées où l’on veut";
-    DeskHint: "Drag icons and widgets anywhere on the main display. Double click opens, right click shows the Windows menu.",
-        "Glisser icônes et widgets où l’on veut sur l’écran principal. Double-clic pour ouvrir, clic droit pour le menu de Windows.";
+    DeskIcons: "Desktop icons", "Icônes du bureau";
+    DeskWindows: "Windows’ own", "De Windows";
+    DeskOwn: "Free", "Libres";
+    DeskNone: "None", "Aucune";
+    DeskHint: "Free: icons go anywhere on the main display, with a menu made of glass. None: only the widgets, if any.",
+        "Libres : les icônes se posent où l’on veut sur l’écran principal, avec un menu en verre. Aucune : seulement les widgets, s’il y en a.";
+    HideDeskIcons: "Hide the icons", "Masquer les icônes";
+    ShowDeskIcons: "Show the icons", "Afficher les icônes";
+    ShowWidgetsMenu: "Show the widgets", "Afficher les widgets";
+    RemoveWidget: "Remove this widget", "Retirer ce widget";
+    ChooseWidgets: "Choose widgets…", "Choisir les widgets…";
+    NewFolder: "New folder", "Nouveau dossier";
+    NewFile: "New text file", "Nouveau fichier texte";
+    FolderName: "New folder", "Nouveau dossier";
+    TextName: "New text", "Nouveau texte";
+    Rename: "Rename", "Renommer";
+    ToTrash: "Move to Recycle Bin", "Mettre à la corbeille";
+    Properties: "Properties", "Propriétés";
+    MoreOptions: "Windows menu…", "Menu de Windows…";
+    LockPicture: "Use the wallpaper on the lock screen", "Mettre le fond d’écran sur l’écran de verrouillage";
+    ChangeWallpaper: "Change the wallpaper…", "Changer le fond d’écran…";
+    DisplaySettings: "Display settings…", "Réglages d’affichage…";
+    Agenda: "My calendar", "Mon agenda";
+    AgendaNone: "Private iCal address", "Adresse iCal privée";
+    AgendaHint: "Google Calendar on the web: Settings, the calendar, “Secret address in iCal format”. Copy it, click the field, Ctrl+V. It stays on this PC.",
+        "Google Agenda sur le web : Paramètres, l’agenda voulu, « Adresse secrète au format iCal ». La copier, cliquer le champ, Ctrl+V. Elle reste sur ce PC.";
+    LinkAgenda: "Link my calendar…", "Relier mon agenda…";
+    OpenAgenda: "Open Google Calendar…", "Ouvrir Google Agenda…";
+    NewEvent: "New event", "Nouvel événement";
+    NoEvent: "Nothing planned", "Rien de prévu";
+    AllDay: "all day", "journée";
+    AgendaFailed: "This calendar cannot be read", "Cet agenda est illisible";
+    PlayerVolume: "Volume of the player", "Volume du lecteur";
+    BluetoothSettings: "Bluetooth settings…", "Réglages Bluetooth…";
+    PadSettings: "Test and calibrate…", "Tester et calibrer…";
+    PadShake: "Make it vibrate", "Faire vibrer";
+    PadOff: "Disconnect", "Déconnecter";
+    ToBar: "Show in the bar", "Afficher dans la barre";
+    TrayHint: "Drag onto the bar, or click +", "Glisser sur la barre, ou cliquer sur +";
     ResetPlaces: "Tidy up the desktop", "Ranger le bureau";
     City: "City for the weather", "Ville pour la météo";
     CityNone: "None", "Aucune";

@@ -1,8 +1,10 @@
+use windows::Storage::StorageFile;
+use windows::System::UserProfile::LockScreen;
 use windows::Win32::Foundation::RECT;
-use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance, CoTaskMemFree};
+use windows::Win32::System::Com::{CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree};
 use windows::Win32::UI::Shell::{DWPOS_CENTER, DWPOS_FIT, DWPOS_SPAN, DWPOS_STRETCH, DWPOS_TILE, DesktopWallpaper, IDesktopWallpaper};
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{PCWSTR, Result};
+use windows::core::{HSTRING, PCWSTR, Result};
 
 use super::pictures::Source;
 use crate::gfx::image::Fit;
@@ -12,6 +14,26 @@ pub fn source(screen: RECT, size: (u32, u32)) -> Source {
     let (w, h) = ((screen.right - screen.left) as u32, (screen.bottom - screen.top) as u32);
     let (path, fit, background) = current(screen).unwrap_or((String::new(), Fit::Fill, [24, 28, 34]));
     Source { path: (!path.is_empty()).then(|| path.into()), screen: (w, h), size, fit, background }
+}
+
+/// Gives the lock screen of Windows the picture of the desktop. The lock screen itself stays that of Windows: it guards the
+/// session, and nothing may stand in front of it.
+pub fn lock_picture() {
+    std::thread::spawn(|| {
+        let set = || -> Result<()> {
+            unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).ok()? };
+            // The main screen always starts at the origin.
+            let path = current(RECT::default())?.0;
+            let file = StorageFile::GetFileFromPathAsync(&HSTRING::from(path))?.join()?;
+            LockScreen::SetImageFileAsync(&file)?.join()?;
+            Ok(())
+        };
+        // A plain color is not a picture. Either way, that page shows what the lock screen looks like now.
+        if let Err(e) = set() {
+            crate::log(&format!("lock screen: {e}"));
+        }
+        super::apps::open("ms-settings:lockscreen");
+    });
 }
 
 fn current(screen: RECT) -> Result<(String, Fit, [u8; 3])> {

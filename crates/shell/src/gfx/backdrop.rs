@@ -12,12 +12,14 @@ use super::image::Image;
 /// Lines of the wallpaper kept. It is only ever seen through a lens: more would be memory for nothing. The other side
 /// follows the shape of the screen, so that an ultra-wide one is not blurrier than its neighbour.
 const LINES: u32 = 720;
-/// Lines of the blurred copy.
+/// Lines of the reduced copy, for wide blurs, and of the blurred one.
+const MID: u32 = 360;
 const SOFT: u32 = 180;
 const THUMB: usize = 48;
 
 pub struct Backdrop {
     pub sharp: Texture,
+    pub mid: Texture,
     pub soft: Texture,
     scratch: Texture,
     /// Luminance of the picture on a coarse grid, to pick a text colour that can be read on it.
@@ -46,19 +48,34 @@ impl Backdrop {
     }
 
     fn around(gfx: &Gfx, sharp: Texture, lum: Vec<f32>) -> Result<Self> {
-        let k = (sharp.w.min(sharp.h) / SOFT).max(1);
-        let (w, h) = ((sharp.w / k).max(1), (sharp.h / k).max(1));
-        Ok(Self { soft: gfx.texture(w, h, None, true)?, scratch: gfx.texture(w, h, None, true)?, sharp, lum })
+        let small = |lines: u32| {
+            let k = (sharp.w.min(sharp.h) / lines).max(1);
+            gfx.texture((sharp.w / k).max(1), (sharp.h / k).max(1), None, true)
+        };
+        Ok(Self { mid: small(MID)?, soft: small(SOFT)?, scratch: small(SOFT)?, sharp, lum })
+    }
+
+    /// Room for a picture of `below` with something laid over it.
+    pub fn like(gfx: &Gfx, below: &Backdrop) -> Result<Self> {
+        Self::around(gfx, gfx.texture(below.sharp.w, below.sharp.h, None, true)?, below.lum.clone())
+    }
+
+    /// Becomes `below` with `above` on it, both seen whole, inside `area` (0..=1).
+    pub fn compose(&self, gfx: &Gfx, below: &Backdrop, above: &Texture, frost: f32, area: Rect) -> Result<()> {
+        gfx.lay(&below.sharp, &self.sharp, area, false)?;
+        gfx.lay(above, &self.sharp, area, true)?;
+        self.blur(gfx, frost, area)
     }
 
     /// Recomputes the blurred picture inside `area` (0..=1).
     pub fn blur(&self, gfx: &Gfx, frost: f32, area: Rect) -> Result<()> {
-        // Up to 3 % of the monitor's short side: about 32 px on a 1080p screen.
-        let sigma = (frost.clamp(0.0, 1.0) * 0.0297 * self.soft.w.min(self.soft.h) as f32).max(0.05);
+        // From 1.6 to 3.4 % of the monitor's short side: about 17 to 36 px on a 1080p screen. This is what lies behind text: any
+        // less, and the lines of a document underneath stay lines.
+        let sigma = (0.016 + 0.018 * frost.clamp(0.0, 1.0)) * self.soft.w.min(self.soft.h) as f32;
         let margin = 3.0 * sigma / self.soft.w as f32;
         let wide = area.inset_xy(-margin, -margin * self.soft.w as f32 / self.soft.h as f32);
-        let texel = (1.0 / self.sharp.w as f32, 1.0 / self.sharp.h as f32);
-        gfx.blur(&self.sharp, &self.soft, [texel.0 * 1.5, texel.1 * 1.5], 1.0, wide)?;
+        gfx.shrink(&self.sharp, &self.mid, wide)?;
+        gfx.shrink(&self.mid, &self.soft, wide)?;
         gfx.blur(&self.soft, &self.scratch, [1.0 / self.soft.w as f32, 0.0], sigma, wide)?;
         gfx.blur(&self.scratch, &self.soft, [0.0, 1.0 / self.soft.h as f32], sigma, area)
     }

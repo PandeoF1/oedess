@@ -34,6 +34,8 @@ struct Slot {
     active: Spring,
     launched: Option<f32>,
     rest_x: f32,
+    /// Its middle as it was last drawn, wave included.
+    seen: f32,
 }
 
 /// The dock is laid out along the edge of the screen it sits on, and up from that edge, wherever the edge is.
@@ -85,6 +87,8 @@ pub struct DockView {
     span: (f32, f32, f32),
     /// The same at rest, on the screen.
     rest: (f32, f32, f32),
+    /// Middle of the separator between what is pinned and what is only open.
+    rule: f32,
 }
 
 pub struct Drag {
@@ -95,6 +99,16 @@ pub struct Drag {
     pub up: f32,
     /// From the pointer to the middle of the icon.
     pub grab: f32,
+    /// It was pinned when it was taken.
+    pub pinned: bool,
+}
+
+/// Where the icon that was dragged ends up.
+pub struct Landing {
+    /// The keys of all applications, in their new order.
+    pub order: Vec<String>,
+    /// On which side of the separator.
+    pub pinned: bool,
 }
 
 impl Default for DockView {
@@ -114,6 +128,7 @@ impl Default for DockView {
             edge: Edge::Bottom,
             span: (0.0, 0.0, 0.0),
             rest: (0.0, 0.0, 0.0),
+            rule: f32::MAX,
         }
     }
 }
@@ -121,6 +136,10 @@ impl Default for DockView {
 impl DockView {
     /// Reconciles the animated slots with the current list of items.
     pub fn sync(&mut self, items: &[DockItem], instant: bool) {
+        // Not under the hand of the user: the drop will ask again.
+        if self.drag.is_some() && !instant {
+            return;
+        }
         let first = self.slots.is_empty() || instant;
         let old: HashMap<String, f32> = self.slots.iter().map(|s| (s.item.key.clone(), s.rest_x)).collect();
         let mut prev: Vec<Slot> = std::mem::take(&mut self.slots);
@@ -148,6 +167,7 @@ impl DockView {
                         active,
                         launched: None,
                         rest_x: f32::NAN,
+                        seen: f32::MAX,
                     });
                 }
             }
@@ -173,18 +193,56 @@ impl DockView {
         }
     }
 
-    /// Order of the application keys once the icon being dragged is dropped where it is.
-    pub fn order_after_drop(&self) -> Option<Vec<String>> {
+    pub fn is_pinned(&self, key: &str) -> bool {
+        self.slots.iter().any(|s| s.item.key == key && s.item.pinned)
+    }
+
+    /// What dropping the icon being dragged would do.
+    pub fn landing(&self) -> Option<Landing> {
         let drag = self.drag.as_ref()?;
-        let mut keys: Vec<(f32, &str)> = self
-            .slots
-            .iter()
-            .zip(&self.layout.slots)
-            .filter(|(s, _)| s.item.kind == ItemKind::App)
-            .map(|(s, l)| (if s.item.key == drag.key { drag.x } else { l.center() }, s.item.key.as_str()))
-            .collect();
-        keys.sort_by(|a, b| a.0.total_cmp(&b.0));
-        Some(keys.into_iter().map(|k| k.1.to_owned()).collect())
+        let apps = self.slots.iter().filter(|s| s.item.kind == ItemKind::App);
+        let pinned = self.slots.iter().find(|s| s.item.key == drag.key)?.item.pinned;
+        Some(Landing { order: apps.map(|s| s.item.key.clone()).collect(), pinned })
+    }
+
+    /// The icon being dragged takes the place of a neighbour once past its middle, and crosses the separator the same way.
+    /// Returns whether anything moved.
+    fn make_room(&mut self) -> bool {
+        let Some(d) = self.drag.as_ref().filter(|d| d.up <= self.span.2 + PULL) else { return false };
+        let x = d.x + d.grab;
+        let Some(i) = self.slots.iter().position(|s| s.item.key == d.key && s.item.kind == ItemKind::App) else { return false };
+        let app = |s: &&Slot| s.item.kind == ItemKind::App;
+        let (next, before) = (self.slots.get(i + 1).filter(app), i.checked_sub(1).map(|p| &self.slots[p]).filter(app));
+        let me = &self.slots[i].item;
+        let rule = self.rule;
+        if let Some(n) = next {
+            if n.item.pinned == me.pinned && x > n.seen {
+                self.slots.swap(i, i + 1);
+                return true;
+            }
+            // Beyond it are only applications that are open.
+            if me.pinned && !n.item.pinned && me.running && x > rule {
+                self.slots[i].item.pinned = false;
+                return true;
+            }
+        }
+        // With nothing beyond, there is no separator to cross yet: towards the trash makes one.
+        let last = next.is_none() && me.pinned && me.running;
+        if last && self.slots.get(i + 1).is_some_and(|n| x > (n.seen + self.slots[i].seen) * 0.5) {
+            self.slots[i].item.pinned = false;
+            return true;
+        }
+        if let Some(b) = before {
+            if b.item.pinned == me.pinned && x < b.seen {
+                self.slots.swap(i, i - 1);
+                return true;
+            }
+            if !me.pinned && b.item.pinned && x < rule {
+                self.slots[i].item.pinned = true;
+                return true;
+            }
+        }
+        false
     }
 
     /// Icon size once a crowded dock has been squeezed into the screen.
@@ -317,6 +375,9 @@ impl DockView {
             }
         }
 
+        let before: Option<HashMap<String, f32>> =
+            self.make_room().then(|| self.slots.iter().map(|s| (s.item.key.clone(), s.rest_x)).collect());
+
         // Layout ---------------------------------------------------------------------------------------------------------
         // Separators and the split are slots too, so that the wave stretches them like everything else.
         #[derive(Clone, Copy, PartialEq)]
@@ -356,6 +417,19 @@ impl DockView {
                 s.rest_x = x;
             }
             x += cw + t.icon_gap;
+        }
+        // Neighbours slide into the place that was left.
+        if let Some(old) = before {
+            for s in &mut self.slots {
+                s.shift.value += old.get(&s.item.key).map_or(0.0, |o| o - s.rest_x);
+            }
+            ui.moving = true;
+        }
+        self.rule = cells.iter().position(|c| *c == Cell::Rule).map_or(f32::MAX, |i| self.layout.slots[i].center());
+        for (c, l) in cells.iter().zip(&self.layout.slots) {
+            if let Cell::Item(i) = *c {
+                self.slots[i].seen = l.center();
+            }
         }
 
         // Glass ----------------------------------------------------------------------------------------------------------
@@ -411,7 +485,7 @@ impl DockView {
             let s = &self.slots[i];
             let nid = id(("dock", &s.item.key));
             let mut size = l.w.max(0.0);
-            let mut cx = l.center();
+            let mut cx = l.center() + s.shift.value;
             let mut lift = s.launched.and_then(|a| launch_bounce(a, 5)).unwrap_or(0.0) * icon * 0.38;
             let dragged = self.drag.as_ref().filter(|d| d.key == s.item.key);
             if let Some(d) = dragged {
@@ -420,7 +494,7 @@ impl DockView {
                 let far = (d.up - base - t.dock_pad - size * 0.5).min(thick - size * 1.1 - base - t.dock_pad);
                 (cx, size, lift) = (d.x + d.grab, size * 1.06, (lift + 8.0).max(if d.up > base + bar_h { far } else { 0.0 }));
             }
-            let leaving = dragged.is_some_and(|d| d.up > self.span.2 + PULL) && s.item.pinned;
+            let leaving = dragged.is_some_and(|d| d.up > self.span.2 + PULL && d.pinned);
             if size < 2.0 {
                 continue;
             }

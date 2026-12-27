@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 
+use oedess_core::geom::Rect;
 use windows::Win32::Foundation::HMODULE;
 use windows::Win32::Foundation::LUID;
 use windows::Win32::Graphics::Direct2D::{
@@ -211,7 +212,7 @@ impl Gfx {
         target: &super::draw::Target,
         insts: &[Inst],
         runs: &[(Pass, u32)],
-        views: [Option<ID3D11ShaderResourceView>; 4],
+        views: [Option<ID3D11ShaderResourceView>; 5],
     ) -> Result<()> {
         unsafe {
             let c = &self.ctx;
@@ -248,17 +249,34 @@ impl Gfx {
                 start += count as usize;
             }
             c.OMSetRenderTargets(None, None);
-            c.PSSetShaderResources(0, Some(&[None, None, None, None]));
+            c.PSSetShaderResources(0, Some(&[None, None, None, None, None]));
             Ok(())
         }
     }
 
     /// One direction of a Gaussian blur from `src` into `dst`, limited to `area` (in uv).
-    pub(super) fn blur(&self, src: &Texture, dst: &Texture, step: [f32; 2], sigma: f32, area: oedess_core::geom::Rect) -> Result<()> {
+    pub(super) fn blur(&self, src: &Texture, dst: &Texture, step: [f32; 2], sigma: f32, area: Rect) -> Result<()> {
+        self.pass(src, dst, [step[0], step[1], sigma, 0.0], area, false)
+    }
+
+    /// `src` made smaller. Every pixel counts: skipping some makes patterns out of text.
+    pub(super) fn shrink(&self, src: &Texture, dst: &Texture, area: Rect) -> Result<()> {
+        // Texels of the source under one of the result, and how many samples, each worth two by two, that takes.
+        let (kx, ky) = (src.w as f32 / dst.w as f32, src.h as f32 / dst.h as f32);
+        let n = (kx.max(ky) * 0.5).ceil().clamp(1.0, 8.0);
+        self.pass(src, dst, [kx / n / src.w as f32, ky / n / src.h as f32, 0.0, n], area, false)
+    }
+
+    /// `src` over `dst`, stretched to its size. `blend`: what is transparent in it lets `dst` through.
+    pub(super) fn lay(&self, src: &Texture, dst: &Texture, area: Rect, blend: bool) -> Result<()> {
+        self.pass(src, dst, [0.0, 0.0, 0.0, -1.0], area, blend)
+    }
+
+    fn pass(&self, src: &Texture, dst: &Texture, how: [f32; 4], area: Rect, blend: bool) -> Result<()> {
         use windows::Win32::Foundation::RECT;
         unsafe {
             let c = &self.ctx;
-            self.write(&self.blur_cb, &[step[0], step[1], sigma, 0.0])?;
+            self.write(&self.blur_cb, &how)?;
             let (w, h) = (dst.w as f32, dst.h as f32);
             c.PSSetShaderResources(0, Some(&[None]));
             c.OMSetRenderTargets(Some(std::slice::from_ref(&dst.rtv)), None);
@@ -270,7 +288,7 @@ impl Gfx {
                 right: (area.right() * w).ceil().min(w) as i32,
                 bottom: (area.bottom() * h).ceil().min(h) as i32,
             }]));
-            c.OMSetBlendState(None, None, u32::MAX);
+            c.OMSetBlendState(if blend { Some(&self.blend) } else { None }, None, u32::MAX);
             c.IASetInputLayout(None);
             c.IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
             c.VSSetShader(&self.vs_screen, None);

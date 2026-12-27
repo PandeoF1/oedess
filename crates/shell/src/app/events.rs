@@ -76,6 +76,13 @@ impl App {
                     let (x, y) = s.input.pointer?;
                     s.nodes.iter().find(|n| n.rect.contains(x, y)).map(|n| n.action.clone())
                 });
+                let at = self.surface(h).and_then(|s| s.input.pointer);
+                let card = at.is_some_and(|at| self.menu_at(h, at) == MenuKind::Card(Widget::Media));
+                if (card || over == Some(Some(Action::Panel(PanelKind::Media))) || self.panel() == Some(PanelKind::Media))
+                    && let Some(v) = self.model.playing.as_ref().and_then(|p| p.volume)
+                {
+                    return self.act(Action::PlayerVolume(v + d * 0.04));
+                }
                 let volume = Some(Some(Action::Panel(PanelKind::Volume)));
                 if (over == volume || self.panel() == Some(PanelKind::Volume))
                     && let Some(s) = self.model.bar.sound
@@ -88,6 +95,8 @@ impl App {
             Event::Blur(h) => {
                 if self.popup.as_ref().is_some_and(|p| p.surface.hwnd.0 as isize == h) {
                     self.close_popup(false);
+                } else if self.is_desk(h) {
+                    self.name_done(true);
                 } else if let Some(s) = self.surface(h) {
                     (s.input.focus, s.input.keyboard) = (None, false);
                     s.dirty = true;
@@ -97,6 +106,7 @@ impl App {
                 }
             }
             Event::Access(h, r) => self.assist(h, r)?,
+            Event::Files(h, at, files) if self.is_desk(h) => self.files_landed(h, at, files),
             Event::Files(h, at, files) => self.drop_files(h, at, files),
             // Also sent when one of our windows moves to a monitor with another scale: nothing to do then.
             Event::Dpi => {
@@ -171,10 +181,27 @@ impl App {
                     && let Some(Node { action: Some(Action::Activate(key)), rect, .. }) = s.nodes.iter().find(|n| n.id == id)
                 {
                     let grab = v.along(s.size(), rect.center()) - v.along(s.size(), from);
-                    v.drag = Some(Drag { key: key.clone(), x, up, grab });
+                    let pinned = v.is_pinned(key);
+                    v.drag = Some(Drag { key: key.clone(), x, up, grab, pinned });
                 }
                 return Ok(());
             }
+        }
+        if self.panel() == Some(PanelKind::Tray)
+            && let Some((_, id)) = gesture.filter(|(from, _)| (at.0 - from.0).hypot(at.1 - from.1) > 7.0)
+            && let Some(p) = self.popup.as_ref().filter(|p| p.surface.hwnd.0 as isize == h)
+            && let Some(Action::TrayClick(key, _)) = p.surface.nodes.iter().find(|n| n.id == id).and_then(|n| n.action.clone())
+            && let Some(t) = self.model.bar.tray.iter().find(|t| t.key == key)
+        {
+            self.gesture = Gesture::Pull { surface: h, program: t.program.clone() };
+            self.model.pulled = Some(Pulled { key, at });
+            return Ok(());
+        }
+        if let (Gesture::Pull { surface, .. }, Some(p)) = (&self.gesture, &mut self.model.pulled)
+            && *surface == h
+        {
+            p.at = at;
+            return Ok(());
         }
         if let Some((from, id)) = gesture.filter(|(from, _)| (at.0 - from.0).abs() > 7.0)
             && let Some(what) = self.movable(h, id)
@@ -185,13 +212,12 @@ impl App {
         }
         if self.is_desk(h) {
             if let Some((from, _)) = gesture.filter(|(from, _)| (at.0 - from.0).hypot(at.1 - from.1) > 6.0) {
-                self.gesture = Gesture::Carry { surface: h };
-                self.screens.iter_mut().for_each(|s| s.desk.grab(from, at));
+                self.start_drag(h, from, at);
             }
-            if let Gesture::Carry { surface } = self.gesture
-                && surface == h
+            if let Gesture::Carry { surface } | Gesture::Band { surface, .. } = &self.gesture
+                && *surface == h
             {
-                self.screens.iter_mut().for_each(|s| s.desk.carry_to(at));
+                self.drag_desk(h, at);
                 return Ok(());
             }
         }
@@ -233,12 +259,14 @@ impl App {
         let hit = s.nodes.iter().find(|n| (n.action.is_some() || n.range.is_some()) && n.rect.contains(at.0, at.1)).cloned();
         let size = s.size();
         let origin = s.pos;
-        // Writing the city ends with a click anywhere else.
-        if !matches!(&hit, Some(n) if n.action == Some(Action::EditCity)) {
-            self.keep_city();
+        // Writing ends with a click anywhere else.
+        if !matches!(&hit, Some(n) if n.role == Role::Field) {
+            self.keep_edit();
+            self.name_done(true);
         }
-        if desk && !matches!(&hit, Some(n) if matches!(n.action, Some(Action::DeskPick(_)))) {
-            self.model.picked = None;
+        if desk && !matches!(&hit, Some(n) if n.role == Role::Field) {
+            let file = hit.as_ref().and_then(|n| if let Some(Action::DeskPick(p)) = &n.action { Some(p.as_str()) } else { None });
+            self.press_desk(h, file);
         }
         let Some(s) = self.surface(h) else { return };
         match hit {
@@ -280,15 +308,26 @@ impl App {
         s.input.pressed = None;
         s.dirty = true;
         let at = s.input.pointer.unwrap_or_default();
-        if let Gesture::Carry { .. } = gesture {
-            for s in &mut self.screens {
-                self.places.extend(s.desk.drop());
+        if let Gesture::Pull { program, .. } = gesture {
+            self.model.pulled = None;
+            let mut p = POINT::default();
+            let _ = unsafe { GetCursorPos(&mut p) };
+            let on_bar = self.screens.iter().filter(|s| s.bar.is_some()).any(|s| {
+                let (r, thick) = (s.at.rect, s.px(s.bar_height(&self.theme)));
+                (r.left..r.right).contains(&p.x) && (r.top..r.top + thick).contains(&p.y)
+            });
+            if on_bar {
+                self.act(Action::TrayShow(program, true))?;
             }
-            // What was deleted long ago has no place any more.
-            let files = &self.model.files;
-            self.places.retain(|k, _| !k.contains('\\') || files.is_empty() || files.iter().any(|f| f.path == *k));
-            desktop::save_places(&self.places);
-            self.arrange_desk();
+            return Ok(());
+        }
+        if let Gesture::Carry { .. } = gesture {
+            self.drop_carried();
+            return Ok(());
+        }
+        if let Gesture::Band { .. } = gesture {
+            self.screens.iter_mut().for_each(|s| s.desk.band = None);
+            self.redraw_desk();
             return Ok(());
         }
         if let Gesture::Arrange { what, .. } = gesture {
@@ -300,26 +339,30 @@ impl App {
             return Ok(());
         }
         if let Some(Screen { dock: Some(s), dock_view: v, .. }) = self.dock_of(h)
-            && let Some(order) = v.order_after_drop()
+            && let Some(landing) = v.landing()
             && let Some(d) = v.drag.take()
         {
             let pulled = v.pulled(s.size(), at);
-            self.drop_icon(&d.key, order, pulled);
+            self.drop_icon(&d.key, landing, pulled);
             return Ok(());
         }
+        let desk = self.is_desk(h);
         let Some(s) = self.surface(h) else { return Ok(()) };
         if let Gesture::Click { surface, id, right: r, .. } = gesture
             && (surface, r) == (h, right)
             && let Some(n) = s.nodes.iter().find(|n| n.id == id && n.rect.contains(at.0, at.1)).cloned()
+            && (!right || n.alt.is_some() || !desk)
         {
             self.trigger(h, &n, right)?;
         } else if right
-            && matches!(gesture, Gesture::None)
-            && !s.nodes.iter().any(|n| n.action.is_some() && n.rect.contains(at.0, at.1))
+            && matches!(gesture, Gesture::None | Gesture::Click { right: true, .. })
+            // The buttons of a card belong to it, and so does its menu.
+            && (desk || !s.nodes.iter().any(|n| n.action.is_some() && n.rect.contains(at.0, at.1)))
             && let Some(i) = self.screens.iter().position(|s| s.holds(h) || s.widgets.as_ref().is_some_and(|w| w.hwnd.0 as isize == h))
         {
             self.at = i;
-            self.act(Action::Menu(MenuKind::Quick))?;
+            self.menu_place = Some(at);
+            self.act(Action::Menu(self.menu_at(h, at)))?;
         }
         Ok(())
     }
@@ -342,30 +385,34 @@ impl App {
         self.act(a)
     }
 
-    pub(super) fn drop_icon(&mut self, key: &str, order: Vec<String>, pulled: bool) {
-        let pinned = self.pins.iter().any(|p| p.key == key);
+    pub(super) fn drop_icon(&mut self, key: &str, Landing { order, pinned }: Landing, pulled: bool) {
+        let was = self.pins.iter().any(|p| p.key == key);
         if pulled {
             // Pulled out of the dock.
             self.pins.retain(|p| p.key != key);
         } else {
-            // Whoever gives an icon a place wants it to stay there, and not to leave with its last window.
-            if !pinned && !apps::is_host(key) {
+            if pinned && !was && !apps::is_host(key) {
                 self.pins.extend(apps::resolve(key));
+            }
+            if !pinned && was {
+                self.pins.retain(|p| p.key != key);
+                self.extras.push(key.to_owned());
             }
             self.pins.sort_by_key(|p| order.iter().position(|k| *k == p.key));
             self.extras.sort_by_key(|e| order.iter().position(|k| k == e));
         }
         self.save_pins();
-    }
-
-    fn is_desk(&self, h: isize) -> bool {
-        self.screens.iter().any(|s| s.widgets.as_ref().is_some_and(|w| w.hwnd.0 as isize == h))
+        self.sync_dock();
     }
 
     /// Files dropped on the dock stay in it.
     fn drop_files(&mut self, h: isize, (x, y): (i32, i32), files: Vec<String>) {
         let Some(Screen { dock: Some(s), dock_view: v, .. }) = self.dock_of(h) else { return };
-        let mut at = v.rank(v.along(s.size(), (x as f32 / s.scale, y as f32 / s.scale)));
+        let at = (x as f32 / s.scale, y as f32 / s.scale);
+        if s.nodes.iter().any(|n| n.action == Some(Action::OpenTrash) && n.rect.contains(at.0, at.1)) {
+            return files::work(Work::Trash, files, None);
+        }
+        let mut at = v.rank(v.along(s.size(), at));
         for p in files.iter().filter_map(|f| apps::resolve(f)) {
             if self.pins.iter().any(|o| o.key == p.key) {
                 continue;
@@ -461,7 +508,7 @@ impl App {
         if self.popup.as_ref().is_some_and(|p| p.surface.hwnd.0 as isize == h) && self.launcher_key(VIRTUAL_KEY(vk))? {
             return Ok(());
         }
-        if self.city_key(h, VIRTUAL_KEY(vk)) {
+        if self.field_key(h, VIRTUAL_KEY(vk)) || self.desk_key(h, VIRTUAL_KEY(vk)) {
             return Ok(());
         }
         let shift = unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;
@@ -685,6 +732,7 @@ impl App {
             WM_SHOT => self.photograph(),
             WM_PLAYER => self.track_came()?,
             WM_WEATHER => self.weather_came(),
+            WM_AGENDA => self.agenda_came()?,
             WM_LAYOUT => {
                 self.read_layout();
                 self.layout_at = Some(Instant::now() + Duration::from_millis(250));
@@ -694,6 +742,7 @@ impl App {
                 if let Some(a) = &mut self.audio {
                     if wp != 0 {
                         a.reconnect();
+                        self.voice = None;
                     }
                     self.model.bar.sound = a.state();
                     self.redraw_bar();
@@ -837,7 +886,7 @@ impl App {
         }
         self.tray = None;
         self.helper = None;
-        if !self.desktops.is_empty() {
+        if self.icons_hidden {
             desktop::show_explorers();
         }
         for s in &mut self.screens {

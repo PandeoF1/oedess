@@ -7,7 +7,7 @@ use super::bar::speaker;
 use super::{MARGIN, Reveal, about, calendar, control, launcher, network, player};
 use crate::gfx::draw::{Align, IconDraw};
 use crate::gfx::glyphs::Glyph;
-use crate::model::{Action, Charge, Model, PanelKind, Process, SAMPLES, SystemOp};
+use crate::model::{Action, Charge, Model, Pad, PanelKind, Process, SAMPLES, SystemOp};
 use crate::ui::{BODY, BODY_MEDIUM, CAPTION, CAPTION_BOLD, DISPLAY, Node, Range, Role, STRONG, Ui, id};
 
 const W: f32 = 312.0;
@@ -21,6 +21,16 @@ const CORE_H: f32 = 44.0;
 const TRAY_W: f32 = 236.0;
 const TRAY_ROW: f32 = 34.0;
 const PAD_ROW: f32 = 46.0;
+
+/// One that can neither vibrate nor be sent away has no buttons.
+fn pad_row(p: &Pad) -> f32 {
+    PAD_ROW + if p.seat.is_some() || can_leave(p) { 36.0 } else { 0.0 }
+}
+
+/// A controller at the end of a cable stays.
+fn can_leave(p: &Pad) -> bool {
+    p.radio.is_some() || matches!(p.charge, Charge::Level(_))
+}
 
 /// Processes listed in a panel.
 pub const TOP: usize = 5;
@@ -38,15 +48,18 @@ pub fn size(kind: PanelKind, m: &Model) -> (f32, f32) {
             let heat = if m.stats.card.is_some_and(|c| c.heat.is_some()) { GAP + HEAT } else { 0.0 };
             (W, hero + heat + GAP + facts(m, Lang::En).len() as f32 * FACT + 16.0)
         }
-        PanelKind::Media => (W, player::HEIGHT - 6.0),
-        PanelKind::Pads => (TRAY_W, HEAD + m.bar.pads.len().max(1) as f32 * PAD_ROW - 6.0),
+        PanelKind::Media => (W, player::height(m)),
+        PanelKind::Pads => {
+            let rows = if m.bar.pads.is_empty() { 32.0 } else { m.bar.pads.iter().map(pad_row).sum() };
+            (290.0, HEAD + rows + 2.0 * LINK)
+        }
         PanelKind::Volume => (W, 96.0),
         PanelKind::Tray => {
             let rows = m.bar.tray_split(m.bar.tray_room).1.len().max(1) as f32;
-            (TRAY_W, HEAD - 4.0 + rows * TRAY_ROW)
+            (TRAY_W, HEAD - 4.0 + rows * TRAY_ROW + 22.0)
         }
         PanelKind::Control => control::size(m),
-        PanelKind::Calendar => calendar::size(),
+        PanelKind::Calendar => calendar::size(m),
         PanelKind::Network => network::size(m),
         PanelKind::Battery => network::BATTERY,
         PanelKind::Launcher => launcher::size(m),
@@ -292,15 +305,35 @@ fn pads(ui: &mut Ui, a: Rect, m: &Model) {
         ui.d.text(s, BODY, r, Align::Left, t.text_dim);
         ui.label(id("no-pad"), r, s.into());
     }
+    let mut y = a.y + HEAD;
     for (i, p) in m.bar.pads.iter().enumerate() {
-        let r = Rect::new(a.x, a.y + HEAD + i as f32 * PAD_ROW, a.w, PAD_ROW - 6.0);
+        let r = Rect::new(a.x, y, a.w, pad_row(p) - 6.0);
+        y += pad_row(p);
         plate(ui, r);
         ui.d.glyph(Glyph::Gamepad, Rect::new(r.x + 10.0, r.y + 9.0, 22.0, 22.0), t.text);
-        let name = format!("{} {}", ui.tr(S::Gamepad), p.seat);
-        let state = charge(p.charge).map_or("", |s| ui.tr(s));
-        ui.label(id(("pad", p.seat)), r, format!("{name}, {state}"));
-        ui.d.text(&name, BODY_MEDIUM, Rect::new(r.x + 42.0, r.y + 4.0, r.w - 90.0, 18.0), Align::Left, t.text);
-        ui.d.text(state, CAPTION, Rect::new(r.x + 42.0, r.y + 21.0, r.w - 90.0, 15.0), Align::Left, t.text_dim);
+        let number = format!("{} {}", ui.tr(S::Gamepad), p.seat.map_or(i + 1, usize::from));
+        let name = if p.name.is_empty() { &number } else { &p.name };
+        let state = charge(p.charge).map(|s| ui.tr(s)).unwrap_or_default();
+        let kind = if p.radio.is_some() { "Bluetooth" } else { "" };
+        // What it is called, then all there is to know about it.
+        let known = [if p.name.is_empty() { "" } else { &number }, kind, state];
+        let detail = known.into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
+        ui.label(id(("pad", i)), Rect { h: 40.0, ..r }, format!("{name}, {detail}"));
+        ui.d.text(name, BODY_MEDIUM, Rect::new(r.x + 42.0, r.y + 4.0, r.w - 90.0, 18.0), Align::Left, t.text);
+        ui.d.text(&detail, CAPTION, Rect::new(r.x + 42.0, r.y + 21.0, r.w - 90.0, 15.0), Align::Left, t.text_dim);
+        let buttons = [(S::PadShake, Action::PadShake(i), p.seat.is_some()), (S::PadOff, Action::PadOff(i), can_leave(p))];
+        let mut x = r.x + 10.0;
+        for (s, action, _) in buttons.into_iter().filter(|b| b.2) {
+            let s = ui.tr(s);
+            let b = Rect::new(x, r.y + 44.0, ui.d.measure(s, CAPTION, 200.0).ceil() + 22.0, 24.0);
+            let nid = id((s, i));
+            let touch = ui.button(nid, b, s, action);
+            ui.d.fill(b, 12.0, t.track);
+            ui.wash(b, 12.0, touch, t.text);
+            ui.d.text(s, CAPTION, b, Align::Center, t.text);
+            ui.focus_ring(nid, b, 12.0);
+            x = b.right() + 7.0;
+        }
         if let Charge::Level(n) = p.charge {
             for k in 0..3 {
                 let b = Rect::new(r.right() - 38.0 + k as f32 * 9.0, r.y + 14.0, 6.0, 12.0);
@@ -309,6 +342,9 @@ fn pads(ui: &mut Ui, a: Rect, m: &Model) {
             }
         }
     }
+    let foot = a.bottom() - 2.0 * LINK;
+    link(ui, Rect::new(a.x - 6.0, foot, a.w + 12.0, LINK), S::PadSettings, Action::System(SystemOp::PadSettings));
+    link(ui, Rect::new(a.x - 6.0, foot + LINK, a.w + 12.0, LINK), S::BluetoothSettings, Action::System(SystemOp::BluetoothSettings));
 }
 
 fn volume(ui: &mut Ui, a: Rect, m: &Model) {
@@ -344,12 +380,16 @@ fn tray(ui: &mut Ui, a: Rect, m: &Model) {
         ui.label(id("no-tray"), r, s.into());
         return;
     }
+    let to_bar = ui.tr(S::ToBar);
+    let mut held = None;
     for (i, icon) in icons.into_iter().enumerate() {
         let r = Rect::new(a.x - 6.0, top + i as f32 * TRAY_ROW, a.w + 12.0, TRAY_ROW);
         let nid = id(("tray", icon.key));
+        // Beside the button, not under it.
+        let clicks = if icon.shown { r } else { Rect { w: r.w - 36.0, ..r } };
         let touch = ui.node(Node {
             id: nid,
-            rect: r,
+            rect: clicks,
             role: Role::Button,
             label: icon.label().into(),
             action: Some(Action::TrayClick(icon.key, false)),
@@ -358,10 +398,26 @@ fn tray(ui: &mut Ui, a: Rect, m: &Model) {
             range: None,
         });
         ui.wash(r.inset_xy(0.0, 1.0), 10.0, touch, t.text);
-        super::tray_icon(ui, icon, Rect::new(r.x + 10.0, r.y + (TRAY_ROW - 16.0) * 0.5, 16.0, 16.0), t.text, 1.0);
+        let pulled = m.pulled.as_ref().filter(|p| p.key == icon.key);
+        let face = Rect::new(r.x + 10.0, r.y + (TRAY_ROW - 16.0) * 0.5, 16.0, 16.0);
+        super::tray_icon(ui, icon, face, t.text, if pulled.is_some() { 0.3 } else { 1.0 });
+        held = pulled.map(|p| (icon, p.at)).or(held);
         // Some tell a whole story in there: the first line is the name.
         let name = icon.label().lines().next().unwrap_or_default();
-        ui.d.text(name, BODY, Rect::new(r.x + 37.0, r.y, r.w - 47.0, r.h), Align::Left, t.text);
+        ui.d.text(name, BODY, Rect::new(r.x + 37.0, r.y, r.w - 75.0, r.h), Align::Left, t.text);
         ui.focus_ring(nid, r.inset_xy(0.0, 1.0), 10.0);
+        // One that is only here for lack of room has been asked for already.
+        if !icon.shown {
+            let b = Rect::new(r.right() - 32.0, r.y + 4.0, 26.0, 26.0);
+            ui.icon_button(id(("to-bar", icon.key)), b, Glyph::Plus, 14.0, to_bar, Action::TrayShow(icon.program.clone(), true));
+        }
+    }
+    let hint = ui.tr(S::TrayHint);
+    ui.d.text(hint, CAPTION, Rect::new(a.x + 2.0, a.bottom() - 16.0, a.w, 16.0), Align::Left, t.text_dim);
+    if let Some((icon, (x, y))) = held {
+        let r = Rect::new(x - 17.0, y - 17.0, 34.0, 34.0);
+        ui.d.shadow(r, None, 11.0, 9.0, 3.0, 0.0, Color::BLACK.alpha(0.35));
+        ui.d.fill(r, 11.0, t.accent.alpha(0.9));
+        super::tray_icon(ui, icon, r.inset(9.0), t.on_accent, 1.0);
     }
 }

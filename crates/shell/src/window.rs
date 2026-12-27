@@ -31,7 +31,7 @@ use windows_numerics::{Vector2, Vector3};
 
 use crate::access;
 use crate::gfx::draw::{Pane, Target};
-use crate::gfx::{Backdrop, Gfx};
+use crate::gfx::{Backdrop, Gfx, Texture};
 use crate::model::Action;
 use crate::paint::{Env, Painter};
 use crate::ui::{Fades, Input, Node, Ui};
@@ -50,6 +50,8 @@ pub const WM_LAYOUT: u32 = WM_APP + 11;
 /// What is playing has changed.
 pub const WM_PLAYER: u32 = WM_APP + 12;
 pub const WM_WEATHER: u32 = WM_APP + 13;
+/// The calendar of the user has been read, or not.
+pub const WM_AGENDA: u32 = WM_APP + 14;
 pub const WM_WINEVENT: u32 = WM_APP + 8;
 pub const WM_HELPER: u32 = WM_APP + 9;
 
@@ -209,6 +211,15 @@ unsafe extern "system" fn surface_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
                     push(Event::Blur(id));
                 }
             }
+            // Clicking the desktop gives it the keyboard, and must not bring it over the windows. See `raise`.
+            WM_WINDOWPOSCHANGING => {
+                let ex = GetWindowLongPtrW(h, GWL_EXSTYLE) as u32;
+                let desktop = (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE).0;
+                let p = &mut *(lp.0 as *mut WINDOWPOS);
+                if ex & (desktop | WS_EX_TOPMOST.0) == desktop && !p.flags.contains(SWP_NOZORDER) && p.hwndInsertAfter != HWND_TOPMOST {
+                    p.hwndInsertAfter = HWND_BOTTOM;
+                }
+            }
             WM_NCHITTEST => {
                 // See `Surface::let_through`.
                 let mut r = RECT::default();
@@ -260,7 +271,12 @@ pub enum Level {
     Window,
     /// On the desktop, below every window.
     Desktop,
+    /// The same with nothing to show, on the other monitors: only there to be clicked, and weighs nothing.
+    Bare,
 }
+
+/// Where something is, and how to draw it. See `Surface::paint_over`.
+pub type Over<'a> = (Rect, &'a mut dyn FnMut(&mut Ui));
 
 struct Blur {
     visual: SpriteVisual,
@@ -293,6 +309,10 @@ pub struct Surface {
     region: Option<[i32; 4]>,
     pieces: Option<Vec<[i32; 4]>>,
     shown: bool,
+    /// See `Level::Bare`.
+    bare: bool,
+    /// What was drawn first, and that over the backdrop: only while something is drawn on top. See `paint_over`.
+    under: Option<(Texture, Backdrop)>,
 }
 
 impl Surface {
@@ -304,7 +324,7 @@ impl Surface {
                     Level::Fixture => WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
                     Level::Popup => WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
                     Level::Window => WS_EX_APPWINDOW,
-                    Level::Desktop => WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                    Level::Desktop | Level::Bare => WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
                 };
             let [x, y, w, h] = at;
             let (w, h) = (w.max(1), h.max(1));
@@ -314,7 +334,8 @@ impl Surface {
             let _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_HOSTBACKDROPBRUSH, (&on as *const BOOL).cast(), 4);
             access::attach(hwnd, title);
 
-            let swap = swap_chain(gfx, w as u32, h as u32)?;
+            let bare = level == Level::Bare;
+            let swap = if bare { swap_chain(gfx, 1, 1)? } else { swap_chain(gfx, w as u32, h as u32)? };
             let compositor = comp.compositor.clone();
             let target = compositor.cast::<ICompositorDesktopInterop>()?.CreateDesktopWindowTarget(hwnd, false)?;
             let root = compositor.CreateContainerVisual()?;
@@ -345,6 +366,8 @@ impl Surface {
                 region: None,
                 pieces: None,
                 shown: false,
+                bare,
+                under: None,
             };
             me.bind()?;
             Ok(me)
@@ -384,8 +407,8 @@ impl Surface {
             return Ok(());
         }
         unsafe {
-            if px != self.px {
-                self.rtv = None;
+            if px != self.px && !self.bare {
+                (self.rtv, self.under) = (None, None);
                 self.swap.ResizeBuffers(0, px.0, px.1, DXGI_FORMAT_UNKNOWN, DXGI_SWAP_CHAIN_FLAG(0))?;
                 self.content.SetSize(Vector2 { X: px.0 as f32, Y: px.1 as f32 })?;
             }
@@ -464,6 +487,11 @@ impl Surface {
         let _ = unsafe { ShowWindow(self.hwnd, SW_HIDE) };
     }
 
+    /// See `Level::Bare`.
+    pub fn bare(&self) -> bool {
+        self.bare
+    }
+
     pub fn shown(&self) -> bool {
         self.shown
     }
@@ -474,7 +502,23 @@ impl Surface {
 
     /// Draws one frame. `screen` is the monitor rectangle the backdrop covers.
     pub fn paint(&mut self, p: &mut Painter, screen: RECT, env: SurfaceEnv, view: impl FnMut(&mut Ui)) -> Result<()> {
+        self.under = None;
+        self.paint_over(p, screen, env, view, None)
+    }
+
+    /// The same, then something more whose glass sees all of that. `over`: where it is, and how to draw it.
+    pub fn paint_over(
+        &mut self,
+        p: &mut Painter,
+        screen: RECT,
+        env: SurfaceEnv,
+        view: impl FnMut(&mut Ui),
+        over: Option<Over>,
+    ) -> Result<()> {
         self.dirty = false;
+        if self.bare {
+            return Ok(());
+        }
         let fading = if env.still {
             self.picture.jump(self.picture.target);
             false
@@ -491,7 +535,7 @@ impl Surface {
             },
         };
         let (sw, sh) = ((screen.right - screen.left) as f32, (screen.bottom - screen.top) as f32);
-        let target = Target {
+        let mut target = Target {
             rtv: &rtv,
             size: (self.px.0 as f32, self.px.1 as f32),
             origin: (0.0, 0.0),
@@ -509,7 +553,36 @@ impl Surface {
             still: env.still,
             picture: self.picture.value.clamp(0.0, 1.0),
         };
-        let f = p.paint(&target, e, view)?;
+        let mut f = p.paint(&target, e, view)?;
+        if let (Some((r, draw)), Some(below)) = (over, env.backdrop) {
+            if self.under.is_none() {
+                self.under = Some((p.gfx.texture(self.px.0, self.px.1, None, false)?, Backdrop::like(&p.gfx, below)?));
+            }
+            let (copy, both) = self.under.as_ref().unwrap();
+            let (w, h) = self.size();
+            // As far as the glass looks, and its blur.
+            let r = r.inset(-60.0);
+            let area = Rect::new(r.x / w, r.y / h, r.w / w, r.h / h);
+            unsafe {
+                let back: ID3D11Texture2D = self.swap.GetBuffer(0)?;
+                p.gfx.ctx.CopyResource(&copy.tex, &back);
+            }
+            both.compose(&p.gfx, below, copy, env.theme.dock.frost, area)?;
+            target.clear = false;
+            let e = Env {
+                backdrop: Some(both),
+                theme: env.theme,
+                lang: env.lang,
+                input: &self.input,
+                fades: &mut self.fades,
+                dt: 0.0,
+                still: env.still,
+                picture: 1.0,
+            };
+            let more = p.paint(&target, e, draw)?;
+            f.nodes.extend(more.nodes);
+            f.moving |= more.moving;
+        }
         self.moving = f.moving || fading;
         self.blur_behind(f.panes)?;
         unsafe { self.swap.Present(0, DXGI_PRESENT(0)).ok()? };

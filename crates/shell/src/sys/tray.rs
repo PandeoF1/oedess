@@ -237,7 +237,8 @@ fn owner_of(window: u32) -> (String, bool, String) {
 fn note(data: &[u8]) {
     let Some(n) = wire::parse(data) else { return };
     // Read the pixels before borrowing: drawing an icon may pump messages.
-    let pixels = n.icon.filter(|i| *i != 0).and_then(|i| pictures::of_icon(HICON(i as usize as _), true));
+    let handle = n.icon.filter(|i| *i != 0).map(|i| HICON(i as usize as _));
+    let pixels = handle.and_then(|i| pictures::of_icon(i, true));
     STATE.with(|s| {
         let Ok(mut s) = s.try_borrow_mut() else { return };
         let same = |i: &Icon| if n.guid.is_some() { i.guid == n.guid } else { (i.window, i.id) == (n.window, n.id) };
@@ -285,7 +286,8 @@ fn note(data: &[u8]) {
                     let print = h.finish();
                     // Many send the same picture again and again.
                     if !icon.drawn || icon.print != print {
-                        let finer = if icon.tries > 0 && !icon.system { pictures::finer(&px, &icon.exe) } else { None };
+                        let program = || if icon.tries > 0 && !icon.system { pictures::finer(&px, &icon.exe) } else { None };
+                        let finer = if icon.tries > 0 { handle.and_then(pictures::from_origin).or_else(program) } else { None };
                         icon.tries = icon.tries.saturating_sub(1);
                         icon.fine = finer.is_some();
                         (icon.drawn, icon.print, icon.fresh) = (true, print, Some(finer.unwrap_or(px)));

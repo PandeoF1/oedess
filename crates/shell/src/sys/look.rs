@@ -99,7 +99,7 @@ pub fn next_tick(time: &str) -> u64 {
     if time.contains('s') { 1000 - t.wMilliseconds as u64 } else { 60_000 - into.min(59_999) }
 }
 
-fn today() -> Date {
+pub fn today() -> Date {
     let t = unsafe { GetLocalTime() };
     Date::new(t.wYear as i32, t.wMonth as u32, t.wDay as u32)
 }
@@ -150,7 +150,7 @@ pub fn world(zones: &[Zone], lang: Lang) -> Vec<WorldClock> {
 }
 
 /// The page of the calendar `months` away from today. `lang` is the configured language.
-pub fn calendar(lang: &str, months: i32) -> Calendar {
+pub fn calendar(lang: &str, months: i32, picked: Option<Date>) -> Calendar {
     let locale = if lang == "auto" { "" } else { lang };
     let today = today();
     let shown = if months == 0 { today } else { today.month_off(months) };
@@ -162,7 +162,19 @@ pub fn calendar(lang: &str, months: i32) -> Calendar {
         GetLocaleInfoEx(locale_name(&name), LOCALE_IFIRSTDAYOFWEEK | LOCALE_RETURN_NUMBER, Some(raw));
     }
     let days = Date::page(shown, first).take(7).map(|d| dated(locale, d, "ddd").trim_end_matches('.').to_owned()).collect();
-    Calendar { today, shown, first, long: dated(locale, today, "dddd d MMMM"), title: dated(locale, shown, "MMMM yyyy"), days }
+    let picked = picked.unwrap_or(today);
+    Calendar {
+        today,
+        shown,
+        first,
+        long: dated(locale, today, "dddd d MMMM"),
+        title: dated(locale, shown, "MMMM yyyy"),
+        days,
+        picked,
+        picked_long: dated(locale, picked, "dddd d MMMM"),
+        busy: Vec::new(),
+        list: Vec::new(),
+    }
 }
 
 /// Two letters for the keyboard layout used by `hwnd`; empty when the user only has one.
@@ -251,10 +263,10 @@ mod tests {
 
     #[test]
     fn the_calendar_speaks_the_language() {
-        let c = super::calendar("fr-FR", 0);
+        let c = super::calendar("fr-FR", 0, None);
         assert_eq!((c.days.len(), c.shown), (7, c.today));
         assert!(c.title.contains(&c.today.year.to_string()), "{}", c.title);
-        let next = super::calendar("en-US", 1);
+        let next = super::calendar("en-US", 1, None);
         assert_eq!((next.shown.day, next.shown), (1, c.today.month_off(1)));
     }
 

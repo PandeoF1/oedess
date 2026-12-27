@@ -13,7 +13,7 @@ use toml_edit::{DocumentMut, Item, Table, Value};
 macro_rules! choice {
     ($(#[$m:meta])* $name:ident { $(#[$fm:meta])* $first:ident = $fs:literal $(, $(#[$vm:meta])* $v:ident = $s:literal)* $(,)? }) => {
         $(#[$m])*
-        #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+        #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Deserialize)]
         pub enum $name { $(#[$fm])* #[default] #[serde(rename = $fs)] $first $(, $(#[$vm])* #[serde(rename = $s)] $v)* }
         impl $name {
             pub const ALL: &[Self] = &[Self::$first $(, Self::$v)*];
@@ -74,6 +74,10 @@ choice!(
         Weather = "weather", World = "world-clocks", Media = "music", Calendar = "calendar", Sun = "sun", Clock = "clock",
         Network = "network", System = "system", Disks = "disks", Date = "date", Dial = "dial",
     }
+);
+choice!(
+    /// Who shows the files of the desktop: Explorer, us, or nobody.
+    DeskIcons { Windows = "windows", Own = "own", None = "none" }
 );
 choice!(
     /// Places whose time the world clocks can show.
@@ -164,6 +168,7 @@ pub struct Config {
     pub desktop: Desktop,
     pub widgets: Widgets,
     pub weather: Weather,
+    pub calendar: Calendar,
     pub monitor: Monitor,
     pub apps: Apps,
 }
@@ -240,8 +245,35 @@ pub struct Launcher {
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct Desktop {
-    /// Show the files of the desktop ourselves, instead of Explorer.
-    pub icons: bool,
+    #[serde(deserialize_with = "desk_icons")]
+    pub icons: DeskIcons,
+}
+
+/// It used to be a switch between Explorer and us.
+fn desk_icons<'de, D: serde::Deserializer<'de>>(d: D) -> Result<DeskIcons, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Either {
+        Switch(bool),
+        Choice(DeskIcons),
+    }
+    Ok(match Either::deserialize(d)? {
+        Either::Switch(own) => {
+            if own {
+                DeskIcons::Own
+            } else {
+                DeskIcons::Windows
+            }
+        }
+        Either::Choice(c) => c,
+    })
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Calendar {
+    /// The private address of a calendar, in iCalendar format. Whoever knows it can read that calendar.
+    pub address: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
@@ -299,6 +331,7 @@ impl Default for Config {
             desktop: Desktop::default(),
             widgets: Widgets::default(),
             weather: Weather::default(),
+            calendar: Calendar::default(),
             monitor: Monitor::default(),
             apps: Apps::default(),
         }
@@ -466,6 +499,15 @@ pub fn edit(src: &str, path: &str, value: Option<Value>) -> Result<String, Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_old_switch_of_the_desktop_still_works() {
+        let icons = |v: &str| Config::parse(&format!("[desktop]\nicons = {v}")).map(|c| c.desktop.icons);
+        assert_eq!(icons("true"), Ok(DeskIcons::Own));
+        assert_eq!(icons("false"), Ok(DeskIcons::Windows));
+        assert_eq!(icons("\"none\""), Ok(DeskIcons::None));
+        assert!(icons("\"some\"").is_err());
+    }
 
     #[test]
     fn empty_file_is_the_default() {

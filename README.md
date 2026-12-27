@@ -27,11 +27,16 @@ sans service en arrière-plan.
   barre de menus Windows classique. Sinon, les raccourcis habituels (Fichier, Édition, Présentation, Fenêtre).
 - **Lanceur** : tous les programmes installés, en grille, filtrés pendant la frappe (`vsc` trouve Visual Studio Code).
 - **[Centre de contrôle](docs/control.jpg)** : Wi-Fi, Bluetooth, mode sombre, capture, volume, luminosité, lecture en cours.
-- **Panneaux** : calendrier, réseau (débits et réseaux à portée), batterie, processeur, mémoire, volume, langue de saisie,
+- **Agenda** : chaque jour du calendrier s'ouvre dans Google Agenda. Avec l'adresse iCal privée d'un agenda (Google, Outlook,
+  iCloud), les événements s'affichent dans le panneau ; ils sont relus toutes les vingt minutes, et l'adresse reste sur le PC.
+- **Manettes** : nom, batterie, vibration pour les reconnaître, déconnexion de celles sans fil, accès aux réglages de Windows.
+- **Panneaux** : réseau (débits et réseaux à portée), batterie, processeur, mémoire, volume, langue de saisie,
   description du PC.
-- **Bureau**, désactivé par défaut : les fichiers du bureau et des widgets (horloges, météo, musique, système, calendrier),
-  placés où l'on veut sur l'écran principal. Le reste du fond d'écran est toujours le bureau de Windows, avec son menu.
-- **Musique** : ce que joue Spotify, un navigateur ou un autre lecteur, d'après Windows, donc sans compte à relier.
+- **Bureau**, au choix : celui de Windows, le nôtre, ou aucune icône. Sur le nôtre, fichiers et widgets (horloges, météo,
+  musique, système, calendrier) se placent où l'on veut sur l'écran principal : sélection au rectangle, renommage sur place,
+  dépôt dans un dossier ou vers une autre application, menus en verre. Supprimer passe toujours par la corbeille.
+- **Musique** : ce que joue Spotify, un navigateur ou un autre lecteur, et son volume à lui, d'après Windows, donc sans compte
+  à relier.
 - **Météo** : [open-meteo.com](https://open-meteo.com) reçoit le nom de la ville choisie. Sans ville, rien n'est envoyé.
 - **Gestionnaire des tâches** en verre, ouvert depuis les menus. `apps.task_manager = false` rend celui de Windows.
 - **Trois styles** : `onde` (le sien), `cupertino` (proche de macOS), `ilots` (barres flottantes façon Linux).
@@ -132,11 +137,11 @@ suivies depuis Windows, contraste du texte testé sur fond clair et sombre.
   Windows ouvre alors le menu Démarrer.
 - Les notifications restent celles de Windows.
 - La température du processeur n'est pas affichée : Windows ne la donne qu'à un pilote.
-- Les icônes du bureau d'oedess ne se glissent pas vers une autre fenêtre, et ne se renomment pas sur place.
-- Essayé en CI avec deux écrans simulés, mais pas encore avec deux vrais. Wi-Fi, Bluetooth, luminosité, batterie et
-  lecture en cours n'existent pas sur ces machines : ce code n'a pas encore rencontré de matériel.
-- Le flou système derrière les fenêtres et le rendu du verre en direct n'ont pas encore été vus sur une machine avec GPU : la
-  CI n'en a pas, et ce mode est par nature invisible sur ses captures.
+- L'écran de verrouillage (`Win+L`) reste celui de Windows, qui protège la session : oedess peut seulement lui donner l'image du
+  bureau, depuis Réglages → Apparence.
+- Un événement noté dans un autre fuseau horaire s'affiche à l'heure de ce fuseau.
+- Windows ne sait pas éteindre toutes les manettes Bluetooth. Quand il refuse, ses réglages s'ouvrent.
+- Wi-Fi, Bluetooth, luminosité et batterie n'existent pas sur les machines de la CI : ce code a peu rencontré de matériel.
 - L'exécutable n'est pas signé : SmartScreen préviendra au premier lancement.
 
 ## Développer

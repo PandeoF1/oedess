@@ -19,6 +19,10 @@ impl App {
         // Position of the pane; the surface around it is larger by the shadow margin.
         let (w, h) = (size.0 - 2.0 * MARGIN, size.1 - 2.0 * MARGIN);
         let (x, y, reveal) = match anchor {
+            // The pill is in the middle of the screen, and so is what hangs from it.
+            Anchor::Below(r) if source == Action::Panel(PanelKind::Media) && self.cfg.bar.center.contains(&Module::Media) => {
+                (r.center().0 - w * 0.5, self.theme.bar_height + self.theme.bar_margin + 6.0, Reveal::default())
+            }
             Anchor::Below(r) => (r.x, self.theme.bar_height + self.theme.bar_margin + 6.0, Reveal::default()),
             Anchor::Dock(at, glass) => {
                 let (cx, cy) = at.center();
@@ -79,13 +83,18 @@ impl App {
         p.reveal.close();
         p.surface.dirty = true;
         p.surface.input = Input::default();
-        if refocus && self.front != 0 {
+        if matches!(p.source, Action::DeskMenu(_) | Action::Menu(MenuKind::Desk | MenuKind::Card(_))) {
+            if refocus {
+                self.focus_desk(p.screen);
+            }
+        } else if refocus && self.front != 0 {
             let _ = unsafe { SetForegroundWindow(HWND(self.front as _)) };
         }
         let detail = matches!(p.content, Content::Panel(PanelKind::Cpu | PanelKind::Memory | PanelKind::Gpu));
         self.helper = None;
-        if self.month != 0 {
-            self.month = 0;
+        self.model.pulled = None;
+        if self.month != 0 || self.day.is_some() {
+            (self.month, self.day) = (0, None);
             self.read_calendar();
         }
         let screen = p.screen;
@@ -159,7 +168,7 @@ impl App {
         if matches!(a, Action::Panel(PanelKind::Launcher | PanelKind::About)) {
             return Anchor::Middle;
         }
-        if *a == Action::Menu(MenuKind::Quick) {
+        if matches!(a, Action::DeskMenu(_) | Action::Menu(MenuKind::Quick | MenuKind::Desk | MenuKind::Card(_))) {
             let mut p = POINT::default();
             let _ = unsafe { GetCursorPos(&mut p) };
             let k = s.at.scale;
@@ -247,15 +256,26 @@ impl App {
 
     /// Text typed into the launcher, or into the settings.
     pub(super) fn typed(&mut self, h: isize, c: char) {
-        if let Some((s, SettingsView { edit: Some(text), .. })) = self.settings.as_mut().filter(|(s, _)| s.hwnd.0 as isize == h) {
+        let owner = self.ctl;
+        if let Some((f, dirty)) = self.field(h) {
             match c {
-                '\u{8}' => drop(text.pop()),
-                '\u{7f}' | '\u{1}' => text.clear(),
-                c if !c.is_control() && text.len() < 60 => text.push(c),
-                _ => {}
+                '\u{8}' => f.backspace(),
+                '\u{7f}' => f.backspace_word(),
+                '\u{1}' => f.select_all(),
+                '\u{3}' | '\u{18}' if !f.selected().is_empty() => {
+                    clipboard::set_text(owner, f.selected());
+                    if c == '\u{18}' {
+                        f.cut();
+                    }
+                }
+                '\u{16}' => f.insert(clipboard::text().unwrap_or_default().trim()),
+                c => f.insert(c.encode_utf8(&mut [0; 4])),
             }
-            s.dirty = true;
+            *dirty = true;
             return;
+        }
+        if self.is_desk(h) {
+            return self.desk_shortcut(c);
         }
         let Some(p) = self.popup.as_mut().filter(|p| p.surface.hwnd.0 as isize == h) else { return };
         if !matches!(p.content, Content::Panel(PanelKind::Launcher)) {
@@ -332,25 +352,68 @@ impl App {
 
     // ----------------------------------------------------------------------------------------------------------- settings
 
-    /// Keys while the name of the city is being written. Returns true if they are for it.
-    pub(super) fn city_key(&mut self, h: isize, vk: VIRTUAL_KEY) -> bool {
-        let Some((s, v)) = self.settings.as_mut().filter(|(s, v)| s.hwnd.0 as isize == h && v.edit.is_some()) else { return false };
+    /// The line being written on this surface, and the flag that has it drawn again.
+    fn field(&mut self, h: isize) -> Option<(&mut Field, &mut bool)> {
+        if let Some(i) = self.screens.iter().position(|s| s.widgets.as_ref().is_some_and(|w| w.hwnd.0 as isize == h)) {
+            let i = if self.screens[i].at.primary { i } else { return None };
+            let dirty = &mut self.screens[i].widgets.as_mut()?.dirty;
+            return self.model.naming.as_mut().map(|n| (&mut n.1, dirty));
+        }
+        let (s, v) = self.settings.as_mut().filter(|(s, _)| s.hwnd.0 as isize == h)?;
+        v.edit.as_mut().map(|e| (&mut e.1, &mut s.dirty))
+    }
+
+    /// Keys while something is being written. Returns true if they are for it.
+    pub(super) fn field_key(&mut self, h: isize, vk: VIRTUAL_KEY) -> bool {
+        let shift = unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;
+        let desk = self.is_desk(h);
+        let Some((f, dirty)) = self.field(h) else { return false };
+        *dirty = true;
         match vk {
+            VK_LEFT => f.go(Go::Left, shift),
+            VK_RIGHT => f.go(Go::Right, shift),
+            VK_HOME => f.go(Go::Start, shift),
+            VK_END => f.go(Go::End, shift),
+            VK_DELETE => f.delete(),
+            VK_ESCAPE | VK_RETURN | VK_TAB if desk => self.name_done(vk != VK_ESCAPE),
+            VK_RETURN | VK_TAB => self.keep_edit(),
             VK_ESCAPE => {
-                v.edit = None;
-                s.dirty = true;
+                if let Some((_, v)) = &mut self.settings {
+                    v.edit = None;
+                }
             }
-            VK_RETURN | VK_TAB => self.keep_city(),
             _ => {}
         }
         true
     }
 
-    pub(super) fn keep_city(&mut self) {
-        if let Some(city) = self.settings.as_mut().and_then(|(_, v)| v.edit.take()) {
-            self.set("weather.city", Setting::Text(city.trim().to_owned()));
-            self.redraw_settings();
+    /// Opens the settings where this is written, ready for it.
+    pub(super) fn edit_field(&mut self, tab: Tab, what: Written) -> Result<()> {
+        self.close_popup(false);
+        self.open_settings()?;
+        let now = match what {
+            Written::City => &self.cfg.weather.city,
+            Written::Agenda => &self.cfg.calendar.address,
+        };
+        if let Some((s, v)) = &mut self.settings {
+            v.tab = tab;
+            if v.edit.as_ref().is_none_or(|e| e.0 != what) {
+                v.edit = Some((what, Field::new(now.clone(), now.len())));
+            }
+            s.dirty = true;
         }
+        Ok(())
+    }
+
+    /// What was written in the settings counts from now on.
+    pub(super) fn keep_edit(&mut self) {
+        let Some((what, f)) = self.settings.as_mut().and_then(|(_, v)| v.edit.take()) else { return };
+        let path = match what {
+            Written::City => "weather.city",
+            Written::Agenda => "calendar.address",
+        };
+        self.set(path, Setting::Text(f.text.trim().to_owned()));
+        self.redraw_settings();
     }
 
     /// Where a window of this size goes when it opens, and the scale there.

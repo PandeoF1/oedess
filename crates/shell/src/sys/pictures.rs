@@ -8,13 +8,14 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use windows::Win32::Foundation::{E_FAIL, HANDLE, HWND, LPARAM, MAX_PATH, SIZE, WPARAM};
+use windows::Win32::Foundation::{E_FAIL, FreeLibrary, HANDLE, HWND, LPARAM, MAX_PATH, SIZE, WPARAM};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
+use windows::Win32::System::LibraryLoader::*;
 use windows::Win32::System::Threading::{CREATE_NO_WINDOW, CreateSemaphoreW, ReleaseSemaphore};
 use windows::Win32::UI::Shell::{IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY};
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{Error, HRESULT, Result};
+use windows::core::{Error, HRESULT, PCWSTR, Result};
 
 use oedess_core::search;
 
@@ -480,6 +481,41 @@ pub fn of_icon(icon: HICON, exact: bool) -> Option<Vec<u8>> {
         let _ = DeleteObject(i.hbmColor.into());
     }
     from_hicon(icon, b.bmWidth.clamp(16, 256), exact)
+}
+
+/// The same icon in the size it was drawn largest, when it comes from the file of a program: only the small one was sent.
+pub fn from_origin(icon: HICON) -> Option<Vec<u8>> {
+    unsafe {
+        let mut i = ICONINFOEXW { cbSize: size_of::<ICONINFOEXW>() as u32, ..Default::default() };
+        if !GetIconInfoExW(icon, &mut i).as_bool() {
+            return None;
+        }
+        let _ = DeleteObject(i.hbmMask.into());
+        let _ = DeleteObject(i.hbmColor.into());
+        if i.szModName[0] == 0 || i.wResID == 0 && i.szResName[0] == 0 {
+            return None;
+        }
+        let name = if i.wResID != 0 { PCWSTR(i.wResID as usize as _) } else { PCWSTR(i.szResName.as_ptr()) };
+        let file = LoadLibraryExW(PCWSTR(i.szModName.as_ptr()), None, LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE).ok()?;
+        let px = || {
+            // The list of its sizes: six bytes, then fourteen for each, the width first. 0 stands for 256.
+            let found = FindResourceW(Some(file), name, RT_GROUP_ICON);
+            let size = SizeofResource(Some(file), found) as usize;
+            let list = LockResource(LoadResource(Some(file), found).ok()?).cast::<u8>();
+            if found.is_invalid() || list.is_null() {
+                return None;
+            }
+            let list = std::slice::from_raw_parts(list, size);
+            let side = list.get(6..)?.chunks_exact(14).map(|e| if e[0] == 0 { 256 } else { e[0] as i32 }).max().filter(|s| *s >= 32)?;
+            let large = HICON(LoadImageW(Some(file.into()), name, IMAGE_ICON, side, side, LR_DEFAULTCOLOR).ok()?.0);
+            let px = from_hicon(large, side, false);
+            let _ = DestroyIcon(large);
+            px
+        };
+        let px = px();
+        let _ = FreeLibrary(file);
+        px
+    }
 }
 
 /// The large picture of a program, if `px` is the same one drawn small: notification icons often are, and come with too few

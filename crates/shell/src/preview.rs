@@ -27,7 +27,7 @@ use crate::sys::gpu::Card;
 use crate::sys::player::Track;
 use crate::ui::{Fades, Input, Ui};
 use crate::views::bar::BarView;
-use crate::views::desk::DeskView;
+use crate::views::desk::{DeskView, Layer};
 use crate::views::dock::DockView;
 use crate::views::menu::Space;
 use crate::views::settings::SettingsView;
@@ -195,7 +195,7 @@ fn draw(a: &Args) -> Result<()> {
         };
         let mut desk = DeskView::default();
         desk.arrange(Widget::ALL, &model.files, &Default::default(), area);
-        shot.surface(Rect::new(0.0, 0.0, a.size.0, a.size.1), Input::default(), |ui| desk.draw(ui, &model))?;
+        shot.surface(Rect::new(0.0, 0.0, a.size.0, a.size.1), Input::default(), |ui| desk.draw(ui, &model, Layer::Lying))?;
     }
     shot.settle(at, Input { pointer, ..Default::default() }, |ui| dock.draw(ui, size, room, true))?;
 
@@ -521,7 +521,10 @@ fn demo(p: &mut Painter) -> Result<Model> {
             battery: Some(Battery { level: 0.82, charging: false, plugged: false, left: Some(312), saver: false }),
             sound: Some(Sound { level: 0.6, muted: false }),
             input: "FR".into(),
-            pads: vec![Pad { seat: 1, charge: Charge::Level(3) }, Pad { seat: 2, charge: Charge::Level(1) }],
+            pads: vec![
+                Pad { name: "Xbox Series X|S".into(), seat: Some(1), charge: Charge::Level(3), radio: Some(1) },
+                Pad { name: "DualSense".into(), seat: None, charge: Charge::Unknown, radio: None },
+            ],
             tray: tray.to_vec(),
             tray_room: 12,
         },
@@ -558,6 +561,14 @@ fn demo(p: &mut Painter) -> Result<Model> {
             long: "samedi 26 décembre".into(),
             title: "décembre 2026".into(),
             days: ["lun", "mar", "mer", "jeu", "ven", "sam", "dim"].map(String::from).to_vec(),
+            picked: Date::new(2026, 12, 27),
+            picked_long: "dimanche 27 décembre".into(),
+            busy: vec![Date::new(2026, 12, 20), Date::new(2026, 12, 27), Date::new(2026, 12, 31)],
+            list: oedess_core::ics::parse(
+                "BEGIN:VCALENDAR\nBEGIN:VEVENT\nDTSTART:20261227T093000\nDTEND:20261227T103000\nSUMMARY:Point d’équipe\nLOCATION:Visio\n\
+                 END:VEVENT\nBEGIN:VEVENT\nDTSTART:20261227T190000\nDTEND:20261227T210000\nSUMMARY:Dîner en famille\nEND:VEVENT\nEND:VCALENDAR",
+                |m| m,
+            ),
         },
         launcher: Launcher { found: (0..programs.len()).collect(), programs, icons: program_icons, loaded: true, ..Default::default() },
         about: About {
@@ -579,7 +590,12 @@ fn demo(p: &mut Painter) -> Result<Model> {
             },
             cover: None,
             since: std::time::Instant::now(),
+            volume: Some(0.7),
         }),
+        pulse: None,
+        pulled: None,
+        naming: None,
+        agenda: Agenda { linked: true, failed: false },
         weather: Some(Weather {
             city: "Annecy".into(),
             now: 7.6,
@@ -610,9 +626,9 @@ fn demo(p: &mut Painter) -> Result<Model> {
             .filter_map(|(i, f)| Some(((*f).to_owned(), faces[i % faces.len()]?)))
             .collect(),
         files: ["Factures", "Vacances 2026", "Lettre de motivation.docx", "Budget.xlsx", "Studio"]
-            .map(|f| DeskFile { path: f.into(), name: f.into() })
+            .map(|f| DeskFile { path: f.into(), name: f.into(), folder: !f.contains('.') })
             .into(),
-        picked: Some("Budget.xlsx".into()),
+        picked: vec!["Budget.xlsx".into()],
         dark: true,
         autostart: true,
         config_error: None,

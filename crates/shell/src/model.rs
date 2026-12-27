@@ -2,7 +2,9 @@
 
 use oedess_core::calendar::Date;
 use oedess_core::config::{City, Module, Widget};
+use oedess_core::field::Field;
 use oedess_core::history::History;
+use oedess_core::ics::Event;
 use oedess_core::smbios::MemoryModule;
 use oedess_core::tiling::Tile;
 
@@ -48,10 +50,20 @@ pub enum Action {
     /// A click on a file of the desktop. The second one in a row opens it.
     DeskPick(String),
     DeskMenu(String),
+    /// Something to do with the files that are selected, or with the desktop itself.
+    Files(FileOp),
     TidyDesk,
     /// Show or hide the time of this place.
     City(City),
     EditCity,
+    EditAgenda,
+    /// A day of the calendar.
+    Day(Date),
+    /// Of the program that plays, 0..=1.
+    PlayerVolume(f32),
+    /// The controllers of the list: make one vibrate, or disconnect it.
+    PadShake(usize),
+    PadOff(usize),
     /// Calendar pages forward or back; 0 returns to today.
     Month(i32),
     /// Join a network Windows has a password for.
@@ -67,6 +79,7 @@ pub enum Action {
     TrayShow(String, bool),
     Set(&'static str, Setting),
     Widget(Widget),
+    ChooseWidgets,
     /// Show or hide a piece of the bar.
     Piece(Module),
     /// Forget every glass slider and follow the style again.
@@ -84,6 +97,22 @@ pub enum Action {
     Quit,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileOp {
+    Open,
+    Cut,
+    Copy,
+    Paste,
+    Rename,
+    Trash,
+    Pin,
+    Properties,
+    NewFolder,
+    NewText,
+    /// The menu of Windows for the same thing.
+    More,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Setting {
     Text(String),
@@ -96,6 +125,9 @@ pub enum MenuKind {
     System,
     /// A right click on the bar or on the dock, away from anything else.
     Quick,
+    /// The same on the desktop, and on one of its cards.
+    Desk,
+    Card(Widget),
     File,
     Edit,
     View,
@@ -167,6 +199,11 @@ pub enum SystemOp {
     Screenshot,
     Displays,
     SoundSettings,
+    BluetoothSettings,
+    PadSettings,
+    WallpaperSettings,
+    LockPicture,
+    DisplaySettings,
     NetworkSettings,
     WifiSettings,
     LocationSettings,
@@ -282,11 +319,14 @@ impl Bar {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Pad {
-    /// The number games know it by, from 1.
-    pub seat: u8,
+    pub name: String,
+    /// The number games know it by, from 1. Not all of them have one.
+    pub seat: Option<u8>,
     pub charge: Charge,
+    /// Its Bluetooth address, when it is connected that way.
+    pub radio: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -384,6 +424,20 @@ pub struct Calendar {
     pub title: String,
     /// Column headings, starting on `first`.
     pub days: Vec<String>,
+    /// The day whose events are listed, and its name.
+    pub picked: Date,
+    pub picked_long: String,
+    /// Days of the page with something planned, and what is on the one picked.
+    pub busy: Vec<Date>,
+    pub list: Vec<Event>,
+}
+
+/// Whether the calendar of the user can be read.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Agenda {
+    /// There is an address to read it from.
+    pub linked: bool,
+    pub failed: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -424,6 +478,13 @@ pub struct About {
 pub struct DeskFile {
     pub path: String,
     pub name: String,
+    pub folder: bool,
+}
+
+/// An icon on its way from the panel to the bar.
+pub struct Pulled {
+    pub key: u32,
+    pub at: (f32, f32),
 }
 
 pub struct Playing {
@@ -431,6 +492,8 @@ pub struct Playing {
     pub cover: Option<IconId>,
     /// When `track.position` was true.
     pub since: std::time::Instant,
+    /// Of the player alone, once it has made a sound.
+    pub volume: Option<f32>,
 }
 
 impl Playing {
@@ -514,8 +577,14 @@ pub struct Model {
     pub flow: Traffic,
     pub files: Vec<DeskFile>,
     pub desk_icons: std::collections::HashMap<String, IconId>,
-    /// The file of the desktop that was clicked last.
-    pub picked: Option<String>,
+    /// Files of the desktop that are selected.
+    pub picked: Vec<String>,
+    /// The one being given a name.
+    pub naming: Option<(String, Field)>,
+    pub agenda: Agenda,
+    pub pulled: Option<Pulled>,
+    /// How loud the player has just been, the latest first. `None` while nothing can be heard of it.
+    pub pulse: Option<[f32; 3]>,
     pub dark: bool,
     pub autostart: bool,
     /// Windows is set to show no animations.

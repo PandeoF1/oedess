@@ -11,7 +11,7 @@ use super::widgets;
 use crate::gfx::atlas::{TextStyle, Weight};
 use crate::gfx::draw::IconDraw;
 use crate::gfx::glyphs::Glyph;
-use crate::model::{Action, DeskFile, Model};
+use crate::model::{Action, DeskFile, FileOp, Model};
 use crate::ui::{Node, Role, Ui, id};
 
 const CELL: (f32, f32) = (96.0, 104.0);
@@ -33,19 +33,32 @@ pub struct Spot {
     pub rect: Rect,
 }
 
-/// Something in the hand of the user.
+/// What the user holds: one card, or some files.
 pub struct Carry {
-    pub key: String,
-    /// From its corner to the pointer.
-    grab: (f32, f32),
+    pub keys: Vec<String>,
+    /// The pointer, when it took them and now.
+    from: (f32, f32),
     at: (f32, f32),
+}
+
+/// The card in the hand of the user is made of glass too: it is drawn last, over a picture of all the rest.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Layer {
+    Lying,
+    Held,
 }
 
 #[derive(Default)]
 pub struct DeskView {
     pub spots: Vec<Spot>,
     pub carry: Option<Carry>,
+    /// Two corners of the rectangle that selects.
+    pub band: Option<((f32, f32), (f32, f32))>,
     area: Rect,
+}
+
+fn between(a: (f32, f32), b: (f32, f32)) -> Rect {
+    Rect::new(a.0.min(b.0), a.1.min(b.1), (a.0 - b.0).abs(), (a.1 - b.1).abs())
 }
 
 fn overlap(a: &Rect, b: &Rect) -> bool {
@@ -115,8 +128,58 @@ impl DeskView {
         self.spots.iter().find(|s| s.rect.contains(at.0, at.1))
     }
 
-    pub fn grab(&mut self, from: (f32, f32), at: (f32, f32)) {
-        self.carry = self.hit(from).map(|s| Carry { key: s.key.clone(), grab: (from.0 - s.rect.x, from.1 - s.rect.y), at });
+    /// Takes what is there. A file that is `picked` brings the others along.
+    pub fn grab(&mut self, from: (f32, f32), at: (f32, f32), picked: &[String]) {
+        self.carry = self.hit(from).map(|s| {
+            let along = matches!(s.what, Thing::File(_)) && picked.contains(&s.key);
+            Carry { keys: if along { picked.to_vec() } else { vec![s.key.clone()] }, from, at }
+        });
+    }
+
+    /// The paths of the files that are held.
+    pub fn carried_files(&self) -> Vec<String> {
+        let keys = self.carry.iter().flat_map(|c| &c.keys);
+        keys.filter(|k| self.spots.iter().any(|s| s.key == **k && matches!(s.what, Thing::File(_)))).cloned().collect()
+    }
+
+    /// Where the card in the hand of the user is, if it is one.
+    pub fn held_card(&self) -> Option<Rect> {
+        let c = self.carry.as_ref()?;
+        let s = self.spots.iter().find(|s| s.key == c.keys[0] && matches!(s.what, Thing::Widget(_)))?;
+        Some(s.rect.translate(c.at.0 - c.from.0, c.at.1 - c.from.1))
+    }
+
+    /// The folder what is held would fall into.
+    pub fn under<'a>(&self, files: &'a [DeskFile]) -> Option<&'a DeskFile> {
+        let c = self.carry.as_ref().filter(|_| self.held_card().is_none())?;
+        self.spots.iter().filter(|s| !c.keys.contains(&s.key)).find_map(|s| match s.what {
+            // Its middle: around it, the two trade places.
+            Thing::File(i) if s.rect.inset_xy(20.0, 18.0).contains(c.at.0, c.at.1) => files.get(i).filter(|f| f.folder),
+            _ => None,
+        })
+    }
+
+    /// The files under the rectangle that selects.
+    pub fn banded(&self) -> Vec<String> {
+        let Some((a, b)) = self.band else { return Vec::new() };
+        let r = between(a, b);
+        let touched = |s: &&Spot| matches!(s.what, Thing::File(_)) && overlap(&s.rect.inset_xy(16.0, 8.0), &r);
+        self.spots.iter().filter(touched).map(|s| s.key.clone()).collect()
+    }
+
+    /// The file one gets to from `key` with an arrow of the keyboard.
+    pub fn next(&self, key: Option<&String>, (dx, dy): (f32, f32)) -> Option<&str> {
+        let files = || self.spots.iter().filter(|s| matches!(s.what, Thing::File(_)));
+        let Some(from) = files().find(|s| Some(&s.key) == key) else {
+            return files().min_by(|a, b| (a.rect.x + a.rect.y).total_cmp(&(b.rect.x + b.rect.y))).map(|s| s.key.as_str());
+        };
+        let far = |s: &&Spot| {
+            let (x, y) = (s.rect.x - from.rect.x, s.rect.y - from.rect.y);
+            let ahead = x * dx + y * dy;
+            // Straight ahead first, then whatever is least aside.
+            (ahead > 1.0).then_some(ahead + 3.0 * (x * dy + y * dx).abs())
+        };
+        files().filter_map(|s| Some((far(&s)?, s))).min_by(|a, b| a.0.total_cmp(&b.0)).map(|s| s.1.key.as_str())
     }
 
     pub fn carry_to(&mut self, to: (f32, f32)) {
@@ -129,13 +192,23 @@ impl DeskView {
     /// close ranks when its neighbour leaves.
     pub fn drop(&mut self) -> Vec<(String, (f32, f32))> {
         let Some(c) = self.carry.take() else { return Vec::new() };
-        let Some(i) = self.spots.iter().position(|s| s.key == c.key) else { return Vec::new() };
-        let (x, y) = (c.at.0 - c.grab.0, c.at.1 - c.grab.1);
+        let held: Vec<usize> = (0..self.spots.len()).filter(|i| c.keys.contains(&self.spots[*i].key)).collect();
+        let Some(&i) = held.first() else { return Vec::new() };
         let old = self.spots[i].rect;
-        if let Thing::File(_) = self.spots[i].what {
+        let (dx, dy) = (c.at.0 - c.from.0, c.at.1 - c.from.1);
+        let (x, y) = (old.x + dx, old.y + dy);
+        if held.len() > 1 {
+            // Together, each in the nearest place that is free.
+            for (n, &i) in held.iter().enumerate() {
+                let r = self.spots[i].rect;
+                let to = self.free_cell(r.x + dx, r.y + dy, &held[n..]);
+                self.spots[i].rect = to.unwrap_or(r);
+            }
+        } else if let Thing::File(_) = self.spots[i].what {
             let to = self.cell(x, y);
             // Whoever was there takes the place that has just been left.
-            if let Some(o) = self.spots.iter_mut().find(|s| matches!(s.what, Thing::File(_)) && s.key != c.key && overlap(&s.rect, &to)) {
+            if let Some(o) = self.spots.iter_mut().find(|s| matches!(s.what, Thing::File(_)) && s.key != c.keys[0] && overlap(&s.rect, &to))
+            {
                 (o.rect.x, o.rect.y) = (old.x, old.y);
             }
             self.spots[i].rect = to;
@@ -143,28 +216,68 @@ impl DeskView {
             // In steps counted from where the first card goes, for the others to line up with it.
             let near = |v: f32, from: f32| from + ((v - from) / 10.0).round() * 10.0;
             let x = near(x + old.w, self.area.right() - EDGE) - old.w;
-            self.spots[i].rect = Rect { x, y: near(y, self.area.y + EDGE), ..old };
+            self.spots[i].rect = self.beside(i, Rect { x, y: near(y, self.area.y + EDGE), ..old }).unwrap_or(old);
         }
-        let moved = c.key;
+        let moved = c.keys[0].clone();
         let all = self.spots.iter().filter(|s| matches!(s.what, Thing::File(_)) || s.key == moved);
         all.map(|s| (s.key.clone(), (s.rect.x, s.rect.y))).collect()
     }
 
-    /// What the mouse can touch. Everywhere else is still the desktop of Windows, with its own menu.
+    /// The place of the grid nearest to a corner that no file has, those in `but` aside.
+    fn free_cell(&self, x: f32, y: f32, but: &[usize]) -> Option<Rect> {
+        let a = self.area;
+        let (rows, columns) = (((a.h - 12.0) / CELL.1).floor().max(1.0) as usize, ((a.w - 12.0) / CELL.0).floor().max(1.0) as usize);
+        let free = |r: &Rect| {
+            let taken = |(i, s): (usize, &Spot)| !but.contains(&i) && matches!(s.what, Thing::File(_)) && overlap(&s.rect, r);
+            !self.spots.iter().enumerate().any(taken)
+        };
+        (0..rows * columns)
+            .map(|i| Rect::new(a.x + 6.0 + (i / rows) as f32 * CELL.0, a.y + 6.0 + (i % rows) as f32 * CELL.1, CELL.0, CELL.1))
+            .filter(free)
+            .min_by(|a, b| (a.x - x).hypot(a.y - y).total_cmp(&(b.x - x).hypot(b.y - y)))
+    }
+
+    /// Where card `i` can stay when it is let go at `r`: there, or else as near as its neighbours allow, against one of them.
+    fn beside(&self, i: usize, r: Rect) -> Option<Rect> {
+        let a = self.area;
+        let others: Vec<Rect> = (0..self.spots.len())
+            .filter(|n| *n != i && matches!(self.spots[*n].what, Thing::Widget(_)))
+            .map(|n| self.spots[n].rect)
+            .collect();
+        let within = |r: &Rect| r.x >= a.x && r.y >= a.y && r.right() <= a.right() && r.bottom() <= a.bottom();
+        let free = |r: &Rect| !others.iter().any(|o| overlap(o, r));
+        let inside = Rect { x: r.x.clamp(a.x, (a.right() - r.w).max(a.x)), y: r.y.clamp(a.y, (a.bottom() - r.h).max(a.y)), ..r };
+        if free(&inside) {
+            return Some(inside);
+        }
+        let gap = widgets::GAP;
+        let (mut xs, mut ys) = (vec![inside.x], vec![inside.y]);
+        for o in &others {
+            xs.extend([o.x - gap - r.w, o.right() + gap, o.x, o.right() - r.w]);
+            ys.extend([o.y - gap - r.h, o.bottom() + gap, o.y, o.bottom() - r.h]);
+        }
+        let all = xs.iter().flat_map(|x| ys.iter().map(move |y| Rect { x: *x, y: *y, ..r }));
+        all.filter(|r| within(r) && free(r)).min_by(|a, b| (a.x - r.x).hypot(a.y - r.y).total_cmp(&(b.x - r.x).hypot(b.y - r.y)))
+    }
+
+    /// What the mouse can touch while everywhere else is still the desktop of Windows, with its own menu.
     pub fn region(&self) -> Vec<Rect> {
         self.spots.iter().map(|s| if let Thing::Widget(_) = s.what { s.rect.inset(-20.0) } else { s.rect }).collect()
     }
 
-    pub fn draw(&self, ui: &mut Ui, m: &Model) {
-        let held = |s: &&Spot| self.carry.as_ref().is_some_and(|c| c.key == s.key);
-        for s in self.spots.iter().filter(|s| !held(s)).chain(self.spots.iter().filter(held)) {
+    pub fn draw(&self, ui: &mut Ui, m: &Model, layer: Layer) {
+        let held = |s: &&Spot| self.carry.as_ref().is_some_and(|c| c.keys.contains(&s.key));
+        let into = self.under(&m.files);
+        for s in self.spots.iter().filter(|s| held(s) == (layer == Layer::Held)) {
             let mut r = s.rect;
-            if let Some(c) = self.carry.as_ref().filter(|c| c.key == s.key) {
-                (r.x, r.y) = (c.at.0 - c.grab.0, c.at.1 - c.grab.1);
-                if let Thing::File(_) = s.what {
+            if let Some(c) = self.carry.as_ref().filter(|_| layer == Layer::Held) {
+                r = r.translate(c.at.0 - c.from.0, c.at.1 - c.from.1);
+                if let (Thing::File(_), None, 1) = (s.what, into, c.keys.len()) {
                     // Where it would land.
                     ui.d.fill(self.cell(r.x, r.y).inset(4.0), 14.0, Color::WHITE.alpha(0.14));
                 }
+            } else if into.is_some_and(|f| f.path == s.key) {
+                ui.d.fill(r.inset(3.0), 13.0, ui.t.accent.alpha(0.5));
             }
             match s.what {
                 Thing::Widget(w) => widgets::draw(ui, r, w, m),
@@ -174,6 +287,11 @@ impl DeskView {
                     }
                 }
             }
+        }
+        if let (Some((a, b)), Layer::Lying) = (self.band, layer) {
+            let r = between(a, b);
+            ui.d.fill(r, 5.0, ui.t.accent.alpha(0.20));
+            ui.d.stroke(r, 5.0, 1.0, ui.t.accent.alpha(0.85));
         }
     }
 }
@@ -191,11 +309,11 @@ fn file(ui: &mut Ui, r: Rect, f: &DeskFile, m: &Model) {
         range: None,
     });
     let cell = r.inset(3.0);
-    if m.picked.as_ref() == Some(&f.path) {
+    if m.picked.contains(&f.path) {
         ui.d.fill(cell, 13.0, ui.t.accent.alpha(0.34));
     }
     ui.wash(cell, 13.0, touch, Color::WHITE);
-    let glyph = if f.name.contains('.') { Glyph::Note } else { Glyph::Folder };
+    let glyph = if f.folder { Glyph::Folder } else { Glyph::Note };
     let face = Rect::new(r.x + (r.w - ICON) * 0.5, r.y + 9.0, ICON, ICON);
     match m.desk_icons.get(&f.path) {
         // As they are: a tile behind each would make a wall of tiles.
@@ -205,6 +323,25 @@ fn file(ui: &mut Ui, r: Rect, f: &DeskFile, m: &Model) {
             ui.d.icon(IconDraw { id: *icon, rect: face, radius, glyph: 0.0, ink: Color::WHITE, opacity: 1.0 })
         }
         icon => draw_icon(ui, icon.copied(), glyph, face),
+    }
+    if let Some((_, name)) = m.naming.as_ref().filter(|n| n.0 == f.path) {
+        let at = Rect::new(r.x - 10.0, r.y + 11.0 + ICON, r.w + 20.0, 23.0);
+        let nid = id("naming");
+        ui.node(Node {
+            id: nid,
+            rect: at,
+            role: Role::Field,
+            label: name.text.clone(),
+            action: Some(Action::Files(FileOp::Rename)),
+            alt: None,
+            checked: None,
+            range: None,
+        });
+        let (paper, ink) = if ui.t.dark { (Color::hex(0x1b1e24), Color::WHITE) } else { (Color::WHITE, Color::hex(0x101216)) };
+        ui.d.shadow(at, None, 7.0, 6.0, 2.0, 0.0, Color::BLACK.alpha(0.35));
+        ui.d.fill(at, 7.0, paper);
+        ui.d.stroke(at, 7.0, 1.5, ui.t.accent);
+        return ui.writing(name, NAME, at.inset_xy(8.0, 0.0), ink);
     }
     for (i, line) in wrap(ui, &f.name, r.w - 10.0).into_iter().enumerate() {
         let at = Rect::new(r.x + 5.0, r.y + 13.0 + ICON + i as f32 * 15.0, r.w - 10.0, 16.0);
@@ -242,7 +379,7 @@ mod tests {
     use super::*;
 
     fn files(n: usize) -> Vec<DeskFile> {
-        (0..n).map(|i| DeskFile { path: format!("f{i}"), name: format!("f{i}") }).collect()
+        (0..n).map(|i| DeskFile { path: format!("f{i}"), name: format!("f{i}"), folder: i == 1 }).collect()
     }
 
     const AREA: Rect = Rect { x: 80.0, y: 30.0, w: 1840.0, h: 1000.0 };
@@ -266,11 +403,50 @@ mod tests {
         v.arrange(&[], &f, &HashMap::new(), AREA);
         let at = |v: &DeskView, i: usize| v.spots.iter().find(|s| s.key == format!("f{i}")).map(|s| (s.rect.x, s.rect.y)).unwrap();
         let (a, b, c) = (at(&v, 0), at(&v, 2), at(&v, 4));
-        v.grab((a.0 + 10.0, a.1 + 10.0), (a.0 + 10.0, a.1 + 10.0));
+        v.grab((a.0 + 10.0, a.1 + 10.0), (a.0 + 10.0, a.1 + 10.0), &[]);
         v.carry_to((b.0 + 22.0, b.1 + 3.0));
         let places: HashMap<_, _> = v.drop().into_iter().collect();
         v.arrange(&[], &f, &places, AREA);
         assert_eq!((at(&v, 0), at(&v, 2), at(&v, 4)), (b, a, c));
+    }
+
+    #[test]
+    fn several_icons_travel_together() {
+        let (mut v, f) = (DeskView::default(), files(6));
+        v.arrange(&[], &f, &HashMap::new(), AREA);
+        v.band = Some(((AREA.x, AREA.y), (AREA.x + 60.0, AREA.y + 3.0 * CELL.1)));
+        let picked = v.banded();
+        assert_eq!(picked, ["f0", "f1", "f2"]);
+        // One cell down: they push nobody away, and nobody is lost.
+        let from = (AREA.x + 40.0, AREA.y + 40.0);
+        v.grab(from, (from.0, from.1 + CELL.1), &picked);
+        assert_eq!(v.carried_files(), picked);
+        v.drop();
+        assert!(apart(&v));
+        v.band = None;
+        assert_eq!(v.next(None, (0.0, 1.0)).map(str::len), Some(2));
+    }
+
+    #[test]
+    fn files_fall_into_folders() {
+        let (mut v, f) = (DeskView::default(), files(3));
+        v.arrange(&[], &f, &HashMap::new(), AREA);
+        let (from, to) = (v.spots[0].rect.center(), v.spots[1].rect.center());
+        v.grab(from, to, &[]);
+        assert_eq!(v.under(&f).map(|f| f.path.as_str()), Some("f1"));
+        v.carry_to(v.spots[2].rect.center());
+        assert_eq!(v.under(&f), None);
+    }
+
+    #[test]
+    fn cards_never_stay_on_top_of_each_other() {
+        let mut v = DeskView::default();
+        v.arrange(&[Widget::Clock, Widget::Dial, Widget::Weather], &[], &HashMap::new(), AREA);
+        let (from, to) = (v.spots[0].rect.center(), v.spots[2].rect.center());
+        v.grab(from, (to.0 + 12.0, to.1 + 7.0), &[]);
+        assert!(v.held_card().is_some_and(|r| overlap(&r, &v.spots[2].rect)));
+        v.drop();
+        assert!(apart(&v));
     }
 
     #[test]

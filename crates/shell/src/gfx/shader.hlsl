@@ -14,6 +14,7 @@ Texture2D<float4> t_sharp : register(t0);
 Texture2D<float4> t_blur : register(t1);
 Texture2D<float4> t_atlas : register(t2);
 Texture2DArray<float4> t_icons : register(t3);
+Texture2D<float4> t_mid : register(t4);
 SamplerState s_linear : register(s0);
 
 static const float KIND_FILL = 0, KIND_STROKE = 1, KIND_SHADOW = 2, KIND_TEXT = 3, KIND_ICON = 4;
@@ -157,10 +158,12 @@ float4 ps_ui(Varying i) : SV_Target
 }
 
 // The picture at `px`, blurred over a disc of `radius` pixels. One blur of the right width, never a sharp picture mixed with
-// a soft one: the eye reads that as text printed twice.
+// a soft one: the eye reads that as text printed twice. Wide discs look at a reduced picture: a few samples of the whole one
+// fall between the letters, or on them, and that shows as a pattern.
 float3 hazy(float2 px, float radius)
 {
     const int TAPS = 28;
+    float reduced = smoothstep(4, 9, radius);
     float3 sum = 0;
     float weight = 0;
     [loop] for (int k = 0; k < TAPS; k++)
@@ -169,7 +172,13 @@ float3 hazy(float2 px, float radius)
         float2 at;
         sincos(k * 2.399963, at.y, at.x);
         float w = exp(-1.6 * r * r);
-        sum += w * t_sharp.SampleLevel(s_linear, (px + at * r * radius) * g_backdrop.zw + g_backdrop.xy, 0).rgb;
+        float2 uv = (px + at * r * radius) * g_backdrop.zw + g_backdrop.xy;
+        float3 c = 0;
+        [branch] if (reduced < 1)
+            c = t_sharp.SampleLevel(s_linear, uv, 0).rgb;
+        [branch] if (reduced > 0)
+            c = lerp(c, t_mid.SampleLevel(s_linear, uv, 0).rgb, reduced);
+        sum += w * c;
         weight += w;
     }
     return sum / weight;
@@ -246,7 +255,8 @@ float4 ps_glass(Varying i) : SV_Target
     return glass * cover;
 }
 
-// p of the blur pass: xy = step between taps in uv, z = sigma in taps
+// xy = step between taps in uv, z = sigma in taps, w = what to do: 0 = one direction of a blur, n > 0 = the mean of n by n
+// taps, for a smaller picture that forgets no pixel, -1 = a plain copy, transparency included
 cbuffer Blur : register(b1)
 {
     float4 g_blur;
@@ -268,6 +278,17 @@ Screen vs_screen(uint id : SV_VertexID)
 
 float4 ps_blur(Screen i) : SV_Target
 {
+    if (g_blur.w < 0)
+        return t_sharp.SampleLevel(s_linear, i.uv, 0);
+    if (g_blur.w > 0)
+    {
+        int n = (int)g_blur.w;
+        float3 all = 0;
+        [loop] for (int y = 0; y < n; y++)
+            [loop] for (int x = 0; x < n; x++)
+                all += t_sharp.SampleLevel(s_linear, i.uv + (float2(x, y) - (n - 1) * 0.5) * g_blur.xy, 0).rgb;
+        return float4(all / (n * n), 1);
+    }
     float3 sum = t_sharp.SampleLevel(s_linear, i.uv, 0).rgb;
     float weight = 1;
     [loop] for (int k = 1; k <= 16; k++)

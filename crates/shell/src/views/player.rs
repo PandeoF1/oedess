@@ -7,9 +7,16 @@ use crate::gfx::atlas::{TextStyle, Weight};
 use crate::gfx::draw::{Align, IconDraw};
 use crate::gfx::glyphs::Glyph;
 use crate::model::{Action, MediaOp, Model, Playing};
-use crate::ui::{BODY, CAPTION, Node, Range, Role, STRONG, Ui, id};
+use crate::ui::{BODY, CAPTION, Node, OnSlide, Range, Role, STRONG, Ui, id};
 
-pub const HEIGHT: f32 = 124.0;
+/// The room it takes in its panel.
+pub fn height(m: &Model) -> f32 {
+    match &m.playing {
+        Some(p) => COVER + if p.track.length >= 1.0 { 46.0 } else { 0.0 } + if p.volume.is_some() { 34.0 } else { 0.0 },
+        None => COVER,
+    }
+}
+
 const COVER: f32 = 72.0;
 
 /// `2:07`, `1:02:07`
@@ -61,15 +68,28 @@ pub fn draw(ui: &mut Ui, a: Rect, m: &Model) {
         ui.icon_button(id(("player", i)), b, g, 19.0, label, Action::Media(op));
     }
 
+    let mut y = a.y + COVER + 14.0;
     // Radios and live streams have no end.
-    if p.track.length < 1.0 {
-        return;
+    if p.track.length >= 1.0 {
+        progress(ui, Rect::new(a.x, y, a.w, 14.0), p);
+        let times = Rect::new(a.x, y + 15.0, a.w, 15.0);
+        ui.d.text(&clock(p.now()), CAPTION, times, Align::Left, t.text_dim);
+        ui.d.text(&clock(p.track.length), CAPTION, times, Align::Right, t.text_dim);
+        y += 40.0;
     }
-    let line = Rect::new(a.x, a.y + COVER + 14.0, a.w, 14.0);
-    progress(ui, line, p);
-    let times = Rect::new(a.x, line.bottom() + 1.0, a.w, 15.0);
-    ui.d.text(&clock(p.now()), CAPTION, times, Align::Left, t.text_dim);
-    ui.d.text(&clock(p.track.length), CAPTION, times, Align::Right, t.text_dim);
+    volume(ui, Rect::new(a.x, y, a.w, 18.0), p);
+}
+
+/// The volume of the player alone: the rest of the computer keeps its own.
+fn volume(ui: &mut Ui, r: Rect, p: &Playing) {
+    let Some(v) = p.volume else { return };
+    let dim = ui.t.text_dim;
+    let (low, high) = (if v < 0.005 { Glyph::Muted } else { Glyph::Speaker1 }, Glyph::Speaker3);
+    let side = 15.0;
+    let y = r.y + (r.h - side) * 0.5;
+    ui.d.glyph(low, Rect::new(r.x, y, side, side), dim);
+    ui.d.glyph(high, Rect::new(r.right() - side, y, side, side), dim);
+    line(ui, Rect::new(r.x + side + 9.0, r.y, r.w - 2.0 * (side + 9.0), r.h), S::PlayerVolume, v, Action::PlayerVolume);
 }
 
 /// The same on the desktop, with a larger cover.
@@ -105,7 +125,7 @@ pub fn card(ui: &mut Ui, a: Rect, m: &Model) {
     ui.d.text(&p.track.artist, BODY, Rect::new(c.x, c.y + 26.0, c.w, 18.0), Align::Left, t.text_dim);
     ui.label(id("track"), Rect::new(c.x, c.y, c.w, 46.0), format!("{}, {}", p.track.title, p.track.artist));
     if p.track.length >= 1.0 {
-        progress(ui, Rect::new(c.x, c.y + 54.0, c.w, 14.0), p);
+        progress(ui, Rect::new(c.x, c.y + 48.0, c.w, 14.0), p);
     }
     let toggle = if p.track.playing { Glyph::Pause } else { Glyph::Play };
     let buttons = [
@@ -114,26 +134,32 @@ pub fn card(ui: &mut Ui, a: Rect, m: &Model) {
         (Glyph::SkipNext, S::Next, MediaOp::Next, 22.0),
     ];
     for (i, (g, s, op, size)) in buttons.into_iter().enumerate() {
-        let b = Rect::new(c.x + c.w * 0.5 - 21.0 + (i as f32 - 1.0) * 52.0, c.bottom() - 44.0, 42.0, 42.0);
+        let y = if p.volume.is_some() { c.y + 66.0 } else { c.bottom() - 48.0 };
+        let b = Rect::new(c.x + c.w * 0.5 - 20.0 + (i as f32 - 1.0) * 52.0, y, 40.0, 40.0);
         let label = ui.tr(s);
         ui.icon_button(id(("player", i)), b, g, size, label, Action::Media(op));
     }
+    volume(ui, Rect::new(c.x, c.bottom() - 20.0, c.w, 18.0), p);
 }
 
 /// How far the track is, and a way to go elsewhere in it.
-fn progress(ui: &mut Ui, line: Rect, p: &Playing) {
+fn progress(ui: &mut Ui, r: Rect, p: &Playing) {
+    line(ui, r, S::Seek, (p.now() / p.track.length).clamp(0.0, 1.0), Action::Seek);
+}
+
+/// A thin slider, without a knob.
+fn line(ui: &mut Ui, line: Rect, label: S, share: f32, on: OnSlide) {
     let t = ui.t;
-    let share = (p.now() / p.track.length).clamp(0.0, 1.0);
     let touch = ui.node(Node {
-        id: id("seek"),
+        id: id(("line", label)),
         // The node of a slider is wider than its track, for the knob.
         rect: Rect::new(line.x - 13.0, line.y, line.w + 26.0, line.h),
         role: Role::Slider,
-        label: ui.tr(S::Seek).into(),
+        label: ui.tr(label).into(),
         action: None,
         alt: None,
         checked: None,
-        range: Some((Range { value: share, min: 0.0, max: 1.0 }, Action::Seek)),
+        range: Some((Range { value: share, min: 0.0, max: 1.0 }, on)),
     });
     let h = 4.0 + 2.0 * touch.hover;
     let track = Rect::new(line.x, line.y + (line.h - h) * 0.5, line.w, h);

@@ -1,13 +1,17 @@
 //! Everything that talks to Windows outside of drawing.
 
 pub mod about;
+pub mod agenda;
 pub mod apps;
 pub mod audio;
 pub mod brightness;
+pub mod clipboard;
 pub mod commands;
 pub mod desktop;
+pub mod files;
 pub mod gpu;
 pub mod helper;
+pub mod http;
 pub mod look;
 pub mod menus;
 pub mod net;

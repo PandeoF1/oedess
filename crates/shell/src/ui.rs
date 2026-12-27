@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use oedess_core::color::Color;
+use oedess_core::field::Field;
 use oedess_core::geom::Rect;
 use oedess_core::motion::Spring;
 use oedess_core::style::Theme;
@@ -160,6 +161,24 @@ impl Ui<'_> {
             let c = if self.t.high_contrast { self.t.text } else { self.t.accent };
             self.d.stroke(r.inset(-2.5), radius + 2.5, 2.0, c);
         }
+    }
+
+    /// The line being written: its text, what is selected of it, and the caret, which is always in sight.
+    pub fn writing(&mut self, f: &Field, style: TextStyle, r: Rect, ink: Color) {
+        const WIDE: f32 = 6000.0;
+        let mut from = 0;
+        while self.d.measure(&f.text[from..f.caret], style, WIDE) > r.w - 2.0 {
+            from += f.text[from..].chars().next().map_or(1, char::len_utf8);
+        }
+        let mut x = |to: usize| r.x + self.d.measure(&f.text[from..to.max(from)], style, WIDE).min(r.w);
+        let (caret, chosen) = (x(f.caret), f.selection().map(|(a, b)| (x(a), x(b))));
+        let h = (r.h - 2.0).min(18.0);
+        let line = Rect::new(r.x, r.y + (r.h - h) * 0.5, r.w, h);
+        if let Some((a, b)) = chosen {
+            self.d.fill(Rect::new(a, line.y, b - a, h), 2.0, self.t.accent.alpha(0.55));
+        }
+        self.d.text(&f.text[from..], style, r, Align::Left, ink);
+        self.d.fill(Rect::new(caret, line.y, 1.5, h), 0.7, self.t.accent);
     }
 
     /// Hover and press background.

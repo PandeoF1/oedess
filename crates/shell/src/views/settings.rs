@@ -1,7 +1,10 @@
 use std::collections::HashMap;
 
 use oedess_core::color::Color;
-use oedess_core::config::{Appearance, City, Config, Edge, GlassMode, IconLook, Module, Motion, Screens, Style, Visibility, Wide, Widget};
+use oedess_core::config::{
+    Appearance, City, Config, DeskIcons, Edge, GlassMode, IconLook, Module, Motion, Screens, Style, Visibility, Wide, Widget,
+};
+use oedess_core::field::Field;
 use oedess_core::geom::Rect;
 use oedess_core::motion::Spring;
 use oedess_core::style::Theme;
@@ -10,7 +13,7 @@ use oedess_core::text::S;
 use super::{MARGIN, Reveal};
 use crate::gfx::draw::Align;
 use crate::gfx::glyphs::Glyph;
-use crate::model::{Action, Model, Setting, Tab, TrayIcon};
+use crate::model::{Action, Model, Setting, SystemOp, Tab, TrayIcon};
 use crate::ui::{BODY, BODY_MEDIUM, CAPTION, CAPTION_BOLD, Id, Node, Range, Role, TITLE, Ui, id};
 
 pub const WIDTH: f32 = 720.0;
@@ -25,8 +28,15 @@ pub struct SettingsView {
     pub reveal: Reveal,
     pub tab: Tab,
     pub thumbs: HashMap<&'static str, Spring>,
-    /// The name of the city while it is being written.
-    pub edit: Option<String>,
+    /// What is being written, and where.
+    pub edit: Option<(Written, Field)>,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Written {
+    City,
+    /// The private address of the calendar.
+    Agenda,
 }
 
 pub fn size() -> (f32, f32) {
@@ -111,8 +121,8 @@ impl SettingsView {
             Tab::Glass => glass(ui, &mut p, c),
             Tab::Dock => dock(ui, &mut p, c),
             Tab::Bar => bar(ui, &mut p, c, m),
-            Tab::Widgets => widgets(ui, &mut p, c, self.edit.as_deref()),
-            Tab::General => general(ui, &mut p, c, m),
+            Tab::Widgets => widgets(ui, &mut p, c, self.edit.as_ref()),
+            Tab::General => general(ui, &mut p, c, m, self.edit.as_ref()),
         }
     }
 }
@@ -196,6 +206,43 @@ impl Page<'_> {
             ui.focus_ring(nid, r, H * 0.5);
         }
         self.y = card.bottom() + 12.0;
+    }
+
+    /// A line to write in. `shown`: what it says when nobody is writing.
+    fn field(&self, ui: &mut Ui, (g, i): (Rect, usize), label: S, shown: &str, none: S, edit: Option<&Field>, action: Action) {
+        let (r, label) = self.row(ui, g, i, label, 270.0);
+        let f = r.inset_xy(0.0, 7.0);
+        let nid = id(("field", label));
+        let said = edit.map_or(shown, |e| e.text.as_str());
+        let touch = ui.node(Node {
+            id: nid,
+            rect: f,
+            role: Role::Field,
+            label: format!("{label}: {said}"),
+            action: Some(action),
+            alt: None,
+            checked: None,
+            range: None,
+        });
+        ui.d.fill(f, 9.0, ui.t.track.fade(0.75));
+        ui.wash(f, 9.0, touch, ui.t.text);
+        let line = f.inset_xy(12.0, 0.0);
+        match edit {
+            Some(e) => {
+                ui.d.stroke(f, 9.0, 1.5, ui.t.accent);
+                ui.writing(e, BODY, line, ui.t.text);
+            }
+            None if shown.is_empty() => drop(ui.d.text(none.get(ui.lang), BODY, line, Align::Left, ui.t.text_dim)),
+            None => drop(ui.d.text(shown, BODY, line, Align::Left, ui.t.text)),
+        }
+        ui.focus_ring(nid, f, 9.0);
+    }
+
+    fn hint(&mut self, ui: &mut Ui, s: S) {
+        let s = ui.tr(s);
+        let h = ui.d.paragraph(s, CAPTION, self.a.x + 14.0, self.y - 4.0, self.a.w - 28.0, ui.t.text_dim);
+        ui.label(id(("hint", s)), Rect::new(self.a.x, self.y, self.a.w, h), s.into());
+        self.y += h + 8.0;
     }
 
     fn link(&mut self, ui: &mut Ui, label: S, action: Action) {
@@ -300,6 +347,7 @@ fn appearance(ui: &mut Ui, p: &mut Page, c: &Config, m: &Model) {
         ui.label(id("motion-hint"), Rect::new(p.a.x, p.y, p.a.w, h), hint.into());
         p.y += h + 10.0;
     }
+    p.link(ui, S::LockPicture, Action::System(SystemOp::LockPicture));
 }
 
 fn miniature(ui: &mut Ui, r: Rect, style: Style, c: &Config) {
@@ -432,9 +480,11 @@ fn screens(path: &'static str, now: Screens) -> Vec<(S, bool, Action)> {
     [(S::ScreenAll, Screens::All), (S::ScreenPrimary, Screens::Primary)].map(|(s, v)| (s, now == v, text(path, v.key()))).to_vec()
 }
 
-fn widgets(ui: &mut Ui, p: &mut Page, c: &Config, edit: Option<&str>) {
+fn widgets(ui: &mut Ui, p: &mut Page, c: &Config, edit: Option<&(Written, Field)>) {
     let g = p.group(ui, 2);
-    p.switch(ui, g, 1, S::DeskIcons, c.desktop.icons, Action::Set("desktop.icons", Setting::Flag(!c.desktop.icons)));
+    let icons = |s, v: DeskIcons| (s, c.desktop.icons == v, text("desktop.icons", v.key()));
+    let all = vec![icons(S::DeskWindows, DeskIcons::Windows), icons(S::DeskOwn, DeskIcons::Own), icons(S::DeskNone, DeskIcons::None)];
+    p.choice(ui, g, 1, S::DeskIcons, "desk-icons", 300.0, all);
     p.switch(ui, g, 0, S::ShowWidgets, c.widgets.enabled, Action::Set("widgets.enabled", Setting::Flag(!c.widgets.enabled)));
     let name = |w: Widget| match w {
         Widget::Clock => S::WidgetClock,
@@ -459,39 +509,9 @@ fn widgets(ui: &mut Ui, p: &mut Page, c: &Config, edit: Option<&str>) {
         p.pills(ui, title, cities);
     }
     let g = p.group(ui, 1);
-    let (r, label) = p.row(ui, g, 0, S::City, 220.0);
-    let f = r.inset_xy(0.0, 7.0);
-    let nid = id("city");
-    let shown = edit.unwrap_or(&c.weather.city);
-    let touch = ui.node(Node {
-        id: nid,
-        rect: f,
-        role: Role::Field,
-        label: format!("{label}: {shown}"),
-        action: Some(Action::EditCity),
-        alt: None,
-        checked: None,
-        range: None,
-    });
-    ui.d.fill(f, 9.0, ui.t.track.fade(0.75));
-    ui.wash(f, 9.0, touch, ui.t.text);
-    let line = f.inset_xy(12.0, 0.0);
-    let mut w = 0.0;
-    if shown.is_empty() && edit.is_none() {
-        let s = ui.tr(S::CityNone);
-        ui.d.text(s, BODY, line, Align::Left, ui.t.text_dim);
-    } else {
-        w = ui.d.text(shown, BODY, line, Align::Left, ui.t.text);
-    }
-    if edit.is_some() {
-        ui.d.stroke(f, 9.0, 1.5, ui.t.accent);
-        ui.d.fill(Rect::new(line.x + w + 1.0, f.y + 7.0, 1.5, f.h - 14.0), 0.7, ui.t.accent);
-    }
-    ui.focus_ring(nid, f, 9.0);
-    let hint = ui.tr(S::DeskHint);
-    let h = ui.d.paragraph(hint, CAPTION, p.a.x + 14.0, p.y - 4.0, p.a.w - 28.0, ui.t.text_dim);
-    ui.label(id("desk-hint"), Rect::new(p.a.x, p.y, p.a.w, h), hint.into());
-    p.y += h + 8.0;
+    let writing = edit.filter(|e| e.0 == Written::City).map(|e| &e.1);
+    p.field(ui, (g, 0), S::City, &c.weather.city, S::CityNone, writing, Action::EditCity);
+    p.hint(ui, S::DeskHint);
     p.link(ui, S::ResetPlaces, Action::TidyDesk);
 }
 
@@ -595,7 +615,7 @@ fn piece(k: Module) -> (Glyph, S) {
     }
 }
 
-fn general(ui: &mut Ui, p: &mut Page, c: &Config, m: &Model) {
+fn general(ui: &mut Ui, p: &mut Page, c: &Config, m: &Model, edit: Option<&(Written, Field)>) {
     let g = p.group(ui, 4);
     let own = c.apps.task_manager;
     p.switch(ui, g, 3, S::OwnTaskManager, own, Action::Set("apps.task_manager", Setting::Flag(!own)));
@@ -605,6 +625,16 @@ fn general(ui: &mut Ui, p: &mut Page, c: &Config, m: &Model) {
     let (r, _) = p.row(ui, g, 2, S::Language, 270.0);
     let o = [("auto", "Auto"), ("fr", "Français"), ("en", "English")].map(|(k, s)| (s, c.language == k, text("language", k)));
     ui.segmented("language", r.inset_xy(0.0, 8.0), &o, p.thumbs);
+    let g = p.group(ui, 1);
+    let writing = edit.filter(|e| e.0 == Written::Agenda).map(|e| &e.1);
+    // Whoever reads it over a shoulder could read the calendar: only where it comes from.
+    let from = c.calendar.address.split('/').nth(2).unwrap_or(&c.calendar.address);
+    let shown = if from.is_empty() { String::new() } else { format!("{from}/…") };
+    p.field(ui, (g, 0), S::Agenda, &shown, S::AgendaNone, writing, Action::EditAgenda);
+    p.hint(ui, S::AgendaHint);
+    if m.agenda.failed {
+        p.hint(ui, S::AgendaFailed);
+    }
     if let Some(e) = &m.config_error {
         let title = ui.tr(S::ConfigError);
         ui.d.text(title, BODY_MEDIUM, Rect::new(p.a.x + 2.0, p.y, p.a.w, 22.0), Align::Left, Color::hex(0xff6a4d));

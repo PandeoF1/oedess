@@ -119,6 +119,11 @@ pub fn system(op: SystemOp) {
     match op {
         SystemOp::Settings => apps::open("ms-settings:"),
         SystemOp::SoundSettings => apps::open("ms-settings:sound"),
+        SystemOp::BluetoothSettings => apps::open("ms-settings:bluetooth"),
+        SystemOp::PadSettings => drop(std::process::Command::new("control.exe").arg("joy.cpl").spawn()),
+        SystemOp::WallpaperSettings => apps::open("ms-settings:personalization-background"),
+        SystemOp::LockPicture => super::wallpaper::lock_picture(),
+        SystemOp::DisplaySettings => apps::open("ms-settings:display"),
         SystemOp::NetworkSettings => apps::open("ms-settings:network-status"),
         // The list of networks, with its password prompt.
         SystemOp::WifiSettings => apps::open("ms-availablenetworks:"),

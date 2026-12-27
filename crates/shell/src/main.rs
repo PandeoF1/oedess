@@ -106,6 +106,11 @@ mod imp {
                     log(&format!("the menu of a file: {e}"));
                 }
             }
+            Some("--properties") => {
+                if let Some(Err(e)) = args.get(1).map(|p| sys::files::run_properties(p)) {
+                    log(&format!("the properties of a file: {e}"));
+                }
+            }
             Some("--preview") => {
                 if let Err(e) = preview::run(&args[1..]) {
                     eprintln!("oedess: {e}");

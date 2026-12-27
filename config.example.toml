@@ -61,7 +61,10 @@ right = ["tray", "memory", "cpu", "gpu", "gamepads", "volume", "network", "batte
 windows_key = true          # the Windows key alone opens it, instead of the Start menu
 
 [desktop]
-icons = false               # show the files of the desktop ourselves, wherever you put them
+icons = "windows"           # windows | own (ours, wherever you put them) | none (only the widgets, or nothing at all)
+
+[calendar]
+address = ""                # private iCal address of your calendar, such as the secret one of Google Calendar
 
 [weather]
 city = ""                   # asked to open-meteo.com; nothing leaves this computer while it is empty

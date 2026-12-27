@@ -8,7 +8,7 @@ use windows::core::Result;
 
 use super::Backdrop;
 use super::atlas::{Atlas, TextStyle};
-use super::device::{Gfx, Pass};
+use super::device::{Gfx, Pass, Texture};
 use super::glyphs::Glyph;
 use super::icons::{IconId, Icons};
 
@@ -281,7 +281,8 @@ impl<'a> Draw<'a> {
     }
 
     pub fn finish(self, target: &Target, backdrop: Option<&Backdrop>) -> Result<()> {
-        let views = [backdrop.map(|b| b.sharp.srv.clone()), backdrop.map(|b| b.soft.srv.clone()), Some(self.atlas.srv()), self.icons.srv()];
+        let of = |t: fn(&Backdrop) -> &Texture| backdrop.map(|b| t(b).srv.clone());
+        let views = [of(|b| &b.sharp), of(|b| &b.soft), Some(self.atlas.srv()), self.icons.srv(), of(|b| &b.mid)];
         self.gfx.submit(target, &self.insts, &self.runs, views)
     }
 }

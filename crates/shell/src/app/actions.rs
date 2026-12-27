@@ -5,7 +5,7 @@ use super::*;
 impl App {
     pub(super) fn act(&mut self, a: Action) -> Result<()> {
         match a {
-            Action::Menu(_) | Action::Panel(_) | Action::DockMenu(_) => {
+            Action::Menu(_) | Action::Panel(_) | Action::DockMenu(_) | Action::DeskMenu(_) => {
                 if self.popup.as_ref().is_some_and(|p| p.source == a) {
                     self.close_popup(true);
                     return Ok(());
@@ -33,6 +33,8 @@ impl App {
                         entries.push(Entry::new(s, "", Action::System(SystemOp::LanguageSettings)));
                         Content::Menu { entries, armed: None }
                     }
+                    Action::Menu(MenuKind::Desk) => Content::Menu { entries: self.desk_menu(), armed: None },
+                    Action::DeskMenu(path) => Content::Menu { entries: self.file_menu(path), armed: None },
                     Action::Menu(k) => {
                         let key = self.wins.iter().find(|w| w.hwnd == self.front).map(|w| w.key.clone());
                         let own = !self.model.bar.menus.is_empty();
@@ -62,6 +64,8 @@ impl App {
                                 self.model.stats.modules = stats::modules()
                             }
                             PanelKind::Launcher => self.open_launcher(),
+                            PanelKind::Media => self.find_voice(),
+                            PanelKind::Pads => self.pads_at = Some(Instant::now()),
                             _ => {}
                         }
                         if *k == PanelKind::About {
@@ -153,39 +157,18 @@ impl App {
                 return Ok(());
             }
             Action::DeskPick(path) => {
-                let twice = self.picked_at.is_some_and(|t| t.elapsed().as_millis() < unsafe { GetDoubleClickTime() } as u128);
-                if twice && self.model.picked.as_ref() == Some(&path) {
-                    self.picked_at = None;
-                    apps::open(&path);
-                } else {
-                    self.picked_at = Some(Instant::now());
-                    self.model.picked = Some(path);
-                }
-                self.screens.iter_mut().for_each(Screen::redraw_widgets);
-                return Ok(());
-            }
-            Action::DeskMenu(path) => {
-                desktop::menu(&path);
-                self.model.picked = Some(path);
-                self.screens.iter_mut().for_each(Screen::redraw_widgets);
+                self.pick_file(path);
                 return Ok(());
             }
             Action::TidyDesk => {
+                self.close_popup(false);
                 self.places.clear();
                 desktop::save_places(&self.places);
                 self.arrange_desk();
                 return Ok(());
             }
-            Action::EditCity => {
-                self.open_settings()?;
-                let city = self.cfg.weather.city.clone();
-                if let Some((s, v)) = &mut self.settings {
-                    v.tab = Tab::Widgets;
-                    v.edit.get_or_insert(city);
-                    s.dirty = true;
-                }
-                return Ok(());
-            }
+            Action::EditCity => return self.edit_field(Tab::Widgets, Written::City),
+            Action::EditAgenda => return self.edit_field(Tab::General, Written::Agenda),
             Action::Connect(name) => {
                 self.ask(Ask::Connect(name));
                 return Ok(());
@@ -196,8 +179,41 @@ impl App {
             }
             Action::Month(by) => {
                 self.month = if by == 0 { 0 } else { self.month + by };
+                if by == 0 {
+                    self.day = None;
+                }
                 self.read_calendar();
+                return self.fit_popup();
+            }
+            Action::Day(d) => {
+                self.day = Some(d);
+                let today = self.model.calendar.today;
+                self.month = (d.year - today.year) * 12 + d.month as i32 - today.month as i32;
+                self.read_calendar();
+                return self.fit_popup();
+            }
+            Action::PlayerVolume(v) => {
+                let v = v.clamp(0.0, 1.0);
+                if let (Some(voice), Some(p)) = (&self.voice, &mut self.model.playing) {
+                    voice.set(v);
+                    p.volume = Some(v);
+                }
+                self.redraw_desk();
                 self.redraw_popup();
+                return Ok(());
+            }
+            Action::PadShake(i) => {
+                self.model.bar.pads.get(i).inspect(|p| pads::shake(p));
+                return Ok(());
+            }
+            Action::PadOff(i) => {
+                let done = self.model.bar.pads.get(i).is_some_and(pads::disconnect);
+                self.pads_at = Some(Instant::now() + Duration::from_millis(1500));
+                if !done {
+                    // Windows has a button for it.
+                    commands::system(SystemOp::BluetoothSettings);
+                    self.close_popup(false);
+                }
                 return Ok(());
             }
             Action::Page(by) => {
@@ -216,6 +232,8 @@ impl App {
                 return Ok(());
             }
             Action::Widget(w) => {
+                // From the menu of the card.
+                self.close_popup(false);
                 let mut items = self.cfg.widgets.items.clone();
                 match items.iter().position(|x| *x == w) {
                     Some(i) => drop(items.remove(i)),
@@ -255,6 +273,7 @@ impl App {
                 return Ok(());
             }
             Action::Set(path, v) => {
+                self.close_popup(false);
                 self.set(path, v);
                 return Ok(());
             }
@@ -317,7 +336,7 @@ impl App {
         }
 
         // Everything else ends the interaction with the popup.
-        let refocus = matches!(a, Action::Keys(_) | Action::Window(_) | Action::Command(_) | Action::Layout(_));
+        let refocus = matches!(a, Action::Keys(_) | Action::Window(_) | Action::Command(_) | Action::Layout(_) | Action::Files(_));
         let query = if a == Action::SearchFiles { self.model.launcher.query.clone() } else { String::new() };
         self.close_popup(refocus);
         match a {
@@ -366,7 +385,12 @@ impl App {
                 let path: PathBuf = config_dir().join("config.toml");
                 let _ = std::process::Command::new("notepad.exe").arg(path).spawn();
             }
+            Action::Files(op) => self.file_op(op),
             Action::OpenSettings => self.open_settings()?,
+            Action::ChooseWidgets => {
+                self.open_settings()?;
+                self.act(Action::Tab(Tab::Widgets))?;
+            }
             Action::CloseSettings => {
                 if let Some((s, v)) = &mut self.settings {
                     v.reveal.close();

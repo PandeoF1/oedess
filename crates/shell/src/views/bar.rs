@@ -218,7 +218,7 @@ impl BarView<'_> {
             range: None,
         });
         if let (What::Module(Module::Media), Some(p)) = (&what, m.playing.as_ref().filter(|_| self.center.contains(&Module::Media))) {
-            island(ui, r, p, touch);
+            island(ui, r, p, m.pulse, touch);
             ui.focus_ring(key, r.inset_xy(0.0, 2.0), r.h * 0.5);
             return;
         }
@@ -295,28 +295,29 @@ impl BarView<'_> {
 }
 
 /// Room around the title of the island: the cover, the bars and the gaps.
-const ISLAND: f32 = 76.0;
+const ISLAND: f32 = 74.0;
 
 /// What is playing, in the middle of the bar: a black drop, whatever the wallpaper.
-fn island(ui: &mut Ui, r: Rect, p: &Playing, touch: Touch) {
+fn island(ui: &mut Ui, r: Rect, p: &Playing, pulse: Option<[f32; 3]>, touch: Touch) {
     let r = r.inset_xy(0.0, 2.0);
     ui.d.fill(r, r.h * 0.5, Color::hex(0x050507));
     ui.wash(r, r.h * 0.5, touch, Color::WHITE);
     let ink = Color::WHITE.alpha(if p.track.playing { 1.0 } else { 0.62 });
     let s = r.h - 8.0;
-    let c = Rect::new(r.x + 9.0, r.y + 4.0, s, s);
+    let c = Rect::new(r.x + 8.0, r.y + 4.0, s, s);
     match p.cover {
         Some(icon) => ui.d.icon(IconDraw { id: icon, rect: c, radius: 5.0, glyph: 0.0, ink, opacity: ink.a }),
         None => ui.d.glyph(Glyph::Music, c, ink),
     }
-    let bars = Rect::new(r.right() - 33.0, r.y, 21.0, r.h);
+    let bars = Rect::new(r.right() - 31.0, r.y, 20.0, r.h);
     let line = Rect::new(c.right() + 8.0, r.y, bars.x - c.right() - 16.0, r.h);
     ui.d.text(&p.track.title, BODY_MEDIUM, line, Align::Center, ink);
-    // They stand still: moving them would keep the graphics card awake for as long as the music plays.
+    // The latest sound in the middle, on its way to the sides.
     let accent = ui.t.accent.mix(Color::WHITE, 0.25);
-    for (i, h) in [0.45, 0.8, 1.0, 0.6, 0.85].into_iter().enumerate() {
-        let h = if p.track.playing { 13.0 * h } else { 3.0 };
-        ui.d.fill(Rect::new(bars.x + i as f32 * 4.4, r.y + (r.h - h) * 0.5, 2.6, h), 1.3, accent.alpha(ink.a));
+    let heights = pulse.map_or([0.45, 0.8, 1.0, 0.6, 0.85], |[a, b, c]| [c * 0.8, b * 0.9, a, b * 0.9, c * 0.8]);
+    for (i, h) in heights.into_iter().enumerate() {
+        let h = if p.track.playing { 3.0 + 11.0 * h.clamp(0.0, 1.0) } else { 3.0 };
+        ui.d.fill(Rect::new(bars.x + i as f32 * 4.35, r.y + (r.h - h) * 0.5, 2.6, h), 1.3, accent.alpha(ink.a));
     }
 }
 
