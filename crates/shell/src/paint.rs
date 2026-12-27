@@ -1,5 +1,6 @@
 //! Everything needed to turn a view into pixels, on a window or on a plain texture.
 
+use oedess_core::config::Mirror;
 use oedess_core::style::{Light, Theme};
 use oedess_core::text::Lang;
 use windows::core::Result;
@@ -51,14 +52,17 @@ impl Painter {
         let Env { backdrop, theme, lang, input, fades, mut dt, still, lamp, picture } = env;
         let mut moving = false;
         // Only for glass that answers to it: any other would be drawn again for nothing.
-        let lit = lamp && theme.panel.light == Light::Aurora;
-        let lamp = fades.lamp(input.pointer.filter(|_| lit), dt, still, &mut moving);
+        let mirror = lamp && theme.mirror == Mirror::All;
+        let lit = lamp && theme.panel.light == Light::Aurora || mirror;
+        // A view may ask for the reflection itself: it then looks for the pointer, and only one of the two may.
+        let asks = lamp && !lit && theme.mirror == Mirror::Control;
+        let lamp = if asks { [0.0; 3] } else { fades.lamp(input.pointer.filter(|_| lit), dt, still, &mut moving) };
         // The atlas may fill up halfway through a frame; what was laid out before that points to erased glyphs. Start over
         // once: a single frame never needs more than a fraction of the atlas.
         for attempt in 0..2 {
             let generation = self.atlas.generation;
             let mut draw = Draw::new(&self.gfx, &mut self.atlas, &self.icons, target.scale);
-            (draw.lamp, draw.accent) = (lamp, theme.accent);
+            (draw.lamp, draw.mirror, draw.accent) = (lamp, mirror, theme.accent);
             let picture = if backdrop.is_some() { picture } else { 0.0 };
             let mut ui = Ui { d: draw, t: theme, lang, input, fades, nodes: Vec::new(), dt, still, moving: false, picture };
             view(&mut ui);

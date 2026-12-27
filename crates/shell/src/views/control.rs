@@ -30,6 +30,7 @@ pub fn size(m: &Model) -> (f32, f32) {
 /// `sweep`: see `Optics`.
 pub fn draw(ui: &mut Ui, a: Rect, m: &Model, sweep: f32) {
     let c = &m.control;
+    ui.mirror();
     // `w` and `h` in units.
     let cell = |x: usize, y: usize, w: usize, h: usize| {
         let at = |i: usize| i as f32 * (UNIT + GAP);

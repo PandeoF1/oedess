@@ -1,7 +1,7 @@
 //! Turns the configuration into concrete numbers and colours for the views.
 
 use crate::color::Color;
-use crate::config::{Appearance, Config, Edge, GlassMode, IconLook, Lens, Spot, Style};
+use crate::config::{Appearance, Config, Edge, GlassMode, IconLook, Lens, Mirror, Spot, Style};
 
 /// How light plays on the glass.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,6 +58,8 @@ pub struct Theme {
     pub track: Color,
     pub hairline: Color,
     pub shadow: f32,
+    /// The glass that reflects the pointer.
+    pub mirror: Mirror,
     pub panel: Optics,
     pub window: Optics,
     pub dock: Optics,
@@ -221,6 +223,7 @@ impl Theme {
             }),
             shadow: if dark { 0.38 } else { 0.22 },
             frost: [panel, window, dock, bar, music, desktop].iter().fold(0.0, |f, o| o.frost.max(f)),
+            mirror: if solid { Mirror::Off } else { c.glass.mirror },
             panel,
             window,
             dock,

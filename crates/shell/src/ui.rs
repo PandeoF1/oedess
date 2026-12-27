@@ -7,10 +7,11 @@ use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use oedess_core::color::Color;
+use oedess_core::config::Mirror;
 use oedess_core::field::Field;
 use oedess_core::geom::Rect;
 use oedess_core::motion::Spring;
-use oedess_core::style::Theme;
+use oedess_core::style::{Light, Theme};
 use oedess_core::text::{Lang, S};
 
 use crate::gfx::atlas::{TextStyle, Weight};
@@ -153,6 +154,18 @@ pub struct Ui<'a> {
 impl Ui<'_> {
     pub fn tr(&self, s: S) -> &'static str {
         s.get(self.lang)
+    }
+
+    /// The glass drawn from now on reflects the pointer, if it may.
+    pub fn mirror(&mut self) {
+        if self.t.mirror == Mirror::Off || self.d.mirror {
+            return;
+        }
+        self.d.mirror = true;
+        // Nobody has looked for it yet.
+        if self.t.panel.light != Light::Aurora {
+            self.d.lamp = self.fades.lamp(self.input.pointer, self.dt, self.still, &mut self.moving);
+        }
     }
 
     pub fn hovered(&self, r: Rect) -> bool {

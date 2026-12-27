@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 use oedess_core::calendar::Date;
 use oedess_core::color::Color;
-use oedess_core::config::{Appearance, City, Config, Edge, GlassMode, IconLook, Island, Spot, Style, Wide, Widget};
+use oedess_core::config::{Appearance, City, Config, Edge, GlassMode, IconLook, Island, Mirror, Spot, Style, Wide, Widget};
 use oedess_core::geom::Rect;
 use oedess_core::listing::Item;
 use oedess_core::smbios::MemoryModule;
@@ -61,6 +61,8 @@ struct Args {
     size: (f32, f32),
     scale: f32,
     pointer: Option<f32>,
+    /// Where the pointer is on an open panel.
+    over: Option<(f32, f32)>,
     wallpaper: Option<PathBuf>,
     /// A maximised window right below the bar.
     topped: bool,
@@ -82,6 +84,7 @@ fn parse(args: &[String]) -> std::result::Result<Args, String> {
         size: (1920.0, 1080.0),
         scale: 1.0,
         pointer: None,
+        over: None,
         wallpaper: None,
         topped: false,
         swapped: None,
@@ -104,6 +107,7 @@ fn parse(args: &[String]) -> std::result::Result<Args, String> {
             "--scene" => a.scene = v.clone(),
             "--scale" => a.scale = number()?,
             "--pointer" => a.pointer = Some(number()?),
+            "--over" => a.over = v.split_once('x').and_then(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?))),
             "--wallpaper" => a.wallpaper = Some(v.into()),
             "--size" => {
                 let (w, h) = v.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?))).ok_or("--size needs WxH")?;
@@ -115,6 +119,7 @@ fn parse(args: &[String]) -> std::result::Result<Args, String> {
             "--blur" => a.config.glass.all.blur = Some(number()?),
             "--tint" => a.config.glass.all.tint = Some(number()?),
             "--dispersion" => a.config.glass.all.dispersion = Some(number()?),
+            "--mirror" => a.config.glass.mirror = *Mirror::ALL.iter().find(|s| s.key() == v).ok_or("off, control or all")?,
             "--topped" => a.topped = v == "on",
             "--swapped" => a.swapped = Some(number()? as u64),
             "--island" => a.config.bar.island = *Island::ALL.iter().find(|s| s.key() == v).ok_or("black, glass or cover")?,
@@ -293,7 +298,7 @@ fn draw(a: &Args) -> Result<()> {
         if a.swapped.is_some() {
             shot.surface(r, Input::default(), view).map(drop)?
         } else {
-            shot.settle(r, Input::default(), view)?
+            shot.settle(r, Input { pointer: a.over, ..Default::default() }, view)?
         }
         Ok(x)
     };
@@ -320,7 +325,7 @@ fn draw(a: &Args) -> Result<()> {
         s @ ("launcher" | "found" | "about") => {
             let kind = if s == "about" { PanelKind::About } else { PanelKind::Launcher };
             // Over the first favorite, whose star shows.
-            let input = Input { pointer: (s == "launcher").then_some((100.0, 150.0)), ..Default::default() };
+            let input = Input { pointer: a.over.or((s == "launcher").then_some((100.0, 150.0))), ..Default::default() };
             let s = panel::size(kind, &model);
             let r = Rect::new((a.size.0 - s.0) * 0.5, (a.size.1 - s.1) * 0.42, s.0, s.1);
             shot.settle(r, input, |ui| panel::draw(ui, &mut Reveal::done(), s, kind, &model))?;

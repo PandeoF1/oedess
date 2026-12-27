@@ -36,7 +36,7 @@ To remove it, close that window and delete the `oedess-firefox` folder.
 ## What it cannot do
 
 - **Bend light.** Firefox blurs what is behind an element, but ignores the filters that would move it. The rim is drawn, not refracted.
-- **Stay clear without the focus.** Windows replaces the blur with a plain colour as soon as another window is in front.
+- **Stay clear without the focus**, unless Œdess is running: Windows replaces the blur with a plain colour as soon as another window is in front, and Œdess talks it out of that.
 - **Set the blur.** Its strength is that of Windows. The tint is stronger than in Œdess, so that text stays readable on a white desktop.
 - **Round the window and the menus further.** Their corners are drawn by Windows.
 - **Show the desktop in the new tab page**, unless you turn on the last line of `user.js`. Dark sites without a background of their own can then no longer be read.

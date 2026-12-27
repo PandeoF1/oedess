@@ -4,6 +4,20 @@ Ce qui change pour ceux qui utilisent oedess, version par version. [In English](
 
 Les dates sont celles du travail. Ce qui peut être téléchargé se trouve sur la [page des versions](https://github.com/PandeoF1/oedess/releases).
 
+## 0.3.4 - 2026-12-27
+
+Le verre revient tout de suite après une capture.
+
+### Mieux
+
+- Le centre de contrôle reflète la souris, déformée et colorée par le bord de son verre. Dans les réglages, Verre : partout, ou pas du tout.
+
+### Corrigé
+
+- Le lanceur et les panneaux étaient gris quand on les ouvrait dans les quatre secondes après une capture d'écran.
+- Avec le thème de verre, Firefox reste transparent derrière les autres fenêtres. Windows le remplaçait par un gris uni.
+- Dans Firefox avec les onglets verticaux, le haut de la fenêtre ne coupe plus les coins de la barre d'adresse.
+
 ## 0.3.3 - 2026-12-27
 
 Firefox en verre.

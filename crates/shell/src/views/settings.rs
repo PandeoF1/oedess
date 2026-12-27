@@ -2,8 +2,8 @@ use std::collections::HashMap;
 
 use oedess_core::color::Color;
 use oedess_core::config::{
-    Appearance, City, Config, DeskIcons, Edge, GlassMode, IconLook, Island, Knob, Module, Motion, Place, Screens, Spot, Style, Visibility,
-    Wide, Widget,
+    Appearance, City, Config, DeskIcons, Edge, GlassMode, IconLook, Island, Knob, Mirror, Module, Motion, Place, Screens, Spot, Style,
+    Visibility, Wide, Widget,
 };
 use oedess_core::field::Field;
 use oedess_core::firefox::State;
@@ -501,6 +501,11 @@ fn glass(ui: &mut Ui, p: &mut Page, c: &Config, spot: Spot) {
                     GlassMode::Solid => S::SolidHint,
                 },
             );
+            let g = p.group(ui, 1);
+            let who = [(S::Off, Mirror::Off), (S::ControlCenter, Mirror::Control), (S::Everywhere, Mirror::All)];
+            let who = who.map(|(s, v)| (s, c.glass.mirror == v, text("glass.mirror", v.key()))).to_vec();
+            p.choice(ui, g, 0, S::PointerMirror, "mirror", 372.0, who);
+            p.hint(ui, S::PointerMirrorHint);
         }
         Spot::Windows => p.hint(ui, S::WindowsHint),
         Spot::Bar if ui.t.bar_shape == BarShape::Clear => p.hint(ui, S::BarGlassHint),

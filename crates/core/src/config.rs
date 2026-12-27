@@ -91,6 +91,10 @@ choice!(
     Place { Primary = "primary", Pointer = "pointer" }
 );
 choice!(
+    /// The glass that reflects the pointer.
+    Mirror { Off = "off", Control = "control", All = "all" }
+);
+choice!(
     /// Where the menu bar puts its ends on a very wide screen.
     Wide {
         /// In the corners.
@@ -217,6 +221,7 @@ pub struct Glass {
     pub mode: GlassMode,
     /// Come out of hiding while a screenshot is taken.
     pub screenshots: bool,
+    pub mirror: Mirror,
     /// Everywhere, unless one of the following has its own say.
     #[serde(flatten)]
     pub all: Lens,
@@ -519,6 +524,7 @@ impl Default for Glass {
         Self {
             mode: GlassMode::Live,
             screenshots: true,
+            mirror: Mirror::Control,
             all: own(),
             dock: own(),
             bar: own(),

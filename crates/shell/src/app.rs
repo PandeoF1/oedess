@@ -159,6 +159,9 @@ enum Gesture {
     },
 }
 
+/// How long the glass stands still for a screenshot.
+const SHOT: Duration = Duration::from_secs(4);
+
 pub struct App {
     ctl: HWND,
     comp: Composition,
@@ -574,6 +577,7 @@ impl App {
         me.load_pins();
         me.refresh();
         me.configure(true)?;
+        me.clear_firefox();
         Ok(me)
     }
 
@@ -875,6 +879,8 @@ impl App {
         if due(self.winkey_at) {
             self.winkey_at = None;
             self.winkey.iter().for_each(WinKey::renew);
+            // Again, for one that was slow to hear that it is no longer in front.
+            self.clear_firefox();
         }
         if due(self.trim_at) {
             self.trim_at = None;
@@ -1381,10 +1387,27 @@ impl App {
         self.cfg.glass.mode == GlassMode::Live && !self.saver && self.theme.dock.tint.a < 1.0 && able
     }
 
+    /// With our theme on, Firefox stays made of glass behind other windows.
+    fn clear_firefox(&self) {
+        if self.model.firefox != Some(firefox::State::On) || self.saver {
+            return;
+        }
+        let front = unsafe { GetForegroundWindow() }.0 as isize;
+        let behind = self.wins.iter().filter(|w| w.hwnd != front && w.key.ends_with("\\firefox.exe"));
+        behind.for_each(|w| firefox::keep_clear(w.hwnd));
+    }
+
     /// A screenshot is being taken. Our glass must be on it: the live picture freezes while we are visible to captures.
     fn photograph(&mut self) {
-        self.shot_until = Some(Instant::now() + Duration::from_secs(4));
+        self.shot_until = Some(Instant::now() + SHOT);
         self.covered();
+    }
+
+    /// Something of ours opens. The screenshot was taken well before: it would only get the grey blur of the system.
+    fn photographed(&mut self) {
+        if self.shot_until.is_some_and(|t| t.saturating_duration_since(Instant::now()) + Duration::from_millis(700) < SHOT) {
+            self.shot_until = None;
+        }
     }
 
     fn surfaces(&mut self) -> impl Iterator<Item = &mut Surface> {
