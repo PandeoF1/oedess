@@ -1,0 +1,30 @@
+/* Colours and shapes of the Islands style of Œdess, from crates/core/src/style.rs. */
+
+:root {
+  --glass-base: light-dark(#f4f6f9, #1a1d23);
+  --glass-ink: light-dark(#101216, #ffffff);
+  --glass-text: light-dark(rgb(16 18 22 / 0.96), rgb(255 255 255 / 0.96));
+  --glass-text-dim: light-dark(rgb(16 18 22 / 0.7), rgb(255 255 255 / 0.68));
+  --glass-hover: light-dark(rgb(16 18 22 / 0.08), rgb(255 255 255 / 0.12));
+  --glass-press: light-dark(rgb(16 18 22 / 0.14), rgb(255 255 255 / 0.2));
+  --glass-card: light-dark(rgb(255 255 255 / 0.42), rgb(255 255 255 / 0.055));
+  --glass-hairline: light-dark(rgb(16 18 22 / 0.1), rgb(255 255 255 / 0.13));
+
+  /* Œdess tints with 16 to 22 % and calms what is too bright behind the text. Windows does not: the tint does it here. */
+  --glass-tint: light-dark(rgb(244 246 249 / 0.6), rgb(26 29 35 / 0.6));
+  /* Glass that floats over a page. */
+  --glass-float: light-dark(rgb(244 246 249 / 0.78), rgb(26 29 35 / 0.72));
+
+  /* The accent of Windows, brought to a shade that can be read on the glass. */
+  --glass-accent: light-dark(color-mix(in srgb, AccentColor 80%, black), color-mix(in srgb, AccentColor 60%, white));
+
+  --glass-radius: 14px;
+  --glass-radius-inner: 10px;
+  --glass-gap: 8px;
+
+  /* Light caught by the rim, from the upper left. */
+  --glass-rim:
+    inset 1px 1px 0 -0.5px light-dark(rgb(255 255 255 / 0.85), rgb(255 255 255 / 0.26)),
+    inset -1px -1px 0 -0.5px light-dark(rgb(255 255 255 / 0.45), rgb(255 255 255 / 0.1)),
+    0 0 0 0.5px var(--glass-hairline);
+}
