@@ -8,8 +8,8 @@ use crate::gfx::GlassSpec;
 use crate::gfx::atlas::{TextStyle, Weight};
 use crate::gfx::draw::Align;
 use crate::gfx::glyphs::Glyph;
-use crate::model::{Action, Link, MenuKind, Model, PanelKind};
-use crate::ui::{BODY, BODY_MEDIUM, STRONG, Ui, id};
+use crate::model::{Action, Link, MenuKind, Model, PanelKind, TrayIcon};
+use crate::ui::{BODY, BODY_MEDIUM, Node, Role, STRONG, Ui, id};
 
 const PAD: f32 = 8.0;
 const GLYPH: f32 = 17.0;
@@ -38,6 +38,15 @@ struct Piece {
 enum What {
     Module(Module),
     Menu(MenuKind, String),
+    App(TrayIcon),
+}
+
+/// Width of the notification icon of an application.
+const APP: f32 = 26.0;
+
+/// How many of these fit in a bar `width` wide without crowding out the rest.
+pub fn app_room(width: f32) -> usize {
+    ((width - 900.0) / APP).clamp(0.0, 12.0) as usize
 }
 
 const MENUS: [(MenuKind, S); 4] =
@@ -134,7 +143,14 @@ impl BarView<'_> {
                     .map(|(kind, s)| Piece { width: ui.d.measure(&s, BODY, 200.0).ceil() + 2.0 * PAD, what: What::Menu(kind, s) })
                     .collect()
             }
-            Module::Tray => one(GLYPH - 2.0),
+            Module::Tray => {
+                let (shown, rest) = m.bar.tray_split(app_room(self.zone.1 - self.zone.0));
+                let mut all: Vec<_> = shown.into_iter().map(|t| Piece { what: What::App(t.clone()), width: APP }).collect();
+                if !rest.is_empty() {
+                    all.insert(0, one(GLYPH - 2.0).remove(0));
+                }
+                all
+            }
             Module::Cpu | Module::Memory => one(GLYPH + 5.0 + SPARK_W),
             Module::Volume if m.bar.sound.is_none() => vec![],
             Module::Volume | Module::Network | Module::Search | Module::Control => one(GLYPH),
@@ -152,6 +168,7 @@ impl BarView<'_> {
 
     fn piece(&self, ui: &mut Ui, what: What, r: Rect, m: &Model, ink: Color) {
         let (key, label, action) = match &what {
+            What::App(t) => return app(ui, t, r, ink),
             What::Menu(k, s) => (id(("menu", k)), s.clone(), Action::Menu(*k)),
             &What::Module(k) => (id(("module", k.key())), describe(ui, k, m), act(k)),
         };
@@ -165,6 +182,7 @@ impl BarView<'_> {
         let inner = r.inset_xy(PAD, 0.0);
         let square = Rect::new(inner.x, r.y + (r.h - GLYPH) * 0.5, GLYPH, GLYPH);
         match what {
+            What::App(_) => {}
             What::Menu(_, s) => {
                 ui.d.text(&s, BODY, inner, Align::Left, ink);
             }
@@ -197,6 +215,25 @@ impl BarView<'_> {
         }
         ui.focus_ring(key, pill, 7.0);
     }
+}
+
+/// The notification icon of an application: a click goes to the application, and so does a right click.
+fn app(ui: &mut Ui, t: &TrayIcon, r: Rect, ink: Color) {
+    let nid = id(("app", t.key));
+    let touch = ui.node(Node {
+        id: nid,
+        rect: r,
+        role: Role::Button,
+        label: t.label().into(),
+        action: Some(Action::TrayClick(t.key, false)),
+        alt: Some(Action::TrayClick(t.key, true)),
+        checked: None,
+        range: None,
+    });
+    let pill = r.inset_xy(1.0, (r.h - 24.0).max(6.0) * 0.5);
+    ui.wash(pill, 7.0, touch, ink);
+    super::tray_icon(ui, t, Rect::new(r.x + (r.w - 16.0) * 0.5, r.y + (r.h - 16.0) * 0.5, 16.0, 16.0), ink, 1.0);
+    ui.focus_ring(nid, pill, 7.0);
 }
 
 fn act(k: Module) -> Action {

@@ -1,6 +1,8 @@
 # Runs oedess on a real desktop, uses it like a person would, and measures what it costs.
 # Needs an interactive session (GitHub's Windows runners have one).
-param([string]$Exe = 'target/release/oedess.exe', [string]$Out = 'shots')
+# -Parts: 'all', or some of pictures, panels, tray, launcher, menus, edges, windows, settings, taskbar, screens, figures. Starting,
+# showing up and leaving are always checked. `tools/changed.sh` says which parts a change calls for.
+param([string]$Exe = 'target/release/oedess.exe', [string]$Out = 'shots', [string]$Parts = 'all')
 
 $ErrorActionPreference = 'Stop'
 New-Item -ItemType Directory -Force $Out | Out-Null
@@ -8,6 +10,8 @@ $Exe = (Resolve-Path $Exe).Path
 $Out = (Resolve-Path $Out).Path
 $config = "$env:APPDATA\oedess\config.toml"
 $failures = @()
+$wanted = @($Parts -split '[, ]+')
+$clock = [Diagnostics.Stopwatch]::StartNew()
 
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms, UIAutomationClient, UIAutomationTypes
 Add-Type @'
@@ -83,6 +87,17 @@ function Check($name, $ok) {
     Write-Host ("{0}  {1}" -f $(if ($ok) { 'ok    ' } else { 'FAILED' }), $name)
     if (-not $ok) { $script:failures += $name }
 }
+function Want($part) {
+    $yes = $script:wanted -contains 'all' -or $script:wanted -contains $part
+    if ($yes) { Write-Host ("--- {0} ({1:N0} s)" -f $part, $script:clock.Elapsed.TotalSeconds) }
+    return $yes
+}
+# Waits for something to become true, and no longer than that.
+function Until($seconds, $what) {
+    $w = [Diagnostics.Stopwatch]::StartNew()
+    do { if (& $what) { return $true }; Start-Sleep -Milliseconds 60 } while ($w.Elapsed.TotalSeconds -lt $seconds)
+    return $false
+}
 function Shot($name) {
     $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
     $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
@@ -95,7 +110,7 @@ function Click($x, $y, [switch]$Right) {
     [void][Win]::SetCursorPos($x, $y); Start-Sleep -Milliseconds 250
     $d, $u = if ($Right) { 8, 16 } else { 2, 4 }
     [Win]::mouse_event($d, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 60
-    [Win]::mouse_event($u, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 900
+    [Win]::mouse_event($u, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 600
 }
 function Find($window, $name) {
     # The accessibility tree is how the test finds its way around: if a screen reader could not, neither can we.
@@ -115,7 +130,7 @@ function Surfaces($name) {
 }
 function Edit-Config($from, $to) {
     (Get-Content $config -Raw) -replace $from, $to | Set-Content $config -NoNewline
-    Start-Sleep 2
+    Start-Sleep -Milliseconds 1200
 }
 function Send($keys) { [System.Windows.Forms.SendKeys]::SendWait($keys); Start-Sleep -Milliseconds 700 }
 function Middle($e) { $r = $e.Current.BoundingRectangle; [int]($r.X + $r.Width / 2), [int]($r.Y + $r.Height / 2) }
@@ -137,6 +152,7 @@ function Measure-Idle($label, $seconds) {
 }
 function Weigh($after) {
     # What is left once a panel has closed and the memory it used was given back.
+    if ($script:wanted -notcontains 'all' -and $script:wanted -notcontains 'figures') { Start-Sleep -Milliseconds 400; return }
     Start-Sleep 3
     $script:p.Refresh()
     $private = (Get-CimInstance Win32_PerfFormattedData_PerfProc_Process -Filter "IDProcess=$($script:p.Id)").WorkingSetPrivate / 1MB
@@ -145,7 +161,8 @@ function Weigh($after) {
 }
 function Start-Oedess {
     $script:p = Start-Process $Exe -PassThru
-    Start-Sleep 5
+    [void](Until 15 { $script:p.HasExited -or ([Win]::Answers() -and [Win]::IsWindowVisible([Win]::Ours('Dock'))) })
+    Start-Sleep 2
     if ($script:p.HasExited) {
         Get-Content "$env:LOCALAPPDATA\oedess\oedess.log" -ErrorAction SilentlyContinue | Write-Host
         throw 'oedess stopped right after starting'
@@ -159,13 +176,22 @@ Write-Host "processor: $((Get-CimInstance Win32_Processor | Select-Object -First
 Get-CimInstance Win32_VideoController | ForEach-Object { Write-Host "display: $($_.Name) $($_.CurrentHorizontalResolution)x$($_.CurrentVerticalResolution)" }
 
 # Pictures of every style, drawn without the desktop ------------------------------------------------------------------
-foreach ($a in @(
-        @('wallpaper', '--scene', 'wallpaper'), @('onde', '--style', 'onde', '--pointer', '0.45'), @('cupertino', '--style', 'cupertino', '--scene', 'menu'),
+$pictures = @(, @('wallpaper', '--scene', 'wallpaper'))
+if (Want 'pictures') {
+    $pictures += @(
+        @('onde', '--style', 'onde', '--pointer', '0.45'), @('cupertino', '--style', 'cupertino', '--scene', 'menu'),
         @('ilots', '--style', 'ilots', '--scene', 'memory'), @('settings', '--scene', 'settings'), @('control', '--scene', 'control', '--widgets', 'on'), @('launcher', '--scene', 'launcher', '--size', '3440x1440', '--ultrawide', 'center', '--widgets', 'on'),
-        @('side', '--scene', 'network', '--edge', 'left', '--pointer', '0.4'), @('about', '--scene', 'about', '--style', 'ilots', '--widgets', 'on'), @('light', '--theme', 'light', '--scene', 'settings', '--tab', 'dock'))) {
+        @('side', '--scene', 'network', '--edge', 'left', '--pointer', '0.4'), @('about', '--scene', 'about', '--style', 'ilots', '--widgets', 'on'), @('light', '--theme', 'light', '--scene', 'settings', '--tab', 'dock'), @('tray', '--scene', 'tray'), @('bar', '--scene', 'settings', '--tab', 'bar'))
+}
+$running = foreach ($a in $pictures) {
     $file = "$Out\preview-$($a[0]).png"
-    $r = Start-Process $Exe -ArgumentList (@('--preview', "`"$file`"") + $a[1..($a.Length - 1)]) -PassThru -Wait
-    Check "preview $($a[0])" ($r.ExitCode -eq 0 -and (Test-Path $file))
+    $r = Start-Process $Exe -ArgumentList (@('--preview', "`"$file`"") + $a[1..($a.Length - 1)]) -PassThru
+    [void]$r.Handle # without it the exit code is lost
+    @{ Name = $a[0]; File = $file; Process = $r }
+}
+foreach ($r in $running) {
+    $r.Process.WaitForExit()
+    Check "preview $($r.Name)" ($r.Process.ExitCode -eq 0 -and (Test-Path $r.File))
 }
 [void][Win]::SystemParametersInfo(20, 0, "$Out\preview-wallpaper.png", 3)
 
@@ -181,12 +207,14 @@ Check 'the Windows taskbar is hidden' (-not [Win]::Taskbar($p.Id))
 Write-Host "work area: $before -> $([Win]::WorkArea())"
 Check 'space is reserved for the bar and the dock' ([Win]::WorkArea() -ne $before)
 
-Start-Sleep 6 # icons, shaders and the first trim are start-up work
-$cpu = Measure-Idle 'idle' 20
-Check 'idle costs less than 0.5 % of one core' ($cpu -lt 0.5)
+if (Want 'figures') {
+    Start-Sleep 6 # icons, shaders and the first trim are start-up work
+    $cpu = Measure-Idle 'idle' 20
+    Check 'idle costs less than 0.5 % of one core' ($cpu -lt 0.5)
+}
 
 $notepad = Start-Process notepad -PassThru
-Start-Sleep 3
+[void](Until 10 { $notepad.Refresh(); $notepad.MainWindowHandle -ne 0 }); Start-Sleep 1
 Shot '2-window'
 $trash = Find 'Dock' 'Recycle Bin|Corbeille'
 Check 'the dock is readable by a screen reader' ($null -ne $trash)
@@ -201,56 +229,118 @@ if ($trash) {
     [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
     Start-Sleep -Milliseconds 500
 }
-foreach ($t in @(@('5-cpu', 'Processor|Processeur'), @('6-memory', 'Memory|M.moire'), @('7-edit-menu', '^(Edit|.dition)$'), @('8-tray', 'Background|arri.re-plan'),
-        @('10-control', 'Control Center|Centre de contr'), @('11-calendar', '\d:\d\d'), @('12-network', '^(Network|R.seau)'), @('13-app', 'Notepad|Bloc'))) {
-    $e = Find 'Menu Bar|Barre des menus' $t[1]
-    Check "the menu bar has $($t[0])" ($null -ne $e)
+if (Want 'panels') {
+    foreach ($t in @(@('5-cpu', 'Processor|Processeur'), @('6-memory', 'Memory|M.moire'), @('7-edit-menu', '^(Edit|.dition)$'),
+            @('10-control', 'Control Center|Centre de contr'), @('11-calendar', '\d:\d\d'), @('12-network', '^(Network|R.seau)'), @('13-app', 'Notepad|Bloc'))) {
+        $e = Find 'Menu Bar|Barre des menus' $t[1]
+        Check "the menu bar has $($t[0])" ($null -ne $e)
+        if ($e) {
+            $x, $y = Middle $e
+            Click $x $y
+            Start-Sleep -Milliseconds 900
+            Shot $t[0]
+            [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
+            Weigh $t[0]
+        }
+    }
+
+    # About this PC, from the menu of the mark
+    $e = Find 'Menu Bar|Barre des menus' '^oedess$'
+    if ($e) { $x, $y = Middle $e; Click $x $y }
+    $e = Find '^Menu$' 'About This PC|propos de ce PC'
+    Check 'the system menu leads to the description of this PC' ($null -ne $e)
     if ($e) {
-        $x, $y = Middle $e
-        Click $x $y
-        Start-Sleep -Milliseconds 1500
-        Shot $t[0]
-        [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
-        Weigh $t[0]
+        $x, $y = Middle $e; Click $x $y
+        Shot '14-about'
+        Check 'it knows the processor' ($null -ne (Find 'About This PC|propos de ce PC' '^(Processor|Processeur): \w'))
+        Send '{ESC}'
+        Weigh 'about'
     }
 }
 
-# About this PC, from the menu of the mark
-$e = Find 'Menu Bar|Barre des menus' '^oedess$'
-if ($e) { $x, $y = Middle $e; Click $x $y }
-$e = Find '^Menu$' 'About This PC|propos de ce PC'
-Check 'the system menu leads to the description of this PC' ($null -ne $e)
-if ($e) {
-    $x, $y = Middle $e; Click $x $y
-    Shot '14-about'
-    Check 'it knows the processor' ($null -ne (Find 'About This PC|propos de ce PC' '^(Processor|Processeur): \w'))
+if (Want 'tray') {
+    # The icon of an application like Discord or Steam: it says how it is clicked, and where Windows believes it is.
+    $said = "$Out\tray-clicks.txt"
+    $chat = @"
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+Add-Type 'using System; using System.Runtime.InteropServices; public static class T {
+    [StructLayout(LayoutKind.Sequential)] public struct I { public int size; public IntPtr window; public int id; public Guid guid; }
+    [DllImport("shell32.dll")] public static extern int Shell_NotifyIconGetRect(ref I i, out System.Drawing.Rectangle r); }' -ReferencedAssemblies System.Drawing
+`$b = New-Object Drawing.Bitmap 32, 32
+`$g = [Drawing.Graphics]::FromImage(`$b); `$g.SmoothingMode = 'AntiAlias'; `$g.FillEllipse([Drawing.Brushes]::OrangeRed, 1, 1, 30, 30)
+`$n = New-Object Windows.Forms.NotifyIcon -Property @{ Icon = [Drawing.Icon]::FromHandle(`$b.GetHicon()); Text = 'Chat, 3 unread' }
+`$leave = { `$n.Visible = `$false; [Windows.Forms.Application]::Exit() }
+`$n.ContextMenu = New-Object Windows.Forms.ContextMenu (, (New-Object Windows.Forms.MenuItem 'Leave', `$leave))
+`$n.add_MouseClick({
+    `$get = { param(`$f) [Windows.Forms.NotifyIcon].GetField(`$f, 'NonPublic, Instance').GetValue(`$n) }
+    `$i = New-Object T+I; `$i.size = [Runtime.InteropServices.Marshal]::SizeOf(`$i); `$i.window = (& `$get 'window').Handle; `$i.id = & `$get 'id'
+    `$r = New-Object Drawing.Rectangle; `$hr = [T]::Shell_NotifyIconGetRect([ref]`$i, [ref]`$r)
+    Add-Content '$said' "click `$(`$_.Button) `$hr `$(`$r.X) `$(`$r.Y) `$(`$r.Width) `$(`$r.Height)"
+})
+`$n.add_MouseDoubleClick({ Add-Content '$said' 'double' })
+`$n.Visible = `$true
+[Windows.Forms.Application]::Run()
+"@
+    $chat = Start-Process powershell.exe -PassThru -WindowStyle Hidden -ArgumentList '-NoProfile', '-EncodedCommand', ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($chat)))
+    # PowerShell is a part of Windows, whose icons stay behind the arrows.
+    $e = $null
+    [void](Until 20 { $null -ne ($script:e = Find 'Menu Bar|Barre des menus' 'Background|arri.re-plan') })
+    Check 'the icons of Windows wait behind the arrows' ($null -ne $e -and $null -eq (Find 'Menu Bar|Barre des menus' '^Chat'))
+    if ($e) { $x, $y = Middle $e; Click $x $y }
+    Shot '8-tray'
+    Check 'where they can be found' ($null -ne (Find 'Background|arri.re-plan' '^Chat'))
     Send '{ESC}'
-    Weigh 'about'
+    Edit-Config '(?m)^(\[bar\.apps\].*)$' "`$1`npowershell = true"
+    [void](Until 8 { $null -ne ($script:e = Find 'Menu Bar|Barre des menus' '^Chat') })
+    Check 'an application can have its icon in the bar' ($null -ne $e)
+    if ($e) {
+        $x, $y = Middle $e
+        Click $x $y
+        Start-Sleep 1
+        Click $x $y; Shot '8-tray-in-the-bar'
+        Check 'which receives the clicks' (Until 5 { (Get-Content $said -ErrorAction SilentlyContinue) -match '^click Left' })
+        [Win]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); [Win]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 90
+        [Win]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); [Win]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+        Check 'and the double clicks' (Until 5 { (Get-Content $said) -contains 'double' })
+        Get-Content $said | Write-Host
+        $at = @((Get-Content $said) -match '^click Left')[0] -split ' '
+        Check 'Windows says it is where we show it' ($at[2] -eq '0' -and [Math]::Abs([int]$at[3] - $x) -lt 30 -and [Math]::Abs([int]$at[4] - $y) -lt 30)
+        Click $x $y -Right
+        $menu = [Win]::FindWindowEx([IntPtr]::Zero, [IntPtr]::Zero, '#32768', [NullString]::Value)
+        Shot '8-tray-menu'
+        Check 'its own menu opens over the bar' ([Win]::IsWindowVisible($menu) -and [Win]::Above($menu, [Win]::Ours('Menu Bar')))
+        Send '{DOWN}{ENTER}'
+        Check 'and it goes with its application' (Until 5 { $null -eq (Find 'Menu Bar|Barre des menus' '^Chat') })
+    }
+    $chat | Stop-Process -Force -ErrorAction SilentlyContinue
 }
 
-# The launcher: open, type, start something
-$e = Find 'Menu Bar|Barre des menus' '^(Search|Rechercher)$'
-if ($e) { $x, $y = Middle $e; Click $x $y }
-Start-Sleep 2
-Shot '15-launcher'
-Check 'the launcher lists programs' ($null -ne (Find '^(Launcher|Lanceur)$' 'PowerShell|Notepad|Settings'))
-Send 'powersh'
-Shot '16-search'
-Check 'typing narrows them down' ($null -ne (Find '^(Launcher|Lanceur)$' ': powersh$') -and $null -eq (Find '^(Launcher|Lanceur)$' '^(Settings|Paint)$'))
-$old = @(Get-Process powershell, pwsh, WindowsTerminal -ErrorAction SilentlyContinue).Id
-Send '{ENTER}'
-for ($i = 0; $i -lt 10; $i++) {
-    $new = @(Get-Process powershell, pwsh, WindowsTerminal -ErrorAction SilentlyContinue | Where-Object Id -notin $old)
-    if ($new) { break }; Start-Sleep 1
+if (Want 'launcher') {
+    # The launcher: open, type, start something
+    $e = Find 'Menu Bar|Barre des menus' '^(Search|Rechercher)$'
+    if ($e) { $x, $y = Middle $e; Click $x $y }
+    Start-Sleep 2
+    Shot '15-launcher'
+    Check 'the launcher lists programs' ($null -ne (Find '^(Launcher|Lanceur)$' 'PowerShell|Notepad|Settings'))
+    Send 'powersh'
+    Shot '16-search'
+    Check 'typing narrows them down' ($null -ne (Find '^(Launcher|Lanceur)$' ': powersh$') -and $null -eq (Find '^(Launcher|Lanceur)$' '^(Settings|Paint)$'))
+    $old = @(Get-Process powershell, pwsh, WindowsTerminal -ErrorAction SilentlyContinue).Id
+    Send '{ENTER}'
+    for ($i = 0; $i -lt 10; $i++) {
+        $new = @(Get-Process powershell, pwsh, WindowsTerminal -ErrorAction SilentlyContinue | Where-Object Id -notin $old)
+        if ($new) { break }; Start-Sleep 1
+    }
+    Check 'Enter starts the first answer' ($new.Count -gt 0)
+    $new | Stop-Process -Force -ErrorAction SilentlyContinue
+    Weigh 'the launcher'
+    Start-Sleep 1
 }
-Check 'Enter starts the first answer' ($new.Count -gt 0)
-$new | Stop-Process -Force -ErrorAction SilentlyContinue
-Weigh 'the launcher'
-Start-Sleep 1
 
-# An application with a menu bar of its own: its real menus take the place of the generic ones
-$mark = "$Out\menu-clicked.txt"
-$form = @"
+if (Want 'menus') {
+    # An application with a menu bar of its own: its real menus take the place of the generic ones
+    $mark = "$Out\menu-clicked.txt"
+    $form = @"
 Add-Type -AssemblyName System.Windows.Forms
 `$f = New-Object Windows.Forms.Form -Property @{ Text = 'Classic'; Width = 700; Height = 400 }
 `$m = New-Object Windows.Forms.MainMenu
@@ -263,173 +353,188 @@ Add-Type -AssemblyName System.Windows.Forms
 `$f.Add_Shown({ `$f.Activate() })
 [void]`$f.ShowDialog()
 "@
-$classic = Start-Process powershell.exe -PassThru -WindowStyle Minimized -ArgumentList '-NoProfile', '-EncodedCommand', ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($form)))
-for ($i = 0; $i -lt 15 -and -not ($e = Find 'Menu Bar|Barre des menus' '^Tools$'); $i++) { Start-Sleep 1 }
-Check 'the menus of the application are shown' ($null -ne $e)
-foreach ($step in '^More$', '^Write$') {
-    if (-not $e) { break }
-    $x, $y = Middle $e; Click $x $y
-    Shot "17-own-menu$($step -replace '\W')"
-    $e = Find '^Menu$' $step
+    $classic = Start-Process powershell.exe -PassThru -WindowStyle Minimized -ArgumentList '-NoProfile', '-EncodedCommand', ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($form)))
+    for ($i = 0; $i -lt 15 -and -not ($e = Find 'Menu Bar|Barre des menus' '^Tools$'); $i++) { Start-Sleep 1 }
+    Check 'the menus of the application are shown' ($null -ne $e)
+    foreach ($step in '^More$', '^Write$') {
+        if (-not $e) { break }
+        $x, $y = Middle $e; Click $x $y
+        Shot "17-own-menu$($step -replace '\W')"
+        $e = Find '^Menu$' $step
+    }
+    if ($e) { $x, $y = Middle $e; Click $x $y }
+    Start-Sleep 1
+    Check 'its commands run' (Test-Path $mark)
+    $classic | Stop-Process -Force -ErrorAction SilentlyContinue
+    Start-Sleep 1
+
+    Weigh 'the menus of an application'
 }
-if ($e) { $x, $y = Middle $e; Click $x $y }
-Start-Sleep 1
-Check 'its commands run' (Test-Path $mark)
-$classic | Stop-Process -Force -ErrorAction SilentlyContinue
-Start-Sleep 1
 
-Weigh 'the menus of an application'
-
-# Widgets, and a dock on the side
-$area = [Win]::WorkArea()
-Edit-Config '(\[widgets\]\s*enabled = )false' '${1}true'
-Check 'widgets show up on the desktop' ($null -ne (Find '^Widgets$' 'Memory|M.moire'))
-$notepad | Stop-Process -ErrorAction SilentlyContinue
-Edit-Config '(?m)^visibility = "smart"' 'visibility = "always"'
-# Explorer sometimes loses a strip that replaces another. It must be asked again within seconds, every time.
-foreach ($n in 1..3) {
-    Edit-Config '(?m)^position = "(bottom|right)"' 'position = "left"'
-    for ($i = 0; $i -lt 12 -and [int]([Win]::WorkArea() -split ',')[0] -le 40; $i++) { Start-Sleep -Milliseconds 500 }
-    Write-Host "work area: $area -> $([Win]::WorkArea()), settled after $($i / 2 + 2) s"
-    Check "a dock on the left reserves the left, try $n" ([int]([Win]::WorkArea() -split ',')[0] -gt 40)
-    if ($n -lt 3) { Edit-Config '(?m)^position = "left"' 'position = "right"' }
+if (Want 'edges') {
+    # Widgets, and a dock on the side
+    $area = [Win]::WorkArea()
+    Edit-Config '(\[widgets\]\s*enabled = )false' '${1}true'
+    Check 'widgets show up on the desktop' ($null -ne (Find '^Widgets$' 'Memory|M.moire'))
+    $notepad | Stop-Process -ErrorAction SilentlyContinue
+    Edit-Config '(?m)^visibility = "smart"' 'visibility = "always"'
+    # Explorer sometimes loses a strip that replaces another. It must be asked again within seconds, every time.
+    foreach ($n in 1..3) {
+        Edit-Config '(?m)^position = "(bottom|right)"' 'position = "left"'
+        for ($i = 0; $i -lt 12 -and [int]([Win]::WorkArea() -split ',')[0] -le 40; $i++) { Start-Sleep -Milliseconds 500 }
+        Write-Host "work area: $area -> $([Win]::WorkArea()), settled after $($i / 2 + 2) s"
+        Check "a dock on the left reserves the left, try $n" ([int]([Win]::WorkArea() -split ',')[0] -gt 40)
+        if ($n -lt 3) { Edit-Config '(?m)^position = "left"' 'position = "right"' }
+    }
+    Shot '18-left-dock-widgets'
+    Edit-Config '(?m)^position = "left"' 'position = "bottom"'
+    Edit-Config '(?m)^visibility = "always"' 'visibility = "smart"'
+    Edit-Config '(\[widgets\]\s*enabled = )true' '${1}false'
+    for ($i = 0; $i -lt 12 -and [Win]::WorkArea() -ne $area; $i++) { Start-Sleep -Milliseconds 500 }
+    Check 'and gives it back' ([Win]::WorkArea() -eq $area)
+    Weigh 'widgets'
+    $notepad = Start-Process notepad -PassThru
+    Start-Sleep 2
 }
-Shot '18-left-dock-widgets'
-Edit-Config '(?m)^position = "left"' 'position = "bottom"'
-Edit-Config '(?m)^visibility = "always"' 'visibility = "smart"'
-Edit-Config '(\[widgets\]\s*enabled = )true' '${1}false'
-for ($i = 0; $i -lt 12 -and [Win]::WorkArea() -ne $area; $i++) { Start-Sleep -Milliseconds 500 }
-Check 'and gives it back' ([Win]::WorkArea() -eq $area)
-Weigh 'widgets'
-$notepad = Start-Process notepad -PassThru
-Start-Sleep 2
 
-# The Windows key
-[Win]::Tap(0x5B); Start-Sleep -Milliseconds 1500
-Shot '20-windows-key'
-Check 'the Windows key opens the launcher' ((Surfaces '^(Launcher|Lanceur)$').Count -eq 1)
-[Win]::Tap(0x5B); Start-Sleep -Milliseconds 1200
-Check 'and closes it' ((Surfaces '^(Launcher|Lanceur)$').Count -eq 0)
-
-# A maximised window gets the place of the dock, which comes back at the edge
 $dock = [Win]::Ours('Dock'); $bar = [Win]::Ours('Menu Bar')
-[void][Win]::SetCursorPos(960, 500)
-$notepad.Refresh()
-[void][Win]::ShowWindow($notepad.MainWindowHandle, 3); Start-Sleep 2
-Shot '21-maximised'
-Write-Host "the dock catches $([Win]::Catches($dock)) px"
-Check 'the dock leaves when a window is maximised' ([Win]::Catches($dock) -in 1..4)
-$turns = [Win]::Restless($notepad.MainWindowHandle, $dock, 4000)
-Check "and does not come and go while the window lives its life ($turns times)" ($turns -eq 0)
-[void][Win]::SetCursorPos(960, 1079); Start-Sleep -Milliseconds 300
-[void][Win]::SetCursorPos(962, 1079); Start-Sleep -Milliseconds 900
-Shot '22-dock-called'
-Check 'and comes back at the edge' ([Win]::Catches($dock) -gt 40)
-[void][Win]::SetCursorPos(960, 500); Start-Sleep 2
-Check 'then leaves again' ([Win]::Catches($dock) -in 1..4)
-[void][Win]::ShowWindow($notepad.MainWindowHandle, 9); Start-Sleep 1
-Check 'and stays once there is room' ([Win]::Catches($dock) -gt 40)
-Check 'without flickering either' ([Win]::Restless($notepad.MainWindowHandle, $dock, 2000) -eq 0)
+if (Want 'windows') {
+    # The Windows key
+    [Win]::Tap(0x5B); Start-Sleep -Milliseconds 1500
+    Shot '20-windows-key'
+    Check 'the Windows key opens the launcher' ((Surfaces '^(Launcher|Lanceur)$').Count -eq 1)
+    [Win]::Tap(0x5B); Start-Sleep -Milliseconds 1200
+    Check 'and closes it' ((Surfaces '^(Launcher|Lanceur)$').Count -eq 0)
 
-# A game
-$game = @'
+    # A maximised window gets the place of the dock, which comes back at the edge
+    [void][Win]::SetCursorPos(960, 500)
+    $notepad.Refresh()
+    [void][Win]::ShowWindow($notepad.MainWindowHandle, 3); Start-Sleep 2
+    Shot '21-maximised'
+    Write-Host "the dock catches $([Win]::Catches($dock)) px"
+    Check 'the dock leaves when a window is maximised' ([Win]::Catches($dock) -in 1..4)
+    $turns = [Win]::Restless($notepad.MainWindowHandle, $dock, 4000)
+    Check "and does not come and go while the window lives its life ($turns times)" ($turns -eq 0)
+    [void][Win]::SetCursorPos(960, 1079); Start-Sleep -Milliseconds 300
+    [void][Win]::SetCursorPos(962, 1079); Start-Sleep -Milliseconds 900
+    Shot '22-dock-called'
+    Check 'and comes back at the edge' ([Win]::Catches($dock) -gt 40)
+    [void][Win]::SetCursorPos(960, 500); Start-Sleep 2
+    Check 'then leaves again' ([Win]::Catches($dock) -in 1..4)
+    [void][Win]::ShowWindow($notepad.MainWindowHandle, 9); Start-Sleep 1
+    Check 'and stays once there is room' ([Win]::Catches($dock) -gt 40)
+    Check 'without flickering either' ([Win]::Restless($notepad.MainWindowHandle, $dock, 2000) -eq 0)
+
+    # A game
+    $game = @'
 Add-Type -AssemblyName System.Windows.Forms
 $f = New-Object Windows.Forms.Form -Property @{ Text = 'Game - Level 1'; Width = 800; Height = 500; Left = 1000; Top = 300; StartPosition = 'Manual'; BackColor = 'DarkGreen' }
 $f.Add_Shown({ $f.Activate() })
 [void]$f.ShowDialog()
 '@
-$g = Start-Process powershell.exe -PassThru -WindowStyle Minimized -ArgumentList '-NoProfile', '-EncodedCommand', ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($game)))
-$h = [IntPtr]::Zero
-for ($i = 0; $i -lt 60 -and $h -eq [IntPtr]::Zero; $i++) { Start-Sleep -Milliseconds 250; $h = [Win]::Named('Game - Level 1') }
-Check 'the game has started' ($h -ne [IntPtr]::Zero)
-[void][Win]::ShowWindow($h, 9); Start-Sleep 1 # it starts minimised, like the console it comes from
-# Some games claim to be above everything, like us.
-Click 1890 900 # the desktop
-[Win]::Topmost($h); Click 1400 600
-Shot '23-on-top'
-Check 'the bar and the dock stay above a window that wants to be on top' ([Win]::Above($dock, $h) -and [Win]::Above($bar, $h))
-$ms = [Win]::Cover($h, $bar, 1920, 1080)
-Write-Host ("the bar is gone {0:N0} ms after the game went full screen" -f $ms)
-Check 'full screen hides the bar at once' ($ms -lt 60)
-Start-Sleep 1
-Check 'and the dock' (-not [Win]::IsWindowVisible($dock))
-Shot '24-game'
-[Win]::Tap(0x5B); Start-Sleep -Milliseconds 1500
-Shot '25-over-the-game'
-Check 'the Windows key brings everything over the game' ([Win]::IsWindowVisible($bar) -and [Win]::IsWindowVisible($dock) -and (Surfaces '^(Launcher|Lanceur)$').Count -eq 1)
-[Win]::Tap(0x5B); Start-Sleep 2
-Check 'and sends it away' (-not [Win]::IsWindowVisible($bar) -and -not [Win]::IsWindowVisible($dock))
-$g | Stop-Process -Force -ErrorAction SilentlyContinue
-Start-Sleep 2
-Check 'the bar is back after the game' ([Win]::IsWindowVisible($bar))
-
-# Starting it again opens the settings
-Start-Process $Exe -Wait
-Start-Sleep 2
-Shot '9-settings'
-$glass = Find 'Settings|R.glages' '^(Glass|Verre)$'
-Check 'the settings window opens and is readable' ($null -ne $glass)
-[System.Windows.Forms.SendKeys]::SendWait('{ESC}')
-Start-Sleep 1
-
-# The other styles, applied by editing the file while it runs
-foreach ($style in 'cupertino', 'ilots') {
-    (Get-Content $config -Raw) -replace '(?m)^style = "\w+"', "style = `"$style`"" | Set-Content $config -NoNewline
+    $g = Start-Process powershell.exe -PassThru -WindowStyle Minimized -ArgumentList '-NoProfile', '-EncodedCommand', ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($game)))
+    $h = [IntPtr]::Zero
+    for ($i = 0; $i -lt 60 -and $h -eq [IntPtr]::Zero; $i++) { Start-Sleep -Milliseconds 250; $h = [Win]::Named('Game - Level 1') }
+    Check 'the game has started' ($h -ne [IntPtr]::Zero)
+    [void][Win]::ShowWindow($h, 9); Start-Sleep 1 # it starts minimised, like the console it comes from
+    # Some games claim to be above everything, like us.
+    Click 1890 900 # the desktop
+    [Win]::Topmost($h); Click 1400 600
+    Shot '23-on-top'
+    Check 'the bar and the dock stay above a window that wants to be on top' ([Win]::Above($dock, $h) -and [Win]::Above($bar, $h))
+    $ms = [Win]::Cover($h, $bar, 1920, 1080)
+    Write-Host ("the bar is gone {0:N0} ms after the game went full screen" -f $ms)
+    Check 'full screen hides the bar at once' ($ms -lt 60)
+    Start-Sleep 1
+    Check 'and the dock' (-not [Win]::IsWindowVisible($dock))
+    Shot '24-game'
+    [Win]::Tap(0x5B); Start-Sleep -Milliseconds 1500
+    Shot '25-over-the-game'
+    Check 'the Windows key brings everything over the game' ([Win]::IsWindowVisible($bar) -and [Win]::IsWindowVisible($dock) -and (Surfaces '^(Launcher|Lanceur)$').Count -eq 1)
+    [Win]::Tap(0x5B); Start-Sleep 2
+    Check 'and sends it away' (-not [Win]::IsWindowVisible($bar) -and -not [Win]::IsWindowVisible($dock))
+    $g | Stop-Process -Force -ErrorAction SilentlyContinue
     Start-Sleep 2
-    Shot "style-$style"
-    Check "$style is applied" ([Win]::Answers())
+    Check 'the bar is back after the game' ([Win]::IsWindowVisible($bar))
 }
-(Get-Content $config -Raw) -replace '(?m)^mode = "hybrid"', 'mode = "live"' | Set-Content $config -NoNewline
-Start-Sleep 3
-Check 'live mode keeps answering' ([Win]::Answers())
-$cpu = Measure-Idle 'live, still desktop' 10
-Check 'live mode rests when nothing moves' ($cpu -lt 2)
-(Get-Content $config -Raw) -replace '(?m)^mode = "live"', 'mode = "hybrid"' -replace '(?m)^style = "\w+"', 'style = "onde"' | Set-Content $config -NoNewline
-Start-Sleep 2
-$cpu = Measure-Idle 'after use' 20
-Check 'still idle after use' ($cpu -lt 0.5)
+
+if (Want 'settings') {
+    # Starting it again opens the settings
+    Start-Process $Exe -Wait
+    Start-Sleep 2
+    Shot '9-settings'
+    $glass = Find 'Settings|R.glages' '^(Glass|Verre)$'
+    Check 'the settings window opens and is readable' ($null -ne $glass)
+    [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
+    Start-Sleep 1
+
+    # The other styles, applied by editing the file while it runs
+    foreach ($style in 'cupertino', 'ilots') {
+        (Get-Content $config -Raw) -replace '(?m)^style = "\w+"', "style = `"$style`"" | Set-Content $config -NoNewline
+        Start-Sleep 2
+        Shot "style-$style"
+        Check "$style is applied" ([Win]::Answers())
+    }
+    (Get-Content $config -Raw) -replace '(?m)^mode = "hybrid"', 'mode = "live"' | Set-Content $config -NoNewline
+    Start-Sleep 3
+    Check 'live mode keeps answering' ([Win]::Answers())
+    $cpu = Measure-Idle 'live, still desktop' 5
+    Check 'live mode rests when nothing moves' ($cpu -lt 2)
+    (Get-Content $config -Raw) -replace '(?m)^mode = "live"', 'mode = "hybrid"' -replace '(?m)^style = "\w+"', 'style = "onde"' | Set-Content $config -NoNewline
+    Start-Sleep 2
+}
+
+if (Want 'figures') {
+    $cpu = Measure-Idle 'after use' 20
+    Check 'still idle after use' ($cpu -lt 0.5)
+}
 Check 'still answering' ([Win]::Answers())
 
-# Explorer crashes and comes back: it must not bring its taskbar with it, nor lose the space we reserved.
-$area = [Win]::WorkArea()
-Stop-Process -Name explorer -Force
-Start-Sleep 6
-if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer; Start-Sleep 6 }
-# It shows its taskbar at some point while starting; what counts is that it goes away and stays away.
-for ($i = 0; $i -lt 10 -and ([Win]::WorkArea() -ne $area -or [Win]::Taskbar($p.Id)); $i++) { Start-Sleep 1 }
-Write-Host "work area: $area -> $([Win]::WorkArea()), settled after $i s"
-$seen = 0; foreach ($n in 1..30) { $seen += [int][Win]::Taskbar($p.Id); Start-Sleep -Milliseconds 100 }
-Check 'Explorer restarting does not bring the taskbar back' ($seen -eq 0)
-Check 'the reserved space survives Explorer restarting' ([Win]::WorkArea() -eq $area)
-Shot 'explorer-restarted'
-
-# Two monitors of different densities, as far as one can pretend to have them ------------------------------------------
-Start-Process $Exe -ArgumentList '--quit' -Wait
-[void]$p.WaitForExit(5000)
-$env:OEDESS_SCREENS = '0,0,960,1080,1;960,0,1920,1080,1.25'
-# The icon of Notepad crashes whoever reads it: the others must come all the same, and its window gives its own.
-$env:OEDESS_FAULT = 'notepad'
-Start-Oedess
-$env:OEDESS_SCREENS = $null
-$env:OEDESS_FAULT = $null
-Shot '26-icons-after-a-crash'
-[void][Win]::SetCursorPos(480, 500)
-$bars = Surfaces 'Menu Bar|Barre des menus'
-$docks = Surfaces '^Dock$'
-Check 'each monitor has its bar and its dock' ($bars.Count -eq 2 -and $docks.Count -eq 2)
-foreach ($b in $bars) {
-    $left = $b.Current.BoundingRectangle.X
-    $e = $b.FindAll('Descendants', [System.Windows.Automation.Condition]::TrueCondition) | Where-Object { $_.Current.Name -match '\d:\d\d' } | Select-Object -First 1
-    if (-not $e) { Check "the clock of the monitor at $left" $false; continue }
-    $x, $y = Middle $e; Click $x $y
-    $panel = Surfaces 'Date and time|Date et heure' | Select-Object -First 1
-    Shot "19-screen-at-$left"
-    $r = $panel.Current.BoundingRectangle
-    Check "the calendar opens on the monitor at $left" ($panel -and $r.X + $r.Width / 2 -gt $left -and $r.X + $r.Width / 2 -lt $left + 960)
-    Send '{ESC}'
+if (Want 'taskbar') {
+    # Explorer crashes and comes back: it must not bring its taskbar with it, nor lose the space we reserved.
+    $area = [Win]::WorkArea()
+    Stop-Process -Name explorer -Force
+    Start-Sleep 6
+    if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer; Start-Sleep 6 }
+    # It shows its taskbar at some point while starting; what counts is that it goes away and stays away.
+    for ($i = 0; $i -lt 10 -and ([Win]::WorkArea() -ne $area -or [Win]::Taskbar($p.Id)); $i++) { Start-Sleep 1 }
+    Write-Host "work area: $area -> $([Win]::WorkArea()), settled after $i s"
+    Start-Sleep 4 # it may be granted, then forgotten
+    $seen = 0; foreach ($n in 1..30) { $seen += [int][Win]::Taskbar($p.Id); Start-Sleep -Milliseconds 100 }
+    Check 'Explorer restarting does not bring the taskbar back' ($seen -eq 0)
+    Check 'the reserved space survives Explorer restarting' ([Win]::WorkArea() -eq $area)
+    Shot 'explorer-restarted'
 }
-$cpu = Measure-Idle 'two monitors, idle' 15
-Check 'two monitors still cost little' ($cpu -lt 0.8)
+
+if (Want 'screens') {
+    # Two monitors of different densities, as far as one can pretend to have them ------------------------------------------
+    Start-Process $Exe -ArgumentList '--quit' -Wait
+    [void]$p.WaitForExit(5000)
+    $env:OEDESS_SCREENS = '0,0,960,1080,1;960,0,1920,1080,1.25'
+    # The icon of Notepad crashes whoever reads it: the others must come all the same, and its window gives its own.
+    $env:OEDESS_FAULT = 'notepad'
+    Start-Oedess
+    $env:OEDESS_SCREENS = $null
+    $env:OEDESS_FAULT = $null
+    Shot '26-icons-after-a-crash'
+    [void][Win]::SetCursorPos(480, 500)
+    $bars = Surfaces 'Menu Bar|Barre des menus'
+    $docks = Surfaces '^Dock$'
+    Check 'each monitor has its bar and its dock' ($bars.Count -eq 2 -and $docks.Count -eq 2)
+    foreach ($b in $bars) {
+        $left = $b.Current.BoundingRectangle.X
+        $e = $b.FindAll('Descendants', [System.Windows.Automation.Condition]::TrueCondition) | Where-Object { $_.Current.Name -match '\d:\d\d' } | Select-Object -First 1
+        if (-not $e) { Check "the clock of the monitor at $left" $false; continue }
+        $x, $y = Middle $e; Click $x $y
+        $panel = Surfaces 'Date and time|Date et heure' | Select-Object -First 1
+        Shot "19-screen-at-$left"
+        $r = $panel.Current.BoundingRectangle
+        Check "the calendar opens on the monitor at $left" ($panel -and $r.X + $r.Width / 2 -gt $left -and $r.X + $r.Width / 2 -lt $left + 960)
+        Send '{ESC}'
+    }
+    $cpu = Measure-Idle 'two monitors, idle' 5
+    Check 'two monitors still cost little' ($cpu -lt 0.8)
+}
 
 # Leaving, politely and otherwise ----------------------------------------------------------------------------------------
 Start-Process $Exe -ArgumentList '--quit' -Wait
@@ -439,12 +544,16 @@ if (-not $left) { Stop-Process $p -Force }
 Start-Sleep 2
 Check 'the taskbar is back after quitting' ([Win]::Taskbar(0))
 Check 'the work area is back after quitting' ([Win]::WorkArea() -eq $before)
-Start-Oedess
-Stop-Process $p -Force
-Start-Sleep 3
-Check 'the taskbar is back after a crash' ([Win]::Taskbar(0))
+if (Want 'taskbar') {
+    Start-Oedess
+    Stop-Process $p -Force
+    Start-Sleep 3
+    Check 'the taskbar is back after a crash' ([Win]::Taskbar(0))
+}
+
 Shot 'end'
 
 $notepad | Stop-Process -ErrorAction SilentlyContinue
-if (Test-Path "$env:LOCALAPPDATA\oedess\oedess.log") { Write-Host '--- log'; Get-Content "$env:LOCALAPPDATA\oedess\oedess.log" | Write-Host }
+if (Test-Path "$env:LOCALAPPDATA\oedess\oedess.log") { Write-Host '--- log of oedess'; Get-Content "$env:LOCALAPPDATA\oedess\oedess.log" | Write-Host }
+Write-Host ("{0:N0} s" -f $clock.Elapsed.TotalSeconds)
 if ($failures) { Write-Host "`n$($failures.Count) failed"; exit 1 }

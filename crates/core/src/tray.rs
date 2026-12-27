@@ -66,9 +66,45 @@ pub fn parse(data: &[u8]) -> Option<Notice> {
     })
 }
 
+/// An application asking where its icon is, to open something next to it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Whereabouts {
+    pub window: u32,
+    pub id: u32,
+    pub guid: Option<[u8; 16]>,
+    /// It asks twice: for the top left corner, then for the bottom right one.
+    pub far: bool,
+}
+
+pub fn whereabouts(data: &[u8]) -> Option<Whereabouts> {
+    let u = |o: usize| data.get(o..o + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+    if u(0)? != SIGNATURE {
+        return None;
+    }
+    let far = match u(4)? {
+        1 => false,
+        2 => true,
+        _ => return None,
+    };
+    let guid: [u8; 16] = data.get(24..40)?.try_into().ok()?;
+    Some(Whereabouts { window: u(16)?, id: u(20)?, guid: (guid != [0; 16]).then_some(guid), far })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn asks_where_an_icon_is() {
+        let mut m = vec![0u8; 40];
+        for (o, v) in [(0, SIGNATURE), (4, 2), (8, 40), (16, 0x1234), (20, 7)] {
+            m[o..o + 4].copy_from_slice(&u32::to_le_bytes(v));
+        }
+        assert_eq!(whereabouts(&m), Some(Whereabouts { window: 0x1234, id: 7, guid: None, far: true }));
+        m[4] = 9;
+        assert_eq!(whereabouts(&m), None);
+        assert_eq!(whereabouts(&m[..20]), None);
+    }
 
     fn message(change: u32, flags: u32) -> Vec<u8> {
         let mut m = vec![0u8; 8 + 956];

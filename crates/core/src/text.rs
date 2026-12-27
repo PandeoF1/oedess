@@ -136,6 +136,7 @@ strings! {
     WideEdges: "In the corners", "Dans les coins";
     WideCenter: "Above the middle", "Au centre";
     AppMenus: "Show applications’ own menus", "Afficher les menus des applications";
+    AppIcons: "Applications in the bar", "Applications dans la barre";
     WidgetsLabel: "Widgets", "Widgets";
     ShowWidgets: "Show widgets on the desktop", "Afficher les widgets sur le bureau";
     WidgetClock: "Clock", "Horloge";

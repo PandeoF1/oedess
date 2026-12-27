@@ -31,6 +31,7 @@ use windows_numerics::{Vector2, Vector3};
 use crate::access;
 use crate::gfx::draw::{Pane, Target};
 use crate::gfx::{Backdrop, Gfx};
+use crate::model::Action;
 use crate::paint::{Env, Painter};
 use crate::ui::{Fades, Input, Node, Ui};
 
@@ -314,6 +315,14 @@ impl Surface {
             me.bind()?;
             Ok(me)
         }
+    }
+
+    /// Where the control behind `action` is on the desktop, in pixels: left, top, right, bottom.
+    pub fn place_of(&self, action: &Action) -> Option<[i32; 4]> {
+        let r = self.nodes.iter().find(|n| n.action.as_ref() == Some(action))?.rect;
+        let at = |v: f32, o: i32| (v * self.scale).round() as i32 + o;
+        let (x, y) = self.pos;
+        Some([at(r.x, x), at(r.y, y), at(r.right(), x), at(r.bottom(), y)])
     }
 
     /// Size in device-independent pixels.

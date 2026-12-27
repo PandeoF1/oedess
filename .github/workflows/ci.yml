@@ -3,7 +3,9 @@ name: ci
 on:
   push:
     branches: ['**']
+    paths-ignore: ['**.md', 'docs/**']
   pull_request:
+  workflow_dispatch:
   workflow_call: # by release.yml
 
 concurrency:
@@ -12,6 +14,7 @@ concurrency:
 
 permissions:
   contents: read
+  actions: read # to find the last commit that passed
 
 jobs:
   windows:
@@ -23,40 +26,51 @@ jobs:
       CARGO_TERM_COLOR: never
     steps:
       - uses: actions/checkout@v4
+      # Everything is tried on `main`, for a release, by hand, or when the commit message says [full]. Elsewhere, only what
+      # the changes since the last commit that passed call for: see tools/changed.sh.
+      - name: What to try
+        id: plan
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          parts=all
+          if [[ $GITHUB_EVENT_NAME == push && $GITHUB_REF == refs/heads/* && $GITHUB_REF_NAME != main && $MESSAGE != *'[full]'* ]]; then
+            passed() {
+              gh api -X GET "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" -f branch="$1" -f status=success -f per_page=1 \
+                --jq '.workflow_runs[0].head_sha // empty'
+            }
+            since=$(passed "$GITHUB_REF_NAME" || true)
+            since=${since:-$(passed main || true)}
+            if [ -n "$since" ] && git fetch --quiet --depth=1 origin "$since"; then
+              parts=$(tools/changed.sh "$since")
+            fi
+          fi
+          echo "parts since ${since:-the beginning}: ${parts:-none}"
+          echo "parts=,$parts," >> "$GITHUB_OUTPUT"
+          echo "rust=$(rustc --version | tr -c 'a-z0-9.\n' '-')" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@v4
         with:
           path: |
             ~/.cargo/registry
             target
-          key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
-      - name: Toolchain
-        run: |
-          rustup update stable --no-self-update
-          rustup default stable
-          cargo fmt --all --check
+          key: cargo-${{ steps.plan.outputs.rust }}-${{ hashFiles('Cargo.lock') }}
+      - name: Format
+        run: cargo fmt --all --check
       - name: Test
         run: cargo test --workspace --locked
       - name: Build
         run: cargo build --release --locked
-      - name: Icons
-        shell: pwsh
-        run: ./tools/icons.ps1 -Exe target/release/oedess.exe
-      - name: Run on a real desktop
-        shell: pwsh
-        run: ./tools/smoke.ps1 -Exe target/release/oedess.exe -Out shots
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: shots
-          path: shots
-          if-no-files-found: ignore
+      # Before the long part: a build to try is ready within minutes, whatever comes next.
       - name: Installer
         shell: pwsh
         run: |
           if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
             choco install innosetup --version 6.7.1 --yes --no-progress
           }
-          ./tools/installer.ps1 -Exe target/release/oedess.exe
+          $parts = '${{ steps.plan.outputs.parts }}'
+          ./tools/installer.ps1 -Exe target/release/oedess.exe -Try:($parts -match ',(all|installer),')
       - name: Package
         shell: pwsh
         run: |
@@ -72,6 +86,19 @@ jobs:
         with:
           name: oedess
           path: dist
+      - name: Icons
+        if: contains(steps.plan.outputs.parts, ',icons,') || contains(steps.plan.outputs.parts, ',all,')
+        shell: pwsh
+        run: ./tools/icons.ps1 -Exe target/release/oedess.exe
+      - name: Run on a real desktop
+        shell: pwsh
+        run: ./tools/smoke.ps1 -Exe target/release/oedess.exe -Out shots -Parts '${{ steps.plan.outputs.parts }}'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shots
+          path: shots
+          if-no-files-found: ignore
       - name: Lint
         if: always()
         run: cargo clippy --workspace --all-targets --locked -- -D warnings

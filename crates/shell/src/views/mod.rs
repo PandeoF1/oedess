@@ -15,7 +15,12 @@ pub mod widgets;
 use oedess_core::geom::Rect;
 use oedess_core::motion::Spring;
 
+use oedess_core::color::Color;
+
 use crate::gfx::GlassSpec;
+use crate::gfx::draw::IconDraw;
+use crate::gfx::glyphs::Glyph;
+use crate::model::TrayIcon;
 use crate::ui::Ui;
 
 /// Room around a floating pane for its shadow.
@@ -78,4 +83,13 @@ impl Reveal {
             ui.d.stroke(r, t.panel_radius, 2.0, t.text);
         }
     }
+}
+
+/// The notification icon of an application, over something that `ink` reads well on.
+fn tray_icon(ui: &mut Ui, t: &TrayIcon, r: Rect, ink: Color, opacity: f32) {
+    let Some(id) = t.icon else { return ui.d.glyph(Glyph::App, r, ink.alpha(ink.a * opacity * 0.7)) };
+    // Windows expects these to sit on a taskbar, whose colour is not ours.
+    let lost = ui.d.icons.info(id).is_some_and(|i| i.lost_on(ink.r > 0.5));
+    let (glyph, ink) = if lost { (-1.0, ink) } else { (0.0, Color::WHITE) };
+    ui.d.icon(IconDraw { id, rect: r, radius: 0.0, glyph, ink, opacity });
 }

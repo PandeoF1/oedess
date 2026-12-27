@@ -3,6 +3,8 @@
 //! Every field has a default, unknown keys are ignored and out-of-range numbers are clamped, so a typo never prevents the
 //! shell from starting. `None` means "whatever the chosen style says".
 
+use std::collections::BTreeMap;
+
 use serde::Deserialize;
 use toml_edit::{DocumentMut, Item, Table, Value};
 
@@ -145,6 +147,8 @@ pub struct Bar {
     pub left: Vec<Module>,
     pub center: Vec<Module>,
     pub right: Vec<Module>,
+    /// Programs whose notification icon belongs in the bar, or behind the arrows. The others are decided for themselves.
+    pub apps: BTreeMap<String, bool>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -233,6 +237,7 @@ impl Default for Bar {
             left: vec![Logo, App, Menus],
             center: vec![],
             right: vec![Tray, Memory, Cpu, Volume, Network, Battery, Input, Search, Control, Clock],
+            apps: BTreeMap::new(),
         }
     }
 }

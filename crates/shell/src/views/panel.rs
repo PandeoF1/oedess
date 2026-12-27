@@ -39,7 +39,7 @@ pub fn size(kind: PanelKind, m: &Model) -> (f32, f32) {
         }
         PanelKind::Volume => (W, 96.0),
         PanelKind::Tray => {
-            let rows = m.bar.tray.len().max(1).div_ceil(TRAY_COLS) as f32;
+            let rows = m.bar.tray_split(m.bar.tray_room).1.len().max(1).div_ceil(TRAY_COLS) as f32;
             (TRAY_COLS as f32 * TRAY_CELL + 2.0 * PAD, rows * TRAY_CELL)
         }
         PanelKind::Control => control::size(m),
@@ -247,36 +247,29 @@ fn volume(ui: &mut Ui, a: Rect, m: &Model) {
 }
 
 fn tray(ui: &mut Ui, a: Rect, m: &Model) {
-    if m.bar.tray.is_empty() {
+    let (_, icons) = m.bar.tray_split(m.bar.tray_room);
+    if icons.is_empty() {
         let s = ui.tr(S::NoIcons);
         ui.d.text(s, BODY, a, Align::Center, ui.t.text_dim);
         ui.label(id("no-tray"), a, s.into());
         return;
     }
-    for (i, t) in m.bar.tray.iter().enumerate() {
+    for (i, t) in icons.into_iter().enumerate() {
         let r = Rect::new(a.x + (i % TRAY_COLS) as f32 * TRAY_CELL, a.y + (i / TRAY_COLS) as f32 * TRAY_CELL, TRAY_CELL, TRAY_CELL);
-        let nid = id(("tray", i));
+        let nid = id(("tray", t.key));
         let touch = ui.node(Node {
             id: nid,
             rect: r,
             role: Role::Button,
-            label: t.tip.clone(),
-            action: Some(Action::TrayClick(i, false)),
-            alt: Some(Action::TrayClick(i, true)),
+            label: t.label().into(),
+            action: Some(Action::TrayClick(t.key, false)),
+            alt: Some(Action::TrayClick(t.key, true)),
             checked: None,
             range: None,
         });
         ui.wash(r.inset(2.0), 11.0, touch, ui.t.text);
         let ic = r.inset((TRAY_CELL - 20.0) * 0.5);
-        match t.icon {
-            Some(icon) => {
-                // Windows expects these to sit on a taskbar, whose colour is not ours.
-                let lost = ui.d.icons.info(icon).is_some_and(|i| i.lost_on(ui.t.dark));
-                let (glyph, ink) = if lost { (-1.0, ui.t.text) } else { (0.0, Color::WHITE) };
-                ui.d.icon(IconDraw { id: icon, rect: ic, radius: 0.0, glyph, ink, opacity: 1.0 })
-            }
-            None => ui.d.glyph(Glyph::App, ic, ui.t.text_dim),
-        }
+        super::tray_icon(ui, t, ic, ui.t.text, 1.0);
         ui.focus_ring(nid, r.inset(2.0), 11.0);
     }
 }

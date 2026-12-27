@@ -5,17 +5,26 @@
 //! everything back untouched when we leave.
 
 use std::cell::RefCell;
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::time::Instant;
 
 use oedess_core::tray::{self as wire, Change};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{Result, w};
 
-use super::{pictures, taskbar};
+use super::{apps, pictures, taskbar};
 
 pub struct Icon {
+    /// Ours, never used twice.
+    pub key: u32,
+    /// File name of the program, in lower case and without its extension.
+    pub program: String,
+    /// Part of Windows itself.
+    pub system: bool,
     window: u32,
     id: u32,
     guid: Option<[u8; 16]>,
@@ -23,7 +32,12 @@ pub struct Icon {
     version: u32,
     hidden: bool,
     pub tip: String,
-    pub pixels: Option<Vec<u8>>,
+    drawn: bool,
+    /// Its picture, when it has changed since it was last taken.
+    pub fresh: Option<Vec<u8>>,
+    print: u64,
+    /// Where it was last clicked, in pixels.
+    place: Option<[i32; 4]>,
 }
 
 #[derive(Default)]
@@ -32,6 +46,8 @@ struct State {
     /// Where to announce changes.
     owner: isize,
     message: u32,
+    keys: u32,
+    clicked: Option<(u32, Instant)>,
 }
 
 thread_local!(static STATE: RefCell<State> = RefCell::default());
@@ -43,7 +59,7 @@ pub struct Tray {
 impl Tray {
     pub fn new(owner: HWND, message: u32) -> Result<Self> {
         unsafe {
-            STATE.with_borrow_mut(|s| *s = State { icons: Vec::new(), owner: owner.0 as isize, message });
+            STATE.with_borrow_mut(|s| *s = State { owner: owner.0 as isize, message, ..State::default() });
             let instance = GetModuleHandleW(None)?.into();
             let class =
                 WNDCLASSW { lpfnWndProc: Some(proc), hInstance: instance, lpszClassName: w!("Shell_TrayWnd"), ..Default::default() };
@@ -77,18 +93,29 @@ impl Tray {
         let _ = unsafe { SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) };
     }
 
-    /// Visits the icons to show, dropping those whose application has died without cleaning up.
     pub fn with_icons<R>(&self, f: impl FnOnce(&mut Vec<Icon>) -> R) -> R {
-        STATE.with_borrow_mut(|s| {
-            s.icons.retain(|i| unsafe { IsWindow(Some(HWND(i.window as usize as _))) }.as_bool());
-            f(&mut s.icons)
+        STATE.with_borrow_mut(|s| f(&mut s.icons))
+    }
+
+    /// Forgets the icons of applications that died without cleaning up. Says whether there were any.
+    pub fn reap(&self) -> bool {
+        self.with_icons(|icons| {
+            let n = icons.len();
+            icons.retain(|i| unsafe { IsWindow(Some(HWND(i.window as usize as _))) }.as_bool());
+            icons.len() != n
         })
     }
 
-    /// Clicks the `index`-th visible icon on behalf of the user.
-    pub fn click(&self, index: usize, right: bool) {
-        STATE.with_borrow(|s| {
-            let Some(i) = s.icons.iter().filter(|i| i.visible()).nth(index) else { return };
+    /// Clicks an icon on behalf of the user. `place` is where it is, in pixels; `exact` when it is there itself.
+    pub fn click(&self, key: u32, right: bool, place: Option<[i32; 4]>, exact: bool) {
+        STATE.with_borrow_mut(|s| {
+            let twice =
+                s.clicked.take().is_some_and(|(k, t)| k == key && t.elapsed().as_millis() < unsafe { GetDoubleClickTime() } as u128);
+            if !right && !twice {
+                s.clicked = Some((key, Instant::now()));
+            }
+            let Some(i) = s.icons.iter_mut().find(|i| i.key == key) else { return };
+            i.place = place.or(i.place);
             let h = HWND(i.window as usize as _);
             unsafe {
                 let mut pid = 0;
@@ -96,6 +123,12 @@ impl Tray {
                 let _ = AllowSetForegroundWindow(pid);
                 let mut p = POINT::default();
                 let _ = GetCursorPos(&mut p);
+                // Clicked from the keyboard or by a screen reader: the pointer is elsewhere.
+                if let (Some([l, t, r, b]), true) = (i.place, exact)
+                    && !(l..=r).contains(&p.x) | !(t..=b).contains(&p.y)
+                {
+                    p = POINT { x: (l + r) / 2, y: (t + b) / 2 };
+                }
                 let post = |event: u32| {
                     // Version 4 icons get the position and the event packed the new way.
                     let (wp, lp) = if i.version >= 4 {
@@ -112,9 +145,9 @@ impl Tray {
                         post(WM_CONTEXTMENU);
                     }
                 } else {
-                    post(WM_LBUTTONDOWN);
+                    post(if twice { WM_LBUTTONDBLCLK } else { WM_LBUTTONDOWN });
                     post(WM_LBUTTONUP);
-                    if i.version >= 3 {
+                    if i.version >= 3 && !twice {
                         post(WM_USER); // NIN_SELECT
                     }
                 }
@@ -125,7 +158,7 @@ impl Tray {
 
 impl Icon {
     pub fn visible(&self) -> bool {
-        !self.hidden && self.pixels.is_some()
+        !self.hidden && self.drawn
     }
 }
 
@@ -143,9 +176,18 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
             _ if m == CREATED.with(|c| *c) => LRESULT(0),
             WM_COPYDATA => {
                 let c = &*(lp.0 as *const COPYDATASTRUCT);
-                // 1 = Shell_NotifyIcon; the others are appbar requests and icon lookups, which are none of our business.
-                if c.dwData == 1 && !c.lpData.is_null() {
-                    note(std::slice::from_raw_parts(c.lpData.cast(), c.cbData as usize));
+                // 1 = Shell_NotifyIcon, 3 = Shell_NotifyIconGetRect; the appbar requests are none of our business.
+                if !c.lpData.is_null() {
+                    let data = std::slice::from_raw_parts(c.lpData.cast(), c.cbData as usize);
+                    match c.dwData {
+                        1 => note(data),
+                        3 => {
+                            if let Some((x, y)) = locate(data) {
+                                return LRESULT(((x as u32 & 0xffff) | (y as u32 & 0xffff) << 16) as isize);
+                            }
+                        }
+                        _ => {}
+                    }
                 }
                 forward(m, wp, lp)
             }
@@ -164,6 +206,28 @@ unsafe fn forward(m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     LRESULT(out as isize)
 }
 
+/// One corner of an icon the user has clicked in our bar. Explorer would answer with a place on its hidden taskbar.
+fn locate(data: &[u8]) -> Option<(i32, i32)> {
+    let w = wire::whereabouts(data)?;
+    STATE.with(|s| {
+        let s = s.try_borrow().ok()?;
+        let same = |i: &&Icon| if w.guid.is_some() { i.guid == w.guid } else { (i.window, i.id) == (w.window, w.id) };
+        let [l, t, r, b] = s.icons.iter().find(same)?.place?;
+        Some(if w.far { (r, b) } else { (l, t) })
+    })
+}
+
+/// The program a window belongs to, and whether it is a part of Windows.
+fn owner_of(window: u32) -> (String, bool) {
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(HWND(window as usize as _), Some(&mut pid)) };
+    let Some(path) = apps::exe_of(pid) else { return (String::new(), false) };
+    // A dot would mean something else in the configuration file.
+    let name = path.file_stem().map(|s| s.to_string_lossy().to_lowercase().replace('.', "_")).unwrap_or_default();
+    let windows = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into()).to_lowercase() + "\\";
+    (name, path.to_string_lossy().to_lowercase().starts_with(&windows))
+}
+
 fn note(data: &[u8]) {
     let Some(n) = wire::parse(data) else { return };
     // Read the pixels before borrowing: drawing an icon may pump messages.
@@ -179,7 +243,13 @@ fn note(data: &[u8]) {
             (Change::SetVersion, None) => return,
             (_, at) => {
                 let i = at.unwrap_or_else(|| {
+                    let (program, system) = owner_of(n.window);
+                    s.keys += 1;
+                    let key = s.keys;
                     s.icons.push(Icon {
+                        key,
+                        program,
+                        system,
                         window: n.window,
                         id: n.id,
                         guid: n.guid,
@@ -187,7 +257,10 @@ fn note(data: &[u8]) {
                         version: 0,
                         hidden: false,
                         tip: String::new(),
-                        pixels: None,
+                        drawn: false,
+                        fresh: None,
+                        print: 0,
+                        place: None,
                     });
                     s.icons.len() - 1
                 });
@@ -197,8 +270,14 @@ fn note(data: &[u8]) {
                 if let Some(t) = n.tip {
                     icon.tip = t;
                 }
-                if pixels.is_some() {
-                    icon.pixels = pixels;
+                if let Some(px) = pixels {
+                    let mut h = DefaultHasher::new();
+                    px.hash(&mut h);
+                    let print = h.finish();
+                    // Many send the same picture again and again.
+                    if !icon.drawn || icon.print != print {
+                        (icon.drawn, icon.print, icon.fresh) = (true, print, Some(px));
+                    }
                 }
             }
         }

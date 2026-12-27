@@ -19,8 +19,10 @@ sans service en arrière-plan.
 
 - **Dock** : agrandissement continu au survol, épinglage, réorganisation à la souris, fenêtres ouvertes, corbeille. En
   bas, à gauche ou à droite. Icônes en tuiles, d'origine, en verre monochrome ou teintées.
-- **Barre de menus** : application active et ses menus, zone de notification, mémoire, processeur, volume, réseau,
-  batterie, clavier, horloge. L'ordre et la liste se choisissent dans le fichier de configuration.
+- **Barre de menus** : application active et ses menus, mémoire, processeur, volume, réseau, batterie, clavier, horloge.
+  L'ordre et la liste se choisissent dans le fichier de configuration.
+- **Icônes des applications** dans la barre (Discord, Steam…) : clic, double-clic et clic droit vont à l'application, qui
+  ouvre son propre menu. Celles de Windows attendent derrière les flèches. Le choix se fait dans Réglages → Barre des menus.
 - **Menus des applications** : les vrais, avec leurs cases cochées et leurs entrées grisées, quand l'application a une
   barre de menus Windows classique. Sinon, les raccourcis habituels (Fichier, Édition, Présentation, Fenêtre).
 - **Lanceur** : tous les programmes installés, en grille, filtrés pendant la frappe (`vsc` trouve Visual Studio Code).
@@ -135,6 +137,7 @@ suivies depuis Windows, contraste du texte testé sur fond clair et sombre.
 cargo test --workspace
 cargo build --release
 pwsh tools/smoke.ps1      # masque la barre des tâches, clique partout, mesure : fermer son travail avant
+pwsh tools/smoke.ps1 -Parts tray,windows      # seulement ces parties
 ```
 
 `crates/core` contient la logique pure (géométrie, ressorts, configuration, couleurs) et se teste sur n'importe quel
@@ -144,8 +147,12 @@ Le logo est dessiné dans `assets/logo.svg` ; `node tools/logo.mjs` en refait l'
 
 ## Publier
 
-À chaque push, la CI teste, construit, utilise oedess sur un vrai bureau Windows, puis installe, met à jour et désinstalle
-le paquet qu'elle vient de produire. Pour publier une version, changer `version` dans `Cargo.toml`, puis :
+À chaque push, la CI teste et construit, met l'installeur à disposition, puis utilise oedess sur un vrai bureau Windows.
+Sur une branche, elle n'y essaie que ce que les changements touchent depuis le dernier passage réussi : `tools/changed.sh`
+dit quoi. Tout est essayé sur `main`, pour une version, à la demande, ou si le message de commit contient `[full]` : les
+mesures de consommation, puis l'installation, la mise à jour et la désinstallation du paquet.
+
+Pour publier une version, changer `version` dans `Cargo.toml`, puis :
 
 ```
 git tag v0.1.0 && git push origin v0.1.0

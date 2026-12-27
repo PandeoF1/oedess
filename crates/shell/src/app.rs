@@ -113,7 +113,6 @@ pub struct App {
     /// Running applications that are not pinned, in order of appearance.
     extras: Vec<String>,
     icons: HashMap<String, Option<IconId>>,
-    tray_icons: Vec<IconId>,
     /// Process name to icon key.
     process_keys: HashMap<String, String>,
 
@@ -127,6 +126,10 @@ pub struct App {
     /// When to check that a new Explorer has honoured our strips, and how often to insist.
     strips_at: Option<Instant>,
     strips_tries: u32,
+    /// Explorer has just started: what it grants now may be forgotten by the time it is ready.
+    strips_until: Option<Instant>,
+    /// When that space last changed.
+    strips_calm: Option<Instant>,
     /// Thickness of the bar, side and thickness of the dock, for each monitor, as last asked.
     strips: Vec<[u32; 3]>,
     /// Our own `TaskbarCreated` broadcast is about to reach us.
@@ -154,6 +157,9 @@ pub struct App {
     clock_at: Instant,
     sample_at: Instant,
     refresh_at: Option<Instant>,
+    tray_at: Option<Instant>,
+    /// When a notification icon was last clicked.
+    tray_click: Option<Instant>,
     save_at: Option<Instant>,
     trim_at: Option<Instant>,
     quit: bool,
@@ -267,7 +273,6 @@ impl App {
             pins: Vec::new(),
             extras: Vec::new(),
             icons: HashMap::new(),
-            tray_icons: Vec::new(),
             process_keys: HashMap::new(),
             popup: None,
             closing: Vec::new(),
@@ -276,6 +281,8 @@ impl App {
             explorer: Default::default(),
             strips_at: None,
             strips_tries: 0,
+            strips_until: None,
+            strips_calm: None,
             strips: Vec::new(),
             echo: false,
             loader: Loader::new(ctl, WM_LOADED),
@@ -296,6 +303,8 @@ impl App {
             clock_at: now,
             sample_at: now,
             refresh_at: None,
+            tray_at: None,
+            tray_click: None,
             save_at: None,
             trim_at: Some(now + Duration::from_secs(3)),
             quit: false,
@@ -353,8 +362,21 @@ impl App {
         if let Some(t) = &self.tray {
             t.raise();
         }
-        self.strips_tries = 5;
+        self.strips_tries = 8;
+        self.strips_until = Some(Instant::now() + Duration::from_secs(30));
         self.renew_strips()
+    }
+
+    /// The space left to windows has changed, perhaps at our expense.
+    fn check_strips(&mut self) {
+        // An application that insists on the same place would otherwise start an endless argument.
+        if self.strips_at.is_none() {
+            if self.strips_calm.is_none_or(|t| t.elapsed() > Duration::from_secs(20)) {
+                self.strips_tries = self.strips_tries.max(3);
+            }
+            self.strips_calm = Some(Instant::now());
+            self.strips_at = Some(Instant::now() + Duration::from_millis(700));
+        }
     }
 
     fn renew_strips(&mut self) -> Result<()> {
@@ -402,7 +424,7 @@ impl App {
     fn sleep(&mut self) {
         let now = Instant::now();
         let sampling = self.samples().then_some(self.sample_at);
-        let next = [Some(self.clock_at), sampling, self.refresh_at, self.save_at, self.trim_at, self.strips_at]
+        let next = [Some(self.clock_at), sampling, self.refresh_at, self.tray_at, self.save_at, self.trim_at, self.strips_at]
             .into_iter()
             .chain(self.screens.iter().map(|s| s.hide_at))
             .flatten()
@@ -446,6 +468,10 @@ impl App {
                 self.explorer_restarted()?;
             }
         }
+        if due(self.tray_at) {
+            self.tray_at = None;
+            self.read_tray();
+        }
         if due(self.strips_at) {
             self.strips_at = None;
             if self.taskbar_state.is_some() {
@@ -455,6 +481,8 @@ impl App {
             if gone && self.strips_tries > 0 && !self.screens.iter().all(Screen::space_is_right) {
                 self.strips_tries -= 1;
                 self.renew_strips()?;
+            } else if self.strips_until.is_some_and(|t| t > now) {
+                self.strips_at = Some(now + Duration::from_secs(3));
             }
         }
         if due(self.save_at) {
@@ -776,7 +804,11 @@ impl App {
         if wanted != self.tray.is_some() {
             self.tray = if wanted { Tray::new(self.ctl, WM_TRAY).ok() } else { None };
             self.echo = self.tray.is_some();
+            for id in self.model.bar.tray.drain(..).filter_map(|t| t.icon) {
+                self.p.icons.remove(id);
+            }
         }
+        self.read_tray();
 
         // Live refraction, unless Windows is trying to save the battery.
         let live = self.cfg.glass.mode == GlassMode::Live && !self.saver && self.theme.dock.tint.a < 1.0;
@@ -907,6 +939,9 @@ impl App {
     /// Reads the list of windows again and derives the dock and the menu bar from it.
     fn refresh(&mut self) {
         self.wins = self.windows.list();
+        if self.tray.as_ref().is_some_and(Tray::reap) {
+            self.read_tray();
+        }
         let fg = unsafe { GetForegroundWindow() }.0 as isize;
         let mut pid = 0;
         unsafe { GetWindowThreadProcessId(HWND(fg as _), Some(&mut pid)) };
@@ -1336,19 +1371,62 @@ impl App {
         }
     }
 
+    /// Brings the notification icons of the model up to date, and redraws what shows them if they look different.
     fn read_tray(&mut self) {
         let Some(tray) = &self.tray else { return };
-        let list: Vec<(String, Vec<u8>)> =
-            tray.with_icons(|i| i.iter().filter(|i| i.visible()).map(|i| (i.tip.clone(), i.pixels.clone().unwrap())).collect());
-        for id in self.tray_icons.drain(..) {
+        let mut old = std::mem::take(&mut self.model.bar.tray);
+        let faces = |t: &[TrayIcon]| t.iter().map(|t| (t.key, t.shown)).collect::<Vec<_>>();
+        let before = faces(&old);
+        let mut changed = false;
+        let (icons, gfx, apps) = (&mut self.p.icons, &self.p.gfx, &self.cfg.bar.apps);
+        let (mut own, mut windows) = (Vec::new(), Vec::new());
+        tray.with_icons(|list| {
+            for i in list.iter_mut().filter(|i| i.visible()) {
+                let mut t = match old.iter().position(|t| t.key == i.key) {
+                    Some(at) => old.swap_remove(at),
+                    None => TrayIcon { key: i.key, program: i.program.clone(), ..TrayIcon::default() },
+                };
+                if let Some(px) = i.fresh.take() {
+                    if let Some(id) = t.icon.take() {
+                        icons.remove(id);
+                    }
+                    t.icon = icons.insert(gfx, &px).ok();
+                    changed = true;
+                }
+                if t.tip != i.tip {
+                    t.tip.clone_from(&i.tip);
+                }
+                // Those of Windows are about things the bar already shows, or that need no looking after.
+                t.shown = apps.get(&t.program).copied().unwrap_or(!i.system);
+                if i.system { &mut windows } else { &mut own }.push(t);
+            }
+        });
+        for id in old.into_iter().filter_map(|t| t.icon) {
             self.p.icons.remove(id);
         }
-        self.model.bar.tray.clear();
-        for (tip, px) in list {
-            let icon = self.p.icons.insert(&self.p.gfx, &px).ok();
-            self.tray_icons.extend(icon);
-            self.model.bar.tray.push(TrayIcon { icon, tip });
+        own.append(&mut windows);
+        self.model.bar.tray = own;
+        let after = faces(&self.model.bar.tray);
+        if !changed && before == after {
+            return;
         }
+        self.redraw_bar();
+        self.redraw_settings();
+        if self.panel() == Some(PanelKind::Tray) {
+            // The panel has the size of what it held when it opened.
+            if before != after {
+                self.close_popup(false);
+            }
+            if let Some(p) = &mut self.popup {
+                p.surface.dirty = true;
+            }
+        }
+    }
+
+    /// Whether something of an application may be open over the bar, which must then not come in front of it.
+    fn yields(&self) -> bool {
+        self.tray_click.is_some_and(|t| t.elapsed() < Duration::from_millis(1500))
+            || unsafe { FindWindowW(w!("#32768"), None) }.is_ok_and(|h| unsafe { IsWindowVisible(h) }.as_bool())
     }
 }
 

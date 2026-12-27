@@ -54,7 +54,10 @@ impl App {
                     }
                     Action::Panel(k) => {
                         match k {
-                            PanelKind::Tray => self.read_tray(),
+                            PanelKind::Tray => {
+                                let (from, to) = self.screens[self.at].zone(self.cfg.bar.ultrawide);
+                                self.model.bar.tray_room = crate::views::bar::app_room(to - from);
+                            }
                             PanelKind::Memory | PanelKind::About if self.model.stats.modules.is_empty() => {
                                 self.model.stats.modules = stats::modules()
                             }
@@ -173,6 +176,10 @@ impl App {
                 self.set(path, v);
                 return Ok(());
             }
+            Action::TrayShow(program, on) => {
+                self.set(&format!("bar.apps.{program}"), Setting::Flag(on));
+                return Ok(());
+            }
             Action::ResetGlass => {
                 self.edit(|src| {
                     ["glass.refraction", "glass.blur", "glass.tint", "glass.dispersion"]
@@ -232,9 +239,14 @@ impl App {
             Action::Keys(k) => commands::press(k),
             Action::Window(op) => commands::window(op, self.front),
             Action::System(op) => commands::system(op),
-            Action::TrayClick(i, right) => {
+            Action::TrayClick(key, right) => {
+                self.tray_click = Some(Instant::now());
+                let bar = self.screens.get(self.at).and_then(|s| s.bar.as_ref());
+                let own = bar.and_then(|b| b.place_of(&Action::TrayClick(key, false)));
+                // Behind the arrows: what opens hangs from them.
+                let place = own.or_else(|| bar?.place_of(&Action::Panel(PanelKind::Tray)));
                 if let Some(t) = &self.tray {
-                    t.click(i, right);
+                    t.click(key, right, place, own.is_some());
                 }
             }
             Action::OpenConfig => {

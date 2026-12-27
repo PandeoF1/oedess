@@ -125,8 +125,9 @@ impl App {
             Gesture::Click { surface, right: false, at, id } if surface == h => Some((at, id)),
             _ => None,
         };
+        let raise = entered && self.popup.is_none() && !self.yields();
         if let Some(s) = self.screens.iter_mut().find(|s| s.holds(h)) {
-            if entered && self.popup.is_none() {
+            if raise {
                 s.to_front();
             }
             s.hide_at = None;
@@ -491,15 +492,9 @@ impl App {
                 self.redraw_bar();
             }
             WM_TRAY => {
-                if self.panel() == Some(PanelKind::Tray) {
-                    let n = self.model.bar.tray.len();
-                    self.read_tray();
-                    if self.model.bar.tray.len() != n {
-                        self.close_popup(false);
-                    }
-                    if let Some(p) = &mut self.popup {
-                        p.surface.dirty = true;
-                    }
+                // Some programs animate their icon: ten pictures a second are plenty.
+                if self.tray_at.is_none() {
+                    self.tray_at = Some(Instant::now() + Duration::from_millis(100));
                 }
             }
             WM_WINEVENT => {
@@ -515,7 +510,7 @@ impl App {
                             t.raise();
                         }
                         // Before a menu of ours, which must stay in front of them.
-                        if self.popup.is_none() {
+                        if self.popup.is_none() && !self.yields() {
                             self.screens.iter().for_each(Screen::to_front);
                         }
                         self.refresh_at = Some(Instant::now());
@@ -537,6 +532,9 @@ impl App {
             WM_POWERBROADCAST => self.read_power(),
             WM_SETTINGCHANGE | WM_DWMCOLORIZATIONCOLORCHANGED => {
                 let wallpaper = m == WM_SETTINGCHANGE && wp as u32 == SPI_SETDESKWALLPAPER.0;
+                if m == WM_SETTINGCHANGE && wp as u32 == SPI_SETWORKAREA.0 {
+                    self.check_strips();
+                }
                 let sys = look::system();
                 let text = look::text_scale();
                 if wallpaper || sys != self.sys || text != self.text_scale {

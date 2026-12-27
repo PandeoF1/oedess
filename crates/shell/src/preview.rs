@@ -143,6 +143,7 @@ fn draw(a: &Args) -> Result<()> {
     let open = match a.scene.as_str() {
         "desktop" | "cpu" => Some(Action::Panel(PanelKind::Cpu)),
         "memory" => Some(Action::Panel(PanelKind::Memory)),
+        "tray" => Some(Action::Panel(PanelKind::Tray)),
         "menu" => Some(Action::Menu(MenuKind::Edit)),
         "window" => Some(Action::Menu(MenuKind::Window)),
         s => PANELS.iter().find(|p| p.0 == s).map(|p| Action::Panel(p.1)),
@@ -203,6 +204,9 @@ fn draw(a: &Args) -> Result<()> {
         }
         "memory" => {
             popup(&mut shot, PanelKind::Memory, anchor(&Action::Panel(PanelKind::Memory)))?;
+        }
+        "tray" => {
+            popup(&mut shot, PanelKind::Tray, anchor(&Action::Panel(PanelKind::Tray)))?;
         }
         s if PANELS.iter().any(|p| p.0 == s) => {
             let kind = PANELS.iter().find(|p| p.0 == s).unwrap().1;
@@ -444,6 +448,9 @@ fn demo(p: &mut Painter) -> Result<Model> {
     ];
     let programs: Vec<Program> =
         names.iter().map(|n| Program { name: (*n).into(), target: (*n).into(), folded: n.to_lowercase() }).collect();
+    let tray =
+        [(3, "Messages, 3 non lus", true), (4, "Musique", true), (6, "Studio", true), (0, "Explorateur", false), (5, "Paramètres", false)];
+    let tray = tray.map(|(i, tip, shown)| TrayIcon { key: i as u32, icon: icon(i), tip: tip.into(), program: tip.to_lowercase(), shown });
     let apps = dock.len();
     let program_icons = programs.iter().enumerate().filter_map(|(i, p)| Some((p.target.clone(), dock[i % apps].icon?))).collect();
     let mut launcher = dock[0].clone();
@@ -471,7 +478,8 @@ fn demo(p: &mut Painter) -> Result<Model> {
             battery: Some(Battery { level: 0.82, charging: false, plugged: false, left: Some(312), saver: false }),
             sound: Some(Sound { level: 0.6, muted: false }),
             input: "FR".into(),
-            tray: Vec::new(),
+            tray: tray.to_vec(),
+            tray_room: 12,
         },
         stats,
         control: Control {

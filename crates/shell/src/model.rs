@@ -51,7 +51,9 @@ pub enum Action {
     Open(String),
     /// Look for the typed text among the files.
     SearchFiles,
-    TrayClick(usize, bool),
+    TrayClick(u32, bool),
+    /// Whether the notification icon of a program belongs in the bar.
+    TrayShow(String, bool),
     Set(&'static str, Setting),
     Widget(Widget),
     /// Forget every glass slider and follow the style again.
@@ -211,8 +213,18 @@ pub struct Sound {
 
 #[derive(Clone, Debug, Default)]
 pub struct TrayIcon {
+    pub key: u32,
     pub icon: Option<IconId>,
     pub tip: String,
+    pub program: String,
+    /// In the bar rather than behind the arrows, if there is room.
+    pub shown: bool,
+}
+
+impl TrayIcon {
+    pub fn label(&self) -> &str {
+        if self.tip.is_empty() { &self.program } else { &self.tip }
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -228,6 +240,19 @@ pub struct Bar {
     pub sound: Option<Sound>,
     pub input: String,
     pub tray: Vec<TrayIcon>,
+    /// How many of them fit in the bar whose arrows were clicked.
+    pub tray_room: usize,
+}
+
+impl Bar {
+    /// Icons for the bar, then those left behind the arrows, when `room` of them fit.
+    pub fn tray_split(&self, room: usize) -> (Vec<&TrayIcon>, Vec<&TrayIcon>) {
+        let mut n = 0;
+        self.tray.iter().partition(|t| {
+            n += t.shown as usize;
+            t.shown && n <= room
+        })
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -357,4 +382,23 @@ pub struct Model {
     pub dark: bool,
     pub autostart: bool,
     pub config_error: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn icons_that_do_not_fit_go_behind_the_arrows() {
+        let tray = [true, false, true, true].iter().enumerate();
+        let bar =
+            Bar { tray: tray.map(|(i, &shown)| TrayIcon { key: i as u32, shown, ..TrayIcon::default() }).collect(), ..Bar::default() };
+        let keys = |room| {
+            let (a, b) = bar.tray_split(room);
+            [a, b].map(|v| v.iter().map(|t| t.key).collect::<Vec<_>>())
+        };
+        assert_eq!(keys(9), [vec![0, 2, 3], vec![1]]);
+        assert_eq!(keys(2), [vec![0, 2], vec![1, 3]]);
+        assert_eq!(keys(0), [vec![], vec![0, 1, 2, 3]]);
+    }
 }

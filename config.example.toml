@@ -50,6 +50,10 @@ left = ["logo", "app", "menus"]
 center = []
 right = ["tray", "memory", "cpu", "volume", "network", "battery", "input", "search", "control", "clock"]
 
+[bar.apps]                  # notification icons, by program name: true = in the bar, false = behind the arrows
+# discord = true
+# steam = false             # those of Windows itself start behind the arrows, the others in the bar
+
 [launcher]
 windows_key = true          # the Windows key alone opens it, instead of the Start menu
 

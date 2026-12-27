@@ -10,7 +10,7 @@ use oedess_core::text::S;
 use super::{MARGIN, Reveal};
 use crate::gfx::draw::Align;
 use crate::gfx::glyphs::Glyph;
-use crate::model::{Action, Model, Setting, Tab};
+use crate::model::{Action, Model, Setting, Tab, TrayIcon};
 use crate::ui::{BODY, BODY_MEDIUM, CAPTION, Node, Range, Role, TITLE, Ui, id};
 
 pub const WIDTH: f32 = 720.0;
@@ -108,7 +108,7 @@ impl SettingsView {
             Tab::Appearance => appearance(ui, &mut p, c),
             Tab::Glass => glass(ui, &mut p, c),
             Tab::Dock => dock(ui, &mut p, c),
-            Tab::Bar => bar(ui, &mut p, c),
+            Tab::Bar => bar(ui, &mut p, c, m),
             Tab::Widgets => widgets(ui, &mut p, c),
             Tab::General => general(ui, &mut p, c, m),
         }
@@ -397,7 +397,7 @@ fn widgets(ui: &mut Ui, p: &mut Page, c: &Config) {
     }
 }
 
-fn bar(ui: &mut Ui, p: &mut Page, c: &Config) {
+fn bar(ui: &mut Ui, p: &mut Page, c: &Config, m: &Model) {
     let g = p.group(ui, 3);
     p.switch(ui, g, 0, S::ShowBar, c.bar.enabled, Action::Set("bar.enabled", Setting::Flag(!c.bar.enabled)));
     p.switch(ui, g, 1, S::HideTaskbar, c.bar.hide_taskbar, Action::Set("bar.hide_taskbar", Setting::Flag(!c.bar.hide_taskbar)));
@@ -410,6 +410,43 @@ fn bar(ui: &mut Ui, p: &mut Page, c: &Config) {
     let wide = |s, v: Wide| (s, c.bar.ultrawide == v, text("bar.ultrawide", v.key()));
     p.choice(ui, g, 1, S::Ultrawide, "ultrawide", 230.0, vec![wide(S::WideEdges, Wide::Edges), wide(S::WideCenter, Wide::Center)]);
     p.switch(ui, g, 2, S::AppMenus, c.bar.app_menus, Action::Set("bar.app_menus", Setting::Flag(!c.bar.app_menus)));
+    // Two icons of the same program go together.
+    let mut icons: Vec<&TrayIcon> = Vec::new();
+    for t in &m.bar.tray {
+        if icons.iter().all(|o| o.program != t.program) {
+            icons.push(t);
+        }
+    }
+    if icons.is_empty() {
+        return;
+    }
+    const PER_ROW: usize = 9;
+    const TILE: f32 = 30.0;
+    let g = p.group(ui, icons.len().div_ceil(PER_ROW));
+    let (r, _) = p.row(ui, g, 0, S::AppIcons, PER_ROW as f32 * (TILE + 4.0));
+    let first = icons.len().min(PER_ROW);
+    for (i, t) in icons.into_iter().enumerate() {
+        let x = r.right() - (first - i % PER_ROW) as f32 * (TILE + 4.0) + 4.0;
+        let cell = Rect::new(x, r.y + (i / PER_ROW) as f32 * ROW + (ROW - TILE) * 0.5, TILE, TILE);
+        let nid = id(("app-icon", &t.program));
+        let touch = ui.node(Node {
+            id: nid,
+            rect: cell,
+            role: Role::Toggle,
+            label: t.label().into(),
+            action: Some(Action::TrayShow(t.program.clone(), !t.shown)),
+            alt: None,
+            checked: Some(t.shown),
+            range: None,
+        });
+        if t.shown {
+            ui.d.fill(cell, 9.0, ui.t.accent.alpha(0.30));
+            ui.d.stroke(cell, 9.0, 1.2, ui.t.accent.alpha(0.85));
+        }
+        ui.wash(cell, 9.0, touch, ui.t.text);
+        super::tray_icon(ui, t, cell.inset(6.0), ui.t.text, if t.shown { 1.0 } else { 0.5 });
+        ui.focus_ring(nid, cell, 9.0);
+    }
 }
 
 fn general(ui: &mut Ui, p: &mut Page, c: &Config, m: &Model) {

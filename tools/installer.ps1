@@ -1,5 +1,5 @@
-# Builds the installer, then installs, updates and removes oedess for real. Needs Inno Setup and an interactive session.
-param([string]$Exe = 'target/release/oedess.exe')
+# Builds the installer and, with -Try, installs, updates and removes oedess for real. Needs Inno Setup and an interactive session.
+param([string]$Exe = 'target/release/oedess.exe', [switch]$Try)
 
 $ErrorActionPreference = 'Stop'
 $Exe = (Resolve-Path $Exe).Path
@@ -22,6 +22,7 @@ if ($LASTEXITCODE) { throw 'the installer does not compile' }
 $setup = (Resolve-Path "target\installer\oedess-$version-setup.exe").Path
 Write-Host ("installer: {0:N1} MB, program: {1:N1} MB" -f ((Get-Item $setup).Length / 1MB), ((Get-Item $Exe).Length / 1MB))
 Check 'the program carries its version' ((Get-Item $Exe).VersionInfo.ProductVersion -eq $version)
+if (-not $Try) { exit $failures }
 
 $app = "$env:LOCALAPPDATA\Programs\oedess\oedess.exe"
 $link = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\oedess.lnk"

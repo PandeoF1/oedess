@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Which parts of `tools/smoke.ps1`, and which of the other checks, the changes since a commit call for.
+#   tools/changed.sh COMMIT     prints for example: panels,tray,icons
+# What is not listed here calls for everything.
+set -euo pipefail
+since=$1
+
+parts=()
+want() { parts+=("$@"); }
+
+# The parts of the test itself that were edited.
+edited() {
+    git diff -U0 "$since" HEAD -- tools/smoke.ps1 | sed -nE 's/^@@ [^+]*\+([0-9]+)(,([0-9]+))? @@.*/\1 \3/p' |
+        while read -r from n; do
+            awk -v from="$from" -v to="$((from + ${n:-1}))" '
+                { sub(/\r$/, "") }
+                match($0, /^if \(Want \047[a-z]+/) { part = substr($0, 11, RLENGTH - 10) }
+                NR >= from && NR < to && $0 != "" { print part == "" ? "all" : part }
+                /^}$/ { part = "" }' tools/smoke.ps1
+        done | sort -u
+}
+
+while read -r f; do
+    [ -n "$f" ] || continue
+    case $f in
+        *.md | docs/* | *.example.toml | .github/* | .git* | tools/changed.sh | tools/logo.mjs | rustfmt.toml) ;;
+        tools/smoke.ps1) want $(edited) ;;
+        tools/icons.ps1) want icons ;;
+        tools/installer.ps1 | installer/* | assets/* | crates/shell/build.rs) want installer ;;
+
+        crates/core/src/text.rs) ;;
+        crates/core/src/config.rs) want settings ;;
+        crates/core/src/style.rs) want pictures settings ;;
+        crates/core/src/tray.rs) want tray ;;
+        crates/core/src/icon.rs) want pictures icons ;;
+
+        */views/bar.rs) want pictures panels tray ;;
+        */views/launcher.rs) want pictures launcher ;;
+        */views/menu.rs) want pictures menus ;;
+        */views/dock.rs) want pictures windows edges screens ;;
+        */views/settings.rs) want pictures settings ;;
+        */views/widgets.rs) want pictures edges ;;
+        */views/*.rs) want pictures panels ;;
+        */src/preview.rs) want pictures ;;
+        */src/gfx/* | */src/paint.rs | */src/ui.rs) want pictures panels settings ;;
+
+        */sys/tray.rs) want tray ;;
+        */sys/pictures.rs | */sys/apps.rs) want icons launcher screens ;;
+        */sys/menus.rs) want menus ;;
+        */sys/winkey.rs) want windows ;;
+        */sys/taskbar.rs) want taskbar edges ;;
+        */sys/about.rs | */sys/audio.rs | */sys/net.rs | */sys/stats.rs) want panels ;;
+
+        */app/popups.rs | */app/actions.rs) want panels menus launcher tray ;;
+        */src/app.rs | */app/events.rs | */src/screen.rs | */src/window.rs) want windows edges screens taskbar ;;
+        *) want all ;;
+    esac
+done < <(git diff --name-only "$since" HEAD)
+
+printf '%s\n' "${parts[@]:-}" | sort -u | paste -sd, - | sed 's/^,//'
