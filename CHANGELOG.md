@@ -4,6 +4,14 @@ What changed for the people who use oedess, version by version. [En français](d
 
 The dates are those of the work. What can be downloaded is on the [releases page](https://github.com/PandeoF1/oedess/releases).
 
+## 0.3.3 - 2026-12-27
+
+Firefox in glass.
+
+### New
+
+- **A glass theme for Firefox**: tabs, address bar, menus and new tab page, in the look of Îlots. One button in Settings, Extensions puts it on, and takes it off. What it cannot do is in [its notes](https://github.com/PandeoF1/oedess/blob/main/extras/firefox/README.md).
+
 ## 0.3.2 - 2026-12-27
 
 Alt+Tab where one looks for it, and a new face for the terminal.

@@ -61,8 +61,8 @@ use crate::sys::tray::Tray;
 use crate::sys::weather::{self, Forecast};
 use crate::sys::winkey::{self, PHANTOM, WinKey};
 use crate::sys::{
-    about, agenda, caption, clipboard, commands, config_dir, heat, helper, look, menus, net, outlook, pads, phone, pictures, prism, stats,
-    suite, taskbar, thermometer, wallpaper,
+    about, agenda, caption, clipboard, commands, config_dir, firefox, heat, helper, look, menus, net, outlook, pads, phone, pictures,
+    prism, stats, suite, taskbar, thermometer, wallpaper,
 };
 use crate::ui::{Id, Input, Node, Role, Ui};
 use crate::views::bar::BarView;
@@ -570,6 +570,7 @@ impl App {
         suite::speak(me.lang);
         prism::enable(me.cfg.plugins.prism);
         me.model.prism = prism::present();
+        me.model.firefox = firefox::present();
         me.load_pins();
         me.refresh();
         me.configure(true)?;
