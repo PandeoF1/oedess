@@ -31,6 +31,7 @@ use crate::views::desk::{DeskView, Layer};
 use crate::views::dock::DockView;
 use crate::views::menu::Space;
 use crate::views::settings::SettingsView;
+use crate::views::switcher::{self, Switcher};
 use crate::views::tasks::{self, TasksView};
 use crate::views::{Reveal, menu, panel, settings};
 
@@ -56,6 +57,8 @@ struct Args {
     wallpaper: Option<PathBuf>,
     /// A maximised window right below the bar.
     topped: bool,
+    /// Milliseconds since another player came on display.
+    swapped: Option<u64>,
     tab: Tab,
     config: Config,
     lang: Lang,
@@ -70,6 +73,7 @@ fn parse(args: &[String]) -> std::result::Result<Args, String> {
         pointer: None,
         wallpaper: None,
         topped: false,
+        swapped: None,
         tab: Tab::Appearance,
         config: Config::default(),
         lang: Lang::Fr,
@@ -99,6 +103,7 @@ fn parse(args: &[String]) -> std::result::Result<Args, String> {
             "--tint" => a.config.glass.tint = Some(number()?),
             "--dispersion" => a.config.glass.dispersion = Some(number()?),
             "--topped" => a.topped = v == "on",
+            "--swapped" => a.swapped = Some(number()? as u64),
             "--merged" => a.config.bar.merge_titles = v == "on",
             "--widgets" => a.config.widgets.enabled = v == "on",
             "--font" => a.config.font = v.clone(),
@@ -132,6 +137,13 @@ fn draw(a: &Args) -> Result<()> {
     let mut p = Painter::new(&a.config.font, 1.0)?;
     let mut model = demo(&mut p)?;
     model.bar.merged = a.config.bar.merge_titles;
+    if let Some(ms) = a.swapped {
+        let at = std::time::Instant::now() - std::time::Duration::from_millis(ms);
+        model.swap = Some(crate::model::Swap { at, from: Some(0), left: "Firefox".into() });
+        let pictures: Vec<_> = model.dock.iter().filter_map(|i| i.icon).collect();
+        let shown = model.playing.iter_mut().chain(&mut model.others);
+        shown.zip(pictures).for_each(|(p, icon)| p.cover = Some(icon));
+    }
     let (w, h) = ((a.size.0 * a.scale) as u32, (a.size.1 * a.scale) as u32);
     let theme = Theme::resolve(&a.config, &System { accent: Color::hex(0x3d8bff), ..Default::default() });
 
@@ -220,7 +232,13 @@ fn draw(a: &Args) -> Result<()> {
         let s = panel::size(kind, &model);
         let x = x.min(a.size.0 - s.0 + 2.0 * crate::views::MARGIN - 8.0);
         let r = Rect::new(x - crate::views::MARGIN, below - crate::views::MARGIN, s.0, s.1);
-        shot.settle(r, Input::default(), |ui| panel::draw(ui, &mut Reveal::done(), s, kind, &model))?;
+        let view = |ui: &mut Ui| panel::draw(ui, &mut Reveal::done(), s, kind, &model);
+        // Caught on its way.
+        if a.swapped.is_some() {
+            shot.surface(r, Input::default(), view).map(drop)?
+        } else {
+            shot.settle(r, Input::default(), view)?
+        }
         Ok(x)
     };
     match a.scene.as_str() {
@@ -258,6 +276,23 @@ fn draw(a: &Args) -> Result<()> {
             let r = Rect::new(x - crate::views::MARGIN, below - crate::views::MARGIN, s.0, s.1);
             let input = Input { pointer: Some((90.0, 150.0)), ..Default::default() };
             shot.settle(r, input, |ui| menu::draw(ui, &mut Reveal::done(), s, &entries, None))?;
+        }
+        "switcher" => {
+            let card = |(i, d): (usize, &DockItem)| switcher::Card {
+                hwnd: i as isize,
+                title: d.name.clone(),
+                icon: d.icon,
+                shape: 1.5,
+                minimized: i > 2,
+                leaving: i == 3,
+                cell: Rect::default(),
+            };
+            let mut list = Switcher { cards: model.dock.iter().skip(1).take(5).enumerate().map(card).collect(), at: 1, size: (0.0, 0.0) };
+            list.arrange((a.size.0 * 0.86, a.size.1 * 0.80));
+            let s = list.size;
+            let r = Rect::new((a.size.0 - s.0) * 0.5, (a.size.1 - s.1) * 0.5, s.0, s.1);
+            let input = Input { pointer: list.cards.first().map(|c| (c.cell.right() - 20.0, c.cell.y + 18.0)), ..Default::default() };
+            shot.settle(r, input, |ui| list.draw(ui, &mut Reveal::done()))?;
         }
         "tasks" => {
             let s = tasks::size();
@@ -646,6 +681,7 @@ fn demo(p: &mut Painter) -> Result<Model> {
             since: std::time::Instant::now(),
             volume: None,
         }],
+        swap: None,
         pulse: None,
         pulled: None,
         naming: None,

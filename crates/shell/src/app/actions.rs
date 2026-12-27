@@ -150,6 +150,10 @@ impl App {
                 return Ok(());
             }
             Action::SwitchTo(i) => return self.switch_to(i),
+            Action::CloseCard(h) => {
+                self.close_card(h);
+                return Ok(());
+            }
             Action::OtherToggle(source) => {
                 if let Some(p) = &self.player {
                     p.tell(Note::Do(source, MediaOp::Toggle));

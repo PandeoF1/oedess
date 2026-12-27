@@ -197,7 +197,10 @@ impl BarView<'_> {
             Module::Gpu if m.stats.card.is_none() => vec![],
             Module::Cpu | Module::Gpu => one(GLYPH + 5.0 + LEVEL_W + if self.heat(k, m).is_some() { HEAT_W } else { 0.0 }),
             Module::Media if self.center.contains(&k) => m.playing.as_ref().map_or(vec![], |p| {
-                let title = ui.d.measure(&p.track.title, BODY_MEDIUM, 220.0).ceil();
+                let mut wide = |p: &Playing| ui.d.measure(&p.track.title, BODY_MEDIUM, 220.0);
+                let title = wide(p);
+                let old = m.others.iter().find(|o| m.swap.as_ref().is_some_and(|s| s.left == o.track.source)).map_or(title, &mut wide);
+                let title = (old + (title - old) * super::player::swapped(ui, m)).ceil();
                 vec![Piece { what: What::Module(k), width: title + ISLAND + if m.others.is_empty() { 0.0 } else { DROP } }]
             }),
             Module::Media => m.playing.as_ref().map_or(vec![], |p| one(18.0 + 7.0 + ui.d.measure(&p.track.title, BODY, 150.0).ceil())),
@@ -241,9 +244,27 @@ impl BarView<'_> {
             range: None,
         });
         if let (What::Module(Module::Media), Some(p)) = (&what, m.playing.as_ref().filter(|_| self.center.contains(&Module::Media))) {
-            island(ui, r, p, m.pulse, touch);
+            // An exchange: each cover goes to where the other one was.
+            let k = super::player::swapped(ui, m);
+            let home = island(ui, r, p, m.pulse, touch, k);
             if let Some((d, other)) = drop {
-                other_player(ui, d, other);
+                let there = other_player(ui, d, other);
+                let left = m.swap.as_ref().is_some_and(|s| s.left == other.track.source);
+                token(
+                    ui,
+                    if left { home.toward(&there, k) } else { there },
+                    if left { 5.0 + (there.w * 0.5 - 5.0) * k } else { there.w * 0.5 },
+                    other,
+                );
+                let came = m.swap.as_ref().is_some_and(|s| s.from.is_some());
+                token(
+                    ui,
+                    if came { there.toward(&home, k) } else { home },
+                    if came { there.w * 0.5 + (5.0 - there.w * 0.5) * k } else { 5.0 },
+                    p,
+                );
+            } else {
+                token(ui, home, 5.0, p);
             }
             ui.focus_ring(key, r.inset_xy(0.0, 2.0), r.h * 0.5);
             return;
@@ -334,8 +355,17 @@ const ISLAND: f32 = 74.0;
 /// Room for the player next to it.
 const DROP: f32 = 34.0;
 
-/// Another player, in a drop of its own: a click exchanges them.
-fn other_player(ui: &mut Ui, r: Rect, p: &Playing) {
+/// The cover of a player, dimmed while it is silent.
+fn token(ui: &mut Ui, r: Rect, radius: f32, p: &Playing) {
+    let ink = Color::WHITE.alpha(if p.track.playing { 1.0 } else { 0.62 });
+    match p.cover {
+        Some(icon) => ui.d.icon(IconDraw { id: icon, rect: r, radius, glyph: 0.0, ink, opacity: ink.a }),
+        None => ui.d.glyph(Glyph::Music, r, ink),
+    }
+}
+
+/// Another player, in a drop of its own: a click exchanges them. Returns the place of its cover.
+fn other_player(ui: &mut Ui, r: Rect, p: &Playing) -> Rect {
     let d = r.w.min(r.h - 4.0);
     let (cx, cy) = r.center();
     let disc = Rect::new(cx - d * 0.5, cy - d * 0.5, d, d);
@@ -343,33 +373,22 @@ fn other_player(ui: &mut Ui, r: Rect, p: &Playing) {
     let label = format!("{}, {}", p.track.title, p.track.artist);
     let touch = ui.button(nid, r, &label, Action::ShowPlayer(p.track.source.clone()));
     ui.d.fill(disc, d * 0.5, Color::hex(0x050507));
-    let ink = Color::WHITE.alpha(if p.track.playing { 1.0 } else { 0.62 });
-    match p.cover {
-        Some(icon) => {
-            let c = disc.inset(4.0);
-            ui.d.icon(IconDraw { id: icon, rect: c, radius: c.w * 0.5, glyph: 0.0, ink, opacity: ink.a });
-        }
-        None => ui.d.glyph(Glyph::Music, disc.inset(6.0), ink),
-    }
     ui.wash(disc, d * 0.5, touch, Color::WHITE);
     ui.focus_ring(nid, disc, d * 0.5);
+    disc.inset(if p.cover.is_some() { 4.0 } else { 6.0 })
 }
 
-/// What is playing, in the middle of the bar: a black drop, whatever the wallpaper.
-fn island(ui: &mut Ui, r: Rect, p: &Playing, pulse: Option<[f32; 3]>, touch: Touch) {
+/// What is playing, in the middle of the bar: a black drop, whatever the wallpaper. Returns the place of its cover.
+fn island(ui: &mut Ui, r: Rect, p: &Playing, pulse: Option<[f32; 3]>, touch: Touch, k: f32) -> Rect {
     let r = r.inset_xy(0.0, 2.0);
     ui.d.fill(r, r.h * 0.5, Color::hex(0x050507));
     ui.wash(r, r.h * 0.5, touch, Color::WHITE);
     let ink = Color::WHITE.alpha(if p.track.playing { 1.0 } else { 0.62 });
     let s = r.h - 8.0;
     let c = Rect::new(r.x + 8.0, r.y + 4.0, s, s);
-    match p.cover {
-        Some(icon) => ui.d.icon(IconDraw { id: icon, rect: c, radius: 5.0, glyph: 0.0, ink, opacity: ink.a }),
-        None => ui.d.glyph(Glyph::Music, c, ink),
-    }
     let bars = Rect::new(r.right() - 31.0, r.y, 20.0, r.h);
     let line = Rect::new(c.right() + 8.0, r.y, bars.x - c.right() - 16.0, r.h);
-    ui.d.text(&p.track.title, BODY_MEDIUM, line, Align::Center, ink);
+    ui.d.text(&p.track.title, BODY_MEDIUM, line, Align::Center, ink.alpha(ink.a * k * k));
     // The latest sound in the middle, on its way to the sides.
     let accent = ui.t.accent.mix(Color::WHITE, 0.25);
     let heights = pulse.map_or([0.45, 0.8, 1.0, 0.6, 0.85], |[a, b, c]| [c * 0.8, b * 0.9, a, b * 0.9, c * 0.8]);
@@ -377,6 +396,7 @@ fn island(ui: &mut Ui, r: Rect, p: &Playing, pulse: Option<[f32; 3]>, touch: Tou
         let h = if p.track.playing { 3.0 + 11.0 * h.clamp(0.0, 1.0) } else { 3.0 };
         ui.d.fill(Rect::new(bars.x + i as f32 * 4.35, r.y + (r.h - h) * 0.5, 2.6, h), 1.3, accent.alpha(ink.a));
     }
+    c
 }
 
 /// The notification icon of an application: a click goes to the application, and so does a right click.

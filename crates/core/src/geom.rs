@@ -41,6 +41,12 @@ impl Rect {
         Self::new(self.x + dx, self.y + dy, self.w, self.h)
     }
 
+    /// Part of the way to another one.
+    pub fn toward(&self, o: &Rect, k: f32) -> Self {
+        let mix = |a: f32, b: f32| a + (b - a) * k;
+        Self { x: mix(self.x, o.x), y: mix(self.y, o.y), w: mix(self.w, o.w), h: mix(self.h, o.h) }
+    }
+
     pub fn scale(&self, s: f32) -> Self {
         Self::new(self.x * s, self.y * s, self.w * s, self.h * s)
     }

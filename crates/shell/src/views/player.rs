@@ -7,16 +7,38 @@ use oedess_core::text::S;
 use crate::gfx::atlas::{TextStyle, Weight};
 use crate::gfx::draw::{Align, IconDraw};
 use crate::gfx::glyphs::Glyph;
-use crate::model::{Action, MediaOp, Model, Playing};
+use crate::model::{Action, MediaOp, Model, Playing, Swap};
 use crate::ui::{BODY, CAPTION, Node, OnSlide, Range, Role, STRONG, Ui, id};
 
 /// The room it takes in its panel.
 pub fn height(m: &Model) -> f32 {
-    let others = if m.others.is_empty() { 0.0 } else { 18.0 + m.others.len().min(MOST) as f32 * OTHER };
-    match &m.playing {
-        Some(p) => COVER + if p.track.length >= 1.0 { 46.0 } else { 0.0 } + if p.volume.is_some() { 34.0 } else { 0.0 } + others,
-        None => COVER,
+    let Some(p) = &m.playing else { return COVER };
+    let (volume, others) = lines(p);
+    match m.others.len().min(MOST) {
+        // A row goes a little past its cover on every side, below as well.
+        n if n > 0 => others + 8.0 + n as f32 * OTHER - 2.0,
+        _ if p.volume.is_some() => volume + 18.0,
+        _ if p.track.length >= 1.0 => volume - 10.0,
+        _ => COVER,
     }
+}
+
+/// Where the volume is, then the others, from the top.
+fn lines(p: &Playing) -> (f32, f32) {
+    let volume = COVER + 14.0 + if p.track.length >= 1.0 { 40.0 } else { 0.0 };
+    (volume, volume + if p.volume.is_some() { 20.0 } else { -6.0 })
+}
+
+/// How far the exchange of two players has come, 1 when there is none. Asks for the next frame.
+pub fn swapped(ui: &mut Ui, m: &Model) -> f32 {
+    let k = m.swap.as_ref().filter(|_| !ui.still).map_or(1.0, Swap::progress);
+    ui.moving |= k < 1.0;
+    k
+}
+
+/// The cover of one of the others in the panel.
+fn small(a: Rect, i: usize) -> Rect {
+    Rect::new(a.x, a.y + 20.0 + i as f32 * OTHER, 32.0, 32.0)
 }
 
 /// Another player, below the one on display.
@@ -24,8 +46,9 @@ const OTHER: f32 = 46.0;
 const MOST: usize = 4;
 
 /// The players that are not on display. A click brings one of them there.
-fn others(ui: &mut Ui, a: Rect, m: &Model) {
+fn others(ui: &mut Ui, a: Rect, main: Rect, m: &Model, k: f32) {
     let t = ui.t;
+    let whole = ui.d.opacity;
     ui.d.hairline(Rect::new(a.x, a.y + 6.0, a.w, 0.0), t.hairline);
     for (i, p) in m.others.iter().take(MOST).enumerate() {
         let r = Rect::new(a.x - 6.0, a.y + 14.0 + i as f32 * OTHER, a.w + 12.0, OTHER - 2.0);
@@ -33,10 +56,14 @@ fn others(ui: &mut Ui, a: Rect, m: &Model) {
         let label = format!("{}, {}", p.track.title, p.track.artist);
         let touch = ui.button(nid, r, &label, Action::ShowPlayer(p.track.source.clone()));
         ui.wash(r, 11.0, touch, t.text);
-        cover(ui, Rect::new(r.x + 6.0, r.y + 6.0, 32.0, 32.0), 8.0, p);
+        // The one that was on display comes down from there.
+        let k = if m.swap.as_ref().is_some_and(|s| s.left == p.track.source) { k } else { 1.0 };
+        cover(ui, main.toward(&small(a, i), k), 12.0 - 4.0 * k, p);
+        ui.d.opacity = whole * k;
         let line = Rect::new(r.x + 48.0, r.y + 5.0, r.w - 96.0, 18.0);
         ui.d.text(&p.track.title, BODY, line, Align::Left, t.text);
         ui.d.text(&p.track.artist, CAPTION, line.translate(0.0, 17.0), Align::Left, t.text_dim);
+        ui.d.opacity = whole;
         ui.focus_ring(nid, r, 11.0);
         let toggle = if p.track.playing { Glyph::Pause } else { Glyph::Play };
         let b = Rect::new(r.right() - 40.0, r.y + 5.0, 34.0, 34.0);
@@ -80,20 +107,15 @@ pub fn draw(ui: &mut Ui, a: Rect, m: &Model) {
     let nid = id("cover");
     let label = ui.tr(S::OpenPlayer);
     let touch = ui.button(nid, cover, label, Action::Open(format!("shell:AppsFolder\\{}", p.track.source)));
-    match p.cover {
-        Some(icon) => ui.d.icon(IconDraw { id: icon, rect: cover, radius: 12.0, glyph: 0.0, ink: t.text, opacity: 1.0 }),
-        None => {
-            ui.d.fill(cover, 12.0, t.card);
-            ui.d.glyph(Glyph::Music, cover.inset(22.0), t.text);
-        }
-    }
-    ui.wash(cover, 12.0, touch, t.text);
-    ui.focus_ring(nid, cover, 12.0);
+    let k = swapped(ui, m);
+    let (whole, below) = (ui.d.opacity, Rect::new(a.x, a.y + lines(p).1, a.w, 0.0));
+    ui.d.opacity = whole * k;
 
     let x = cover.right() + 14.0;
     let w = a.right() - x;
-    ui.d.text(&p.track.title, STRONG, Rect::new(x, a.y, w, 20.0), Align::Left, t.text);
-    ui.d.text(&p.track.artist, BODY, Rect::new(x, a.y + 19.0, w, 18.0), Align::Left, t.text_dim);
+    let slide = (1.0 - k) * 14.0;
+    ui.d.text(&p.track.title, STRONG, Rect::new(x + slide, a.y, w - slide, 20.0), Align::Left, t.text);
+    ui.d.text(&p.track.artist, BODY, Rect::new(x + slide, a.y + 19.0, w - slide, 18.0), Align::Left, t.text_dim);
     ui.label(id("track"), Rect::new(x, a.y, w, 38.0), format!("{}, {}", p.track.title, p.track.artist));
     let toggle = if p.track.playing { Glyph::Pause } else { Glyph::Play };
     let buttons = [
@@ -107,19 +129,24 @@ pub fn draw(ui: &mut Ui, a: Rect, m: &Model) {
         ui.icon_button(id(("player", i)), b, g, 19.0, label, Action::Media(op));
     }
 
-    let mut y = a.y + COVER + 14.0;
+    let y = a.y + COVER + 14.0;
     // Radios and live streams have no end.
     if p.track.length >= 1.0 {
         progress(ui, Rect::new(a.x, y, a.w, 14.0), p);
         let times = Rect::new(a.x, y + 15.0, a.w, 15.0);
         ui.d.text(&clock(p.now()), CAPTION, times, Align::Left, t.text_dim);
         ui.d.text(&clock(p.track.length), CAPTION, times, Align::Right, t.text_dim);
-        y += 40.0;
     }
-    volume(ui, Rect::new(a.x, y, a.w, 18.0), p);
+    volume(ui, Rect::new(a.x, a.y + lines(p).0, a.w, 18.0), p);
+    ui.d.opacity = whole;
     if !m.others.is_empty() {
-        others(ui, Rect::new(a.x, y + if p.volume.is_some() { 20.0 } else { -6.0 }, a.w, 0.0), m);
+        others(ui, below, cover, m, k);
     }
+    // Last, for it may be on its way up from among the others.
+    let from = m.swap.as_ref().and_then(|s| s.from).map_or(cover, |i| small(below, i.min(MOST - 1)));
+    self::cover(ui, from.toward(&cover, k), 8.0 + 4.0 * k, p);
+    ui.wash(cover, 12.0, touch, t.text);
+    ui.focus_ring(nid, cover, 12.0);
 }
 
 /// The volume of the player alone: the rest of the computer keeps its own.
@@ -149,8 +176,14 @@ pub fn card(ui: &mut Ui, r: Rect, radius: f32, m: &Model) {
     let nid = id("cover");
     let label = ui.tr(S::OpenPlayer);
     let touch = playing.map(|p| ui.button(nid, cover, label, Action::Open(format!("shell:AppsFolder\\{}", p.track.source))));
+    let k = swapped(ui, m);
+    let corner = Rect::new(c.right() - 34.0, c.y + 6.0, 34.0, 34.0);
+    let from = m.swap.as_ref().and_then(|s| s.from).map_or(cover, |_| corner);
     match playing.and_then(|p| p.cover) {
-        Some(icon) => ui.d.icon(IconDraw { id: icon, rect: cover, radius: 14.0, glyph: 0.0, ink: t.text, opacity: 1.0 }),
+        Some(icon) => {
+            let radius = if from == cover { 14.0 } else { 17.0 - 3.0 * k };
+            ui.d.icon(IconDraw { id: icon, rect: from.toward(&cover, k), radius, glyph: 0.0, ink: t.text, opacity: 1.0 })
+        }
         None => {
             ui.d.fill(cover, 14.0, t.track);
             ui.d.glyph(Glyph::Music, cover.inset(cover.w * 0.3), t.text_dim);
@@ -172,18 +205,21 @@ pub fn card(ui: &mut Ui, r: Rect, radius: f32, m: &Model) {
     // What plays elsewhere waits in the corner. A click swaps them.
     let mut w = c.w;
     if let Some(o) = m.others.first() {
-        let side = 34.0;
-        let r = Rect::new(c.right() - side, c.y + 6.0, side, side);
+        let (side, r) = (corner.w, corner);
         let nid = id("other-cover");
         let label = format!("{}, {}", o.track.title, o.track.artist);
         let touch = ui.button(nid, r, &label, Action::ShowPlayer(o.track.source.clone()));
-        self::cover(ui, r, side * 0.5, o);
+        let left = m.swap.as_ref().is_some_and(|s| s.left == o.track.source);
+        self::cover(ui, if left { cover.toward(&r, k) } else { r }, if left { 14.0 + 3.0 * k } else { side * 0.5 }, o);
         ui.wash(r, side * 0.5, touch, t.text);
         ui.focus_ring(nid, r, side * 0.5);
         w -= side + 8.0;
     }
+    let whole = ui.d.opacity;
+    ui.d.opacity *= k;
     ui.d.text(&p.track.title, TextStyle::new(15.0, Weight::Semibold), Rect::new(c.x, c.y + 4.0, w, 22.0), Align::Left, t.text);
     ui.d.text(&p.track.artist, BODY, Rect::new(c.x, c.y + 26.0, w, 18.0), Align::Left, t.text_dim);
+    ui.d.opacity = whole;
     ui.label(id("track"), Rect::new(c.x, c.y, w, 46.0), format!("{}, {}", p.track.title, p.track.artist));
     if p.track.length >= 1.0 {
         progress(ui, Rect::new(c.x, c.y + 48.0, c.w, 14.0), p);

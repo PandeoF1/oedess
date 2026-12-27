@@ -40,6 +40,8 @@ static OWNER: AtomicIsize = AtomicIsize::new(0);
 /// Alt+Tab is ours, and is going on.
 static SWITCH: AtomicBool = AtomicBool::new(false);
 static TURNING: AtomicBool = AtomicBool::new(false);
+/// Delete is still down: the keyboard repeats itself, and each time would be another window.
+static CLOSING: AtomicBool = AtomicBool::new(false);
 /// When the oldest unanswered `WM_SWITCH` was sent, 0 when there is none.
 static ASKED: AtomicU32 = AtomicU32::new(0);
 
@@ -55,12 +57,14 @@ pub enum Turn {
     Down,
     Cancel,
     Done,
+    /// Closes the window that is chosen.
+    Close,
 }
 
 impl Turn {
     pub fn from(n: usize) -> Option<Self> {
         use Turn::*;
-        [Next, Previous, Left, Right, Up, Down, Cancel, Done].get(n).copied()
+        [Next, Previous, Left, Right, Up, Down, Cancel, Done, Close].get(n).copied()
     }
 }
 
@@ -141,6 +145,8 @@ fn turn(on: bool, key: VIRTUAL_KEY, down: bool, [alt, ctrl, shift, win]: [bool; 
         (_, VK_DOWN, true) => Some(Some(Turn::Down)),
         (_, VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN, false) => Some(None),
         (_, VK_ESCAPE, true) => Some(Some(Turn::Cancel)),
+        (_, VK_DELETE, true) => Some(Some(Turn::Close)),
+        (_, VK_DELETE, false) => Some(None),
         (_, VK_LMENU | VK_RMENU | VK_MENU, false) => Some(Some(Turn::Done)),
         _ => None,
     }
@@ -159,6 +165,9 @@ unsafe fn switching(key: VIRTUAL_KEY, down: bool, now: u32, held: impl Fn(VIRTUA
         // Nobody answers. Windows has a list of its own.
         TURNING.store(false, Relaxed);
         return false;
+    }
+    if key == VK_DELETE && CLOSING.swap(down, Relaxed) && down {
+        return true;
     }
     let Some(t) = t else { return true };
     if asked == 0 {
@@ -282,8 +291,9 @@ mod tests {
         assert_eq!(turn(true, VK_TAB, false, alt), Some(None));
         assert_eq!(turn(true, VK_ESCAPE, true, alt), Some(Some(Turn::Cancel)));
         assert_eq!(turn(true, VK_LMENU, false, alt), Some(Some(Turn::Done)));
+        assert_eq!((turn(true, VK_DELETE, true, alt), turn(false, VK_DELETE, true, alt)), (Some(Some(Turn::Close)), None));
         assert_eq!(turn(true, VK_A, true, alt), None);
-        assert!((0..8).all(|n| Turn::from(n).unwrap() as usize == n) && Turn::from(8).is_none());
+        assert!((0..9).all(|n| Turn::from(n).unwrap() as usize == n) && Turn::from(9).is_none());
     }
 
     #[test]

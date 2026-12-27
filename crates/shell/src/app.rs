@@ -1562,6 +1562,8 @@ impl App {
     fn track_came(&mut self) -> Result<()> {
         let news: Vec<_> = self.player.iter().flat_map(|p| p.news.try_iter()).collect();
         for n in news {
+            let name = |p: &Playing| p.track.source.clone();
+            let (left, waiting) = (self.model.playing.as_ref().map(name), self.model.others.iter().map(name).collect::<Vec<_>>());
             let mut old: Vec<Playing> = self.model.playing.take().into_iter().chain(self.model.others.drain(..)).collect();
             for (track, cover) in n {
                 let before = old.iter_mut().find(|p| p.track.source == track.source);
@@ -1581,6 +1583,11 @@ impl App {
             old.into_iter().filter_map(|p| p.cover).for_each(|id| self.p.icons.remove(id));
             if !self.model.others.is_empty() {
                 self.model.playing = Some(self.model.others.remove(0));
+            }
+            if let (Some(left), Some(now)) = (left, self.model.playing.as_ref().map(name))
+                && left != now
+            {
+                self.model.swap = Some(Swap { at: Instant::now(), from: waiting.iter().position(|s| *s == now), left });
             }
         }
         self.find_voice();

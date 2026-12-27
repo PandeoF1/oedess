@@ -1,6 +1,7 @@
 //! Alt+Tab: every open window, as it is right now. The pictures are not ours: Windows draws them over the glass, for free.
 
 use oedess_core::geom::Rect;
+use oedess_core::text::S;
 
 use super::dock::draw_icon;
 use super::{MARGIN, Reveal};
@@ -23,6 +24,8 @@ pub struct Card {
     pub shape: f32,
     /// Windows has no picture of a minimised window.
     pub minimized: bool,
+    /// Asked to close, and not gone yet.
+    pub leaving: bool,
     pub cell: Rect,
 }
 
@@ -77,6 +80,15 @@ impl Switcher {
         }
     }
 
+    /// Forgets the cards that `gone` names. What was chosen stays so, or gives way to the next one.
+    pub fn forget(&mut self, gone: impl Fn(&Card) -> bool) -> bool {
+        let before = self.cards.iter().take(self.at).filter(|c| gone(c)).count();
+        let all = self.cards.len();
+        self.cards.retain(|c| !gone(c));
+        self.at = (self.at - before).min(self.cards.len().saturating_sub(1));
+        self.cards.len() != all
+    }
+
     pub fn step(&mut self, by: isize) {
         let n = self.cards.len().max(1) as isize;
         self.at = (self.at as isize + by).rem_euclid(n) as usize;
@@ -98,6 +110,11 @@ impl Switcher {
         reveal.pane(ui, pane);
         let t = ui.t;
         for (i, c) in self.cards.iter().enumerate() {
+            let r = c.cell.inset(EDGE);
+            // Before the card: of two things under the pointer, the first one is clicked.
+            let cross = Rect::new(r.right() - 21.0, r.y - 2.0, 22.0, 22.0);
+            let label = ui.tr(S::Close);
+            let shut = ui.button(id(("shut", c.hwnd)), cross, label, Action::CloseCard(c.hwnd));
             let nid = id(("window", c.hwnd));
             let touch = ui.button(nid, c.cell, &c.title, Action::SwitchTo(i));
             let on = i == self.at;
@@ -107,13 +124,14 @@ impl Switcher {
             } else {
                 ui.wash(c.cell, 14.0, touch, t.text);
             }
-            let r = c.cell.inset(EDGE);
+            let whole = ui.d.opacity;
+            ui.d.opacity *= if c.leaving { 0.4 } else { 1.0 };
             draw_icon(ui, c.icon, Glyph::App, Rect::new(r.x + 1.0, r.y - 1.0, 20.0, 20.0));
             let style = if on { BODY_MEDIUM } else { BODY };
             ui.d.text(
                 &c.title,
                 style,
-                Rect::new(r.x + 28.0, r.y - 1.0, r.w - 30.0, 20.0),
+                Rect::new(r.x + 28.0, r.y - 1.0, r.w - 54.0, 20.0),
                 Align::Left,
                 if on { t.text } else { t.text_dim },
             );
@@ -124,6 +142,10 @@ impl Switcher {
                 let (x, y) = p.center();
                 draw_icon(ui, c.icon, Glyph::App, Rect::new(x - side * 0.5, y - side * 0.5, side, side));
             }
+            ui.wash(cross, 11.0, shut, t.text);
+            let ink = if shut.hover > 0.0 || on { t.text } else { t.text_dim };
+            ui.d.glyph(Glyph::Close, cross.inset(4.5), ink.alpha(ink.a * if on { 1.0 } else { touch.hover.max(shut.hover) }));
+            ui.d.opacity = whole;
         }
     }
 }
@@ -133,7 +155,15 @@ mod tests {
     use super::*;
 
     fn of(n: usize) -> Switcher {
-        let card = |i| Card { hwnd: i as isize, title: String::new(), icon: None, shape: 1.6, minimized: false, cell: Rect::default() };
+        let card = |i| Card {
+            hwnd: i as isize,
+            title: String::new(),
+            icon: None,
+            shape: 1.6,
+            minimized: false,
+            leaving: false,
+            cell: Rect::default(),
+        };
         Switcher { cards: (0..n).map(card).collect(), ..Default::default() }
     }
 
@@ -151,6 +181,17 @@ mod tests {
                 assert!(s.cards[i + 1..].iter().all(apart));
             }
         }
+    }
+
+    #[test]
+    fn a_window_that_closes_leaves_the_choice_alone() {
+        let mut s = of(5);
+        s.at = 3;
+        assert!(s.forget(|c| c.hwnd == 1) && s.cards[s.at].hwnd == 3);
+        assert!(s.forget(|c| c.hwnd == 3) && s.cards[s.at].hwnd == 4);
+        assert!(s.forget(|c| c.hwnd == 4) && s.cards[s.at].hwnd == 2);
+        assert!(!s.forget(|c| c.hwnd == 9));
+        assert!(s.forget(|_| true) && s.at == 0);
     }
 
     #[test]

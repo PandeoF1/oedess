@@ -51,6 +51,8 @@ pub enum Action {
     ShowPlayer(String),
     /// Picks a window in the list of Alt+Tab.
     SwitchTo(usize),
+    /// Closes a window from the list of Alt+Tab.
+    CloseCard(isize),
     /// Where to go in the track, 0..=1.
     Seek(f32),
     /// A click on a file of the desktop. The second one in a row opens it.
@@ -602,6 +604,24 @@ impl Playing {
     }
 }
 
+/// Another player has come on display.
+pub struct Swap {
+    pub at: std::time::Instant,
+    /// Where it was among the others, if it was there.
+    pub from: Option<usize>,
+    /// The one that has left its place, by `Track::source`.
+    pub left: String,
+}
+
+impl Swap {
+    const TIME: f32 = 0.42;
+
+    /// From 0, everything where it was, to 1, everything in its place.
+    pub fn progress(&self) -> f32 {
+        1.0 - (1.0 - (self.at.elapsed().as_secs_f32() / Self::TIME).min(1.0)).powi(3)
+    }
+}
+
 pub struct Weather {
     pub city: String,
     pub now: f32,
@@ -687,6 +707,7 @@ pub struct Model {
     pub playing: Option<Playing>,
     /// The other players, those one can hear first.
     pub others: Vec<Playing>,
+    pub swap: Option<Swap>,
     pub weather: Option<Weather>,
     pub weather_failed: bool,
     /// Hours and minutes.

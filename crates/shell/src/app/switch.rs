@@ -52,11 +52,13 @@ pub struct Switching {
     show_at: Option<Instant>,
     /// Alt is up. Windows is about to let us change the window in front, or this is when we do without its blessing.
     let_go: Option<Instant>,
+    /// Some windows were asked to close: when to see whether they have, and when to stop looking.
+    look: Option<(Instant, Instant)>,
 }
 
 impl Switching {
     pub fn next(&self) -> Option<Instant> {
-        self.show_at.into_iter().chain(self.let_go).min()
+        self.show_at.into_iter().chain(self.let_go).chain(self.look.map(|l| l.0)).min()
     }
 }
 
@@ -104,6 +106,11 @@ impl App {
                 self.switching = None;
                 self.close_popup(true);
             }
+            Turn::Close => {
+                if let Some(h) = s.cards.get(s.at).map(|c| c.hwnd) {
+                    self.close_card(h);
+                }
+            }
             Turn::Done => {
                 if let Some(s) = &mut self.switching {
                     s.let_go = Some(Instant::now() + Duration::from_millis(60));
@@ -126,7 +133,7 @@ impl App {
                 let minimized = unsafe { IsIconic(h) }.as_bool();
                 let shape = if minimized { 1.5 } else { shape(visible_rect(h)) };
                 let icon = self.icons.get(&w.key).copied().flatten();
-                Card { hwnd: w.hwnd, title: apps::title(w.hwnd), icon, shape, minimized, cell: Rect::default() }
+                Card { hwnd: w.hwnd, title: apps::title(w.hwnd), icon, shape, minimized, leaving: false, cell: Rect::default() }
             })
             .collect();
         // They come in the order they were last used, those that were put away after the others.
@@ -134,7 +141,8 @@ impl App {
         let front = unsafe { GetForegroundWindow() }.0 as isize;
         let at = if cards.first().is_some_and(|c| c.hwnd == front) && cards.len() > 1 { 1 } else { 0 };
         let now = Instant::now();
-        self.switching = Some(Switching { list: Switcher { cards, at, size: (0.0, 0.0) }, show_at: Some(now + PATIENCE), let_go: None });
+        self.switching =
+            Some(Switching { list: Switcher { cards, at, size: (0.0, 0.0) }, show_at: Some(now + PATIENCE), let_go: None, look: None });
     }
 
     /// What has come due while the user was choosing.
@@ -144,6 +152,11 @@ impl App {
         if due(s.let_go) {
             return self.finish_switch();
         }
+        if let Some((_, end)) = s.look.filter(|l| due(Some(l.0))) {
+            s.look = (now < end).then_some((now + Duration::from_millis(60), end));
+            self.closed_cards(now >= end)?;
+        }
+        let Some(s) = &mut self.switching else { return Ok(()) };
         if due(s.show_at) {
             s.show_at = None;
             if s.list.cards.is_empty() {
@@ -154,21 +167,65 @@ impl App {
             let (w, h) = self.screens[self.at].size();
             list.arrange((w * 0.86, h * 0.80));
             self.open(Action::SwitchTo(0), Content::Switch(list, Vec::new()), Anchor::Middle)?;
-            if let Some(Popup { surface, content: Content::Switch(list, thumbs), .. }) = &mut self.popup {
-                let k = surface.scale;
-                *thumbs = list
-                    .cards
-                    .iter()
-                    .filter(|c| !c.minimized)
-                    .filter_map(|c| {
-                        let p = c.picture();
-                        let at = |v: f32| (v * k).round() as i32;
-                        let r = RECT { left: at(p.x), top: at(p.y), right: at(p.right()), bottom: at(p.bottom()) };
-                        Thumb::new(surface.hwnd, HWND(c.hwnd as _), r)
-                    })
-                    .collect();
-            }
+            self.take_pictures();
         }
+        Ok(())
+    }
+
+    fn take_pictures(&mut self) {
+        let Some(Popup { surface, content: Content::Switch(list, thumbs), .. }) = &mut self.popup else { return };
+        let k = surface.scale;
+        let of = |c: &Card| {
+            let p = c.picture();
+            let at = |v: f32| (v * k).round() as i32;
+            let r = RECT { left: at(p.x), top: at(p.y), right: at(p.right()), bottom: at(p.bottom()) };
+            Thumb::new(surface.hwnd, HWND(c.hwnd as _), r)
+        };
+        *thumbs = list.cards.iter().filter(|c| !c.minimized).filter_map(of).collect();
+    }
+
+    /// Asks a window of the list to close. It may have something to say first: its card stays until it is gone.
+    pub(super) fn close_card(&mut self, h: isize) {
+        let Some(c) = self.switcher().and_then(|s| s.cards.iter_mut().find(|c| c.hwnd == h)) else { return };
+        if std::mem::replace(&mut c.leaving, true) {
+            return;
+        }
+        apps::close(h);
+        let now = Instant::now();
+        if let Some(s) = &mut self.switching {
+            s.look = Some((now + Duration::from_millis(40), now + Duration::from_secs(3)));
+        }
+    }
+
+    /// Takes away the cards of the windows that have closed. `late`: those still there are not going to.
+    fn closed_cards(&mut self, late: bool) -> Result<()> {
+        let Some(s) = self.switcher() else { return Ok(()) };
+        let gone = |c: &Card| {
+            let h = HWND(c.hwnd as _);
+            c.leaving && !unsafe { IsWindow(Some(h)).as_bool() && IsWindowVisible(h).as_bool() }
+        };
+        let changed = s.forget(gone);
+        if late {
+            s.cards.iter_mut().for_each(|c| c.leaving = false);
+        }
+        let (empty, busy) = (s.cards.is_empty(), s.cards.iter().any(|c| c.leaving));
+        if let Some(s) = self.switching.as_mut().filter(|_| !busy) {
+            s.look = None;
+        }
+        if empty {
+            self.switching = None;
+            self.close_popup(true);
+            return Ok(());
+        }
+        let Some(p) = self.popup.as_mut().filter(|_| changed) else { return Ok(()) };
+        let Content::Switch(list, _) = &mut p.content else { return Ok(()) };
+        let s = &self.screens[p.screen];
+        let (w, h) = s.size();
+        list.arrange((w * 0.86, h * 0.80));
+        let at = [(w - list.size.0) * 0.5, (h - list.size.1) * 0.5];
+        p.surface.place([s.at.rect.left + s.px(at[0]), s.at.rect.top + s.px(at[1]), s.px(list.size.0), s.px(list.size.1)])?;
+        p.surface.dirty = true;
+        self.take_pictures();
         Ok(())
     }
 
