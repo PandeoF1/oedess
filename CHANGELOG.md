@@ -4,6 +4,14 @@ What changed for the people who use oedess, version by version. [En français](d
 
 The dates are those of the work. What can be downloaded is on the [releases page](https://github.com/PandeoF1/oedess/releases).
 
+## 0.3.0 - 2026-12-27
+
+Your work calendar, by itself.
+
+### New
+
+- **Outlook and Teams in the calendar**: sign in to Microsoft from the settings, in your browser. Meetings are read every 15 minutes, and a click joins the one in Teams.
+
 ## 0.2.0 - 2026-12-27
 
 A desktop of its own, windows made of glass, and glass that bends what is really behind it.

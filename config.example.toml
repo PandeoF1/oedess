@@ -69,6 +69,7 @@ icons = "windows"           # windows | own (ours, wherever you put them) | none
 
 [calendar]
 address = ""                # private iCal address of your calendar, such as the secret one of Google Calendar
+# Outlook and Teams: sign in from the settings. Nothing about it is written in this file.
 
 [weather]
 city = ""                   # asked to open-meteo.com; nothing leaves this computer while it is empty

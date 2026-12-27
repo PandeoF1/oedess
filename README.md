@@ -99,7 +99,7 @@ In full screen, bar and dock are gone entirely. The Windows key brings them back
 
 ## Privacy
 
-Nothing is sent anywhere, with two exceptions that you turn on: the weather asks [open-meteo.com](https://open-meteo.com) about the city you wrote, and the calendar reads the private iCal address you gave. No account, no telemetry.
+Nothing is sent anywhere, with three exceptions that you turn on: the weather asks [open-meteo.com](https://open-meteo.com) about the city you wrote, the calendar reads the private iCal address you gave, and it asks Microsoft for your meetings once you have signed in. The password is typed in your browser; Windows keeps the key to the calendar encrypted, outside the settings, and signing out deletes it. No account of ours, no telemetry.
 
 ## Limits
 

@@ -14,6 +14,8 @@ pub struct Event {
     pub at: Option<u32>,
     /// Minutes.
     pub length: u32,
+    /// The page of the meeting, or of the event. Empty: there is none.
+    pub link: String,
     rule: Option<Rule>,
     /// Days this one does not happen after all.
     except: Vec<Date>,
@@ -129,7 +131,8 @@ impl Raw {
             (None, Some(l)) => l,
             _ => whole,
         };
-        let e = Event { title: self.title, place: self.place, start, at, length: length.max(whole), rule: self.rule, except: self.except };
+        let once = Event::once(&self.title, &self.place, (start, at), length.max(whole), "");
+        let e = Event { rule: self.rule, except: self.except, ..once };
         // A cancelled one still frees the day it was taken from.
         if self.cancelled && self.original.is_none() {
             return None;
@@ -239,6 +242,12 @@ fn month_length(d: Date) -> u32 {
 }
 
 impl Event {
+    /// One that does not come back.
+    pub fn once(title: &str, place: &str, (start, at): (Date, Option<u32>), length: u32, link: &str) -> Self {
+        let (title, place, link) = (title.into(), place.into(), link.into());
+        Self { title, place, start, at, length, link, rule: None, except: Vec::new() }
+    }
+
     /// Whether one of the series starts on `day`, all else aside.
     fn matches(&self, r: &Rule, day: Date) -> bool {
         let (from, to) = (self.start, day);
@@ -298,8 +307,8 @@ impl Event {
 }
 
 /// What happens on `day`, the whole-day ones first.
-pub fn on(events: &[Event], day: Date) -> Vec<&Event> {
-    let mut all: Vec<&Event> = events.iter().filter(|e| e.on(day)).collect();
+pub fn on<'a>(events: impl IntoIterator<Item = &'a Event>, day: Date) -> Vec<&'a Event> {
+    let mut all: Vec<&Event> = events.into_iter().filter(|e| e.on(day)).collect();
     all.sort_by_key(|e| e.at.map_or(-1, |a| if e.starts(day) { a as i64 } else { -1 }));
     all
 }

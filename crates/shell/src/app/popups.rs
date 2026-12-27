@@ -78,6 +78,11 @@ impl App {
         if matches!(content, Content::Panel(PanelKind::Launcher)) {
             surface.input.focus = Some(launcher::query());
         }
+        // A meeting that was just moved: not at every glance either.
+        let old = self.outlook_read.is_none_or(|t| t.elapsed() > Duration::from_secs(2 * 60));
+        if matches!(content, Content::Panel(PanelKind::Calendar)) && self.model.outlook.on && self.outlook.is_none() && old {
+            self.outlook_at = Some(Instant::now());
+        }
         self.popup = Some(Popup { surface, screen, content, reveal, source });
         self.covered();
         // First frame before showing the window: it must not flash empty.
