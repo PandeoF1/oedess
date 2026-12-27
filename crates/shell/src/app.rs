@@ -20,6 +20,7 @@ use oedess_core::config::{self, City, Config, DeskIcons, Edge, GlassMode, Module
 use oedess_core::field::{Field, Go};
 use oedess_core::geom::Rect;
 use oedess_core::ics;
+use oedess_core::recent;
 use oedess_core::search;
 use oedess_core::style::{BarShape, System, Theme};
 use oedess_core::text::{Lang, S};
@@ -294,6 +295,9 @@ pub struct App {
     tray_click: Option<Instant>,
     /// Windows that have come to the front, the last one first.
     recent: Vec<isize>,
+    /// The programs used last, the latest first, and when to write that down.
+    recents: Vec<recent::Recent>,
+    recents_at: Option<Instant>,
     /// When we last asked for the title bar of a window, and how many times in a row it did not last.
     captions: HashMap<isize, (Instant, u8)>,
     save_at: Option<Instant>,
@@ -494,6 +498,8 @@ impl App {
             tray_click: None,
             captions: HashMap::new(),
             recent: Vec::new(),
+            recents: std::fs::read_to_string(popups::recents_file()).map(|t| recent::read(&t)).unwrap_or_default(),
+            recents_at: None,
             save_at: None,
             trim_at: Some(now + Duration::from_secs(3)),
             quit: false,
@@ -609,6 +615,7 @@ impl App {
             }
             self.timers()?;
             if self.quit {
+                self.save_recents();
                 break;
             }
             if self.frame()? {
@@ -644,6 +651,7 @@ impl App {
             beat,
             self.shot_until,
             self.save_at,
+            self.recents_at,
             self.trim_at,
             self.strips_at,
             self.switching.as_ref().and_then(Switching::next),
@@ -783,6 +791,9 @@ impl App {
             } else if self.strips_until.is_some_and(|t| t > now) {
                 self.strips_at = Some(now + Duration::from_secs(3));
             }
+        }
+        if due(self.recents_at) {
+            self.save_recents();
         }
         if due(self.save_at) {
             self.save_at = None;
@@ -1307,6 +1318,9 @@ impl App {
             prism::enable(self.cfg.plugins.prism);
             self.windows.forget();
         }
+        if !self.cfg.launcher.recent {
+            self.forget_recents();
+        }
         self.model.disable = self.cfg.displays.disable;
         self.clock_at = Instant::now();
         self.refresh();
@@ -1659,6 +1673,7 @@ impl App {
             self.front = fg;
         }
         let front = self.wins.iter().find(|w| w.hwnd == self.front).map(|w| w.key.clone());
+        self.in_front(front.as_deref());
 
         // The icon of a program that runs others says nothing. It may take its window a moment to have one.
         let wins = &self.wins;

@@ -17,6 +17,7 @@ Un bureau à soi, des fenêtres en verre, et un verre qui déforme vraiment ce q
 - **Deux styles** : `cristal`, un verre clair aux bords épais, et `aurore`, irisé, avec une lumière qui suit la souris.
 - **Musique** dans la barre des menus. Quand plusieurs lecteurs tournent, un clic les échange, et la barre d'espace lance ou met en pause.
 - **Carte graphique, manettes et températures** dans la barre des menus. Avec un processeur Intel et le pilote PawnIO, oedess lit lui-même la température du processeur.
+- **Favoris et applications récentes** sur la première page du lanceur. Une étoile sur chaque application l’y garde, et dès qu’on écrit il ne reste que les résultats.
 - **Téléphone** dans la barre des menus tant qu’il est branché : sa batterie, sa place libre, ses fichiers et ses photos.
 - **Calendrier** : les jours s'ouvrent dans Google Agenda, et une adresse iCal privée amène les événements dans le panneau.
 - **Garder au premier plan** d'un clic droit sur n'importe quelle barre de titre.

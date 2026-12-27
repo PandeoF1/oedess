@@ -24,6 +24,8 @@ pub enum Action {
     Launch(String),
     ShowInFolder(String),
     Pin(String, bool),
+    /// Puts a program among the favorites, or takes it back.
+    Favorite(String),
     CloseApp(String),
     FocusWindow(isize),
     OpenTrash,
@@ -563,6 +565,8 @@ pub struct Agenda {
 pub struct Program {
     pub name: String,
     pub target: String,
+    /// What its windows go by.
+    pub key: String,
     /// `name`, ready to be searched.
     pub folded: String,
 }
@@ -576,6 +580,9 @@ pub struct Launcher {
     pub programs: Vec<Program>,
     /// Indices into `programs` that answer the query, best first.
     pub found: Vec<usize>,
+    /// The first page, while nothing is written: also indices.
+    pub favorites: Vec<usize>,
+    pub recent: Vec<usize>,
     pub loaded: bool,
     /// Pictures of the programs on display, by target.
     pub icons: std::collections::HashMap<String, IconId>,

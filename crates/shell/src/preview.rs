@@ -179,6 +179,9 @@ fn draw(a: &Args) -> Result<()> {
         solid: a.config.glass.mode == GlassMode::Solid,
     };
 
+    if a.scene == "found" {
+        (model.launcher.query, model.launcher.found) = ("no".into(), vec![1, 2, 9]);
+    }
     if a.scene == "locked" {
         model.bar.phones.iter_mut().for_each(|p| (p.room, p.battery) = (None, Some(12)));
         model.bar.phone_link = false;
@@ -274,11 +277,13 @@ fn draw(a: &Args) -> Result<()> {
                 popup(&mut shot, kind, anchor(&Action::Panel(kind)))?;
             }
         }
-        s @ ("launcher" | "about") => {
+        s @ ("launcher" | "found" | "about") => {
             let kind = if s == "about" { PanelKind::About } else { PanelKind::Launcher };
+            // Over the first favorite, whose star shows.
+            let input = Input { pointer: (s == "launcher").then_some((100.0, 150.0)), ..Default::default() };
             let s = panel::size(kind, &model);
             let r = Rect::new((a.size.0 - s.0) * 0.5, (a.size.1 - s.1) * 0.42, s.0, s.1);
-            shot.settle(r, Input::default(), |ui| panel::draw(ui, &mut Reveal::done(), s, kind, &model))?;
+            shot.settle(r, input, |ui| panel::draw(ui, &mut Reveal::done(), s, kind, &model))?;
         }
         "menu" | "window" => {
             let kind = if a.scene == "menu" { MenuKind::Edit } else { MenuKind::Window };
@@ -707,8 +712,11 @@ fn demo(p: &mut Painter, lang: Lang) -> Result<Model> {
         "Translator",
         "Meetings",
     ];
-    let programs: Vec<Program> =
-        names.map(say).iter().map(|n| Program { name: (*n).into(), target: (*n).into(), folded: n.to_lowercase() }).collect();
+    let programs: Vec<Program> = names
+        .map(say)
+        .iter()
+        .map(|n| Program { name: (*n).into(), target: (*n).into(), key: String::new(), folded: n.to_lowercase() })
+        .collect();
     let tray =
         [(3, "Messages, 3 unread", true), (4, "Music", true), (6, "G502 X – 67%", true), (0, "Explorer", false), (5, "System", false)];
     let tray = tray.map(|(i, tip, shown)| TrayIcon {
@@ -819,7 +827,15 @@ fn demo(p: &mut Painter, lang: Lang) -> Result<Model> {
                 |m| m,
             ),
         },
-        launcher: Launcher { found: (0..programs.len()).collect(), programs, icons: program_icons, loaded: true, ..Default::default() },
+        launcher: Launcher {
+            found: (0..programs.len()).collect(),
+            favorites: vec![2, 5, 9, 12],
+            recent: vec![1, 14, 4, 17, 8, 0, 11, 3, 15],
+            programs,
+            icons: program_icons,
+            loaded: true,
+            ..Default::default()
+        },
         about: About {
             computer: "OEDESS".into(),
             windows: say("Windows 11 Pro 25H2").into(),

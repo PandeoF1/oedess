@@ -18,6 +18,7 @@ pub mod pads;
 pub mod path;
 pub mod phone;
 pub mod prism;
+pub mod recent;
 pub mod search;
 pub mod smbios;
 pub mod style;

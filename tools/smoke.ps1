@@ -334,7 +334,10 @@ if (Want 'launcher') {
     if ($e) { $x, $y = Middle $e; Click $x $y }
     Start-Sleep 2
     Shot '15-launcher'
-    Check 'the launcher lists programs' ($null -ne (Find '^(Launcher|Lanceur)$' 'PowerShell|Notepad|Settings'))
+    $listed = $null -ne (Find '^(Launcher|Lanceur)$' 'PowerShell|Notepad|Settings')
+    # The first page may be the one of favorites and of what was opened last.
+    for ($i = 0; $i -lt 6 -and -not $listed; $i++) { Send '{PGDN}'; $listed = $null -ne (Find '^(Launcher|Lanceur)$' 'PowerShell|Notepad|Settings') }
+    Check 'the launcher lists programs' $listed
     Send 'powersh'
     Shot '16-search'
     Check 'typing narrows them down' ($null -ne (Find '^(Launcher|Lanceur)$' ': powersh$') -and $null -eq (Find '^(Launcher|Lanceur)$' '^(Settings|Paint)$'))

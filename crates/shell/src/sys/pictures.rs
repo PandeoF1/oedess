@@ -371,7 +371,7 @@ fn send(out: &mut impl Write, d: &Done) -> std::io::Result<()> {
         Done::Icon { key, px } => (b'i', key.as_str(), px.as_slice()),
         Done::ProgramIcon { target, px } => (b'p', target.as_str(), px.as_slice()),
         Done::Programs(all) => {
-            list = all.iter().map(|p| format!("{}\t{}\t{}\n", p.name, p.target, p.folded)).collect();
+            list = all.iter().map(|p| format!("{}\t{}\t{}\t{}\n", p.name, p.target, p.key, p.folded)).collect();
             (b'l', "", list.as_bytes())
         }
         Done::Missing { key, why } => (b'x', key.as_str(), why.as_bytes()),
@@ -405,7 +405,7 @@ fn receive(from: &mut impl Read) -> Option<Done> {
         b'l' => {
             let program = |l: &str| {
                 let mut p = l.split('\t').map(str::to_owned);
-                Some(Program { name: p.next()?, target: p.next()?, folded: p.next()? })
+                Some(Program { name: p.next()?, target: p.next()?, key: p.next()?, folded: p.next()? })
             };
             Some(Done::Programs(String::from_utf8(data).ok()?.lines().filter_map(program).collect()))
         }
@@ -765,13 +765,16 @@ mod tests {
 
     #[test]
     fn answers_survive_the_trip_between_processes() {
-        let p = Program { name: "Éditeur".into(), target: "shell:AppsFolder\\x!y".into(), folded: "editeur".into() };
+        let p = Program { name: "Éditeur".into(), target: "shell:AppsFolder\\x!y".into(), key: "x".into(), folded: "editeur".into() };
         let mut wire = Vec::new();
         send(&mut wire, &Done::Programs(vec![p])).unwrap();
         send(&mut wire, &Done::Icon { key: "a".into(), px: vec![7; SIDE * SIDE * 4] }).unwrap();
         let mut from = wire.as_slice();
         let Some(Done::Programs(l)) = receive(&mut from) else { panic!() };
-        assert_eq!((l[0].name.as_str(), l[0].target.as_str(), l[0].folded.as_str()), ("Éditeur", "shell:AppsFolder\\x!y", "editeur"));
+        assert_eq!(
+            (l[0].name.as_str(), l[0].target.as_str(), l[0].key.as_str(), l[0].folded.as_str()),
+            ("Éditeur", "shell:AppsFolder\\x!y", "x", "editeur")
+        );
         assert!(matches!(receive(&mut from), Some(Done::Icon { key, px }) if key == "a" && px[9] == 7));
         assert!(receive(&mut from).is_none());
         assert!(receive(&mut [b'i', 255, 255, 255, 255].as_slice()).is_none());

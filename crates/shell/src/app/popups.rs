@@ -2,6 +2,13 @@
 
 use super::*;
 
+/// Between a change of order and its writing: one goes from window to window all day.
+const RECENTS: Duration = Duration::from_secs(60);
+
+pub(super) fn recents_file() -> PathBuf {
+    config_dir().join("recent.txt")
+}
+
 impl App {
     pub(super) fn open(&mut self, source: Action, content: Content, anchor: Anchor) -> Result<()> {
         self.close_popup(false);
@@ -243,21 +250,89 @@ impl App {
             l.programs.iter().enumerate().filter_map(|(i, p)| Some((search::score(&p.folded, &q)?, i))).collect();
         found.sort_by_key(|(s, i)| (-s, *i));
         l.found = found.into_iter().map(|f| f.1).collect();
+        self.fill_home();
         self.load_program_icons();
+    }
+
+    /// The first page of the launcher: favorites, then what was opened last and is not one of them.
+    pub(super) fn fill_home(&mut self) {
+        let l = &mut self.model.launcher;
+        let at = |target: &str| l.programs.iter().position(|p| p.target == target);
+        let favorites: Vec<usize> = self.cfg.launcher.favorites.iter().filter_map(|f| at(f)).take(launcher::FAVORITES).collect();
+        let room = launcher::room(favorites.len());
+        let mut recent = Vec::new();
+        for r in &self.recents {
+            let own = |p: &Program| p.key == r.key;
+            let i = at(&r.target).filter(|i| own(&l.programs[*i])).or_else(|| l.programs.iter().position(own));
+            if let Some(i) = i.filter(|i| recent.len() < room && !favorites.contains(i) && !recent.contains(i)) {
+                recent.push(i);
+            }
+        }
+        (l.favorites, l.recent) = (favorites, recent);
+    }
+
+    pub(super) fn turn_favorite(&mut self, target: String) {
+        let mut all = self.cfg.launcher.favorites.clone();
+        match all.iter().position(|f| *f == target) {
+            Some(i) => drop(all.remove(i)),
+            None => all.push(target),
+        }
+        let list: toml_edit::Array = all.iter().map(String::as_str).collect();
+        self.edit(|src| config::edit(src, "launcher.favorites", Some(list.clone().into())));
+        self.fill_home();
+        self.turn_page(0);
+        self.load_program_icons();
+    }
+
+    /// Remembers a program that was opened from here.
+    pub(super) fn opened(&mut self, target: &str) {
+        if let Some(p) = self.model.launcher.programs.iter().find(|p| p.target == target).filter(|_| self.cfg.launcher.recent) {
+            recent::opened(&mut self.recents, &p.key, &p.target);
+            self.recents_at.get_or_insert(Instant::now() + RECENTS);
+        }
+    }
+
+    /// Remembers the program in front. At first, all those that are open.
+    pub(super) fn in_front(&mut self, key: Option<&str>) {
+        if !self.cfg.launcher.recent {
+            return;
+        }
+        let mut new = false;
+        if self.recents.is_empty() {
+            self.wins.iter().rev().for_each(|w| new |= recent::used(&mut self.recents, &w.key));
+        }
+        new |= key.is_some_and(|k| recent::used(&mut self.recents, k));
+        if new {
+            self.recents_at.get_or_insert(Instant::now() + RECENTS);
+        }
+    }
+
+    pub(super) fn save_recents(&mut self) {
+        if self.recents_at.take().is_some() {
+            let _ = std::fs::write(recents_file(), recent::write(&self.recents));
+        }
+    }
+
+    /// What was opened is nobody's business any more.
+    pub(super) fn forget_recents(&mut self) {
+        self.recents_at = None;
+        if !std::mem::take(&mut self.recents).is_empty() {
+            let _ = std::fs::remove_file(recents_file());
+        }
     }
 
     pub(super) fn load_program_icons(&mut self) {
         let l = &self.model.launcher;
-        let page = l.found.iter().skip(l.page * launcher::PAGE).take(launcher::PAGE);
+        let page = launcher::shown(l).into_iter();
         let missing: Vec<Job> =
-            page.map(|i| &l.programs[*i].target).filter(|t| self.asked.insert((*t).clone())).map(|t| Job::ProgramIcon(t.clone())).collect();
+            page.map(|i| &l.programs[i].target).filter(|t| self.asked.insert((*t).clone())).map(|t| Job::ProgramIcon(t.clone())).collect();
         self.load(missing);
         self.redraw_popup();
     }
 
     pub(super) fn turn_page(&mut self, by: i32) {
         let l = &mut self.model.launcher;
-        let last = launcher::pages(l.found.len()) as i32 - 1;
+        let last = launcher::pages(l) as i32 - 1;
         let page = (l.page as i32 + by).clamp(0, last) as usize;
         if page != l.page {
             l.page = page;
@@ -333,8 +408,7 @@ impl App {
         let step = match vk {
             VK_LEFT => -1,
             VK_RIGHT => 1,
-            VK_UP => -(launcher::COLS as isize),
-            VK_DOWN => launcher::COLS as isize,
+            VK_UP | VK_DOWN => 0,
             VK_PRIOR | VK_NEXT => {
                 self.turn_page(if vk == VK_NEXT { 1 } else { -1 });
                 return Ok(true);
@@ -348,7 +422,7 @@ impl App {
             VK_RETURN if on.is_none() || on == Some(launcher::query()) => {
                 // From the list rather than from the screen, which a fast typist is ahead of.
                 let l = &self.model.launcher;
-                if let Some(i) = l.found.get(l.page * launcher::PAGE) {
+                if let Some(i) = launcher::shown(l).first() {
                     self.act(Action::Open(l.programs[*i].target.clone()))?;
                 }
                 return Ok(true);
@@ -359,11 +433,19 @@ impl App {
         };
         let next = match at {
             None => Some(0),
+            // The rows are not all as long: the nearest one in the next.
+            Some(i) if step == 0 => {
+                let from = programs[i].rect;
+                let far = |n: &Node| if vk == VK_DOWN { n.rect.y - from.y } else { from.y - n.rect.y };
+                let rows = programs.iter().enumerate().filter(|(_, n)| far(n) > 1.0);
+                let by = |n: &Node| (far(n), (n.rect.x - from.x).abs());
+                rows.min_by(|a, b| by(a.1).partial_cmp(&by(b.1)).unwrap_or(std::cmp::Ordering::Equal)).map(|r| r.0)
+            }
             Some(i) => usize::try_from(i as isize + step).ok().filter(|i| *i < programs.len()),
         };
         match next.and_then(|i| programs.get(i)) {
             Some(n) => (p.surface.input.focus, p.surface.input.keyboard, p.surface.dirty) = (Some(n.id), true, true),
-            None if step > 0 => self.turn_page(1),
+            None if step > 0 || vk == VK_DOWN => self.turn_page(1),
             None => self.turn_page(-1),
         }
         Ok(true)

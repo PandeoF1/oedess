@@ -76,6 +76,11 @@ strings! {
     Dock: "Dock", "Dock";
     Launcher: "Launcher", "Lanceur";
     SearchApps: "Search applications", "Rechercher une application";
+    Favorites: "Favorites", "Favoris";
+    Favorite: "Add to favorites", "Ajouter aux favoris";
+    NotFavorite: "Remove from favorites", "Retirer des favoris";
+    Recent: "Recent", "Récents";
+    RecentApps: "Recent apps in the launcher", "Applications récentes dans le lanceur";
     NoResult: "No application matches", "Aucune application ne correspond";
     SearchFiles: "Search for it on this PC", "Le chercher sur ce PC";
     Loading: "Loading…", "Chargement…";

@@ -259,6 +259,10 @@ impl App {
                 }
                 return Ok(());
             }
+            Action::Favorite(target) => {
+                self.turn_favorite(target);
+                return Ok(());
+            }
             Action::Widget(w) => {
                 // From the menu of the card.
                 self.close_popup(false);
@@ -403,11 +407,17 @@ impl App {
                 self.clock_at = Instant::now() + Duration::from_secs(2);
             }
             // It may be running already.
-            Action::Open(target) if prism::id_of(&target).is_some() => match self.wins.iter().find(|w| w.key == target) {
-                Some(w) => apps::focus(w.hwnd),
-                None => self.launch(&target),
-            },
-            Action::Open(target) => apps::open(&target),
+            Action::Open(target) => {
+                self.opened(&target);
+                if prism::id_of(&target).is_none() {
+                    apps::open(&target);
+                } else {
+                    match self.wins.iter().find(|w| w.key == target) {
+                        Some(w) => apps::focus(w.hwnd),
+                        None => self.launch(&target),
+                    }
+                }
+            }
             Action::SearchFiles => {
                 let encoded: String = query.trim().bytes().map(|b| format!("%{b:02X}")).collect();
                 apps::open(&format!("search-ms:query={encoded}"));

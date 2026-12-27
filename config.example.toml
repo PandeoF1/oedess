@@ -61,6 +61,8 @@ right = ["tray", "memory", "cpu", "gpu", "gamepads", "phone", "volume", "network
 
 [launcher]
 windows_key = true          # the Windows key alone opens it, instead of the Start menu
+recent = true               # the first page shows what was opened last; false forgets it
+favorites = []              # the star of an application in the launcher puts it here
 
 [desktop]
 icons = "windows"           # windows | own (ours, wherever you put them) | none (only the widgets, or nothing at all)
