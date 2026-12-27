@@ -38,6 +38,9 @@ jobs:
         run: cargo test --workspace --locked
       - name: Build
         run: cargo build --release --locked
+      - name: Icons
+        shell: pwsh
+        run: ./tools/icons.ps1 -Exe target/release/oedess.exe
       - name: Run on a real desktop
         shell: pwsh
         run: ./tools/smoke.ps1 -Exe target/release/oedess.exe -Out shots
