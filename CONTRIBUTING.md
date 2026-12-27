@@ -38,7 +38,7 @@ node tools/logo.mjs                     draws the icon again from assets/logo.sv
 
 The site is `docs/index.html`, with `CHANGELOG.md` and `docs/CHANGELOG.fr.md` written into it. `docs/Dockerfile` serves it with nginx, on port 80.
 
-With Coolify: this repository, branch `main`, build pack *Dockerfile*, base directory `/`, Dockerfile location `/docs/Dockerfile`, exposed port `80`. The build variable `SITE_URL` holds the public address. Watch paths `docs/**`, `CHANGELOG.md`, `assets/**` and `tools/site.mjs` keep the rest from building it again.
+With Coolify: this repository, branch `main`, build pack *Dockerfile*, base directory `/`, Dockerfile location `/docs/Dockerfile`, exposed port `80`. The site is at https://oedess.pandeo.fr; the build variable `SITE_URL` gives it another address. Watch paths `docs/**`, `CHANGELOG.md`, `assets/**` and `tools/site.mjs` keep the rest from building it again.
 
 ## Publishing a version
 
