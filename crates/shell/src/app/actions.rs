@@ -370,7 +370,7 @@ impl App {
             Action::ShowInFolder(k) => match prism::id_of(&k) {
                 Some(id) => {
                     if let Some(p) = prism::place(id) {
-                        apps::open(&p.to_string_lossy());
+                        self.open_path(&p.to_string_lossy());
                     }
                 }
                 None => drop(std::process::Command::new("explorer.exe").arg(format!("/select,{k}")).spawn()),

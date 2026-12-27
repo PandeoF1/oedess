@@ -346,6 +346,44 @@ strings! {
     OpenConfig: "Open config.toml", "Ouvrir config.toml";
     ConfigError: "config.toml could not be read", "config.toml est illisible";
     Close: "Close", "Fermer";
+    NewTab: "New tab", "Nouvel onglet";
+    OtherShells: "Other shells", "Autres consoles";
+    StillBusy: "Something is still running", "Quelque chose tourne encore";
+    StillBusyHint: "Closing the terminal stops it.", "Fermer le terminal l’arrêtera.";
+    PasteLines: "Paste {} lines?", "Coller {} lignes ?";
+    PasteLinesHint: "The shell will run each of them as a command.", "La console exécutera chacune comme une commande.";
+    CloseAnyway: "Close anyway", "Fermer quand même";
+    Cancel: "Cancel", "Annuler";
+    ShellEnded: "The program has ended, code {}. Enter closes the tab.", "Le programme est terminé, code {}. Entrée ferme l’onglet.";
+    ShellFailed: "Cannot start {}", "Impossible de lancer {}";
+    Computer: "This PC", "Ce PC";
+    Folders: "Folders", "Dossiers";
+    Disks: "Disks", "Disques";
+    Documents: "Documents", "Documents";
+    Downloads: "Downloads", "Téléchargements";
+    Pictures: "Pictures", "Images";
+    MusicFolder: "Music", "Musique";
+    Videos: "Videos", "Vidéos";
+    PathOf: "Path", "Chemin";
+    GoBack: "Back", "Précédent";
+    GoForward: "Forward", "Suivant";
+    GoUp: "Up", "Dossier parent";
+    AsRows: "As a list", "En liste";
+    AsPictures: "As pictures", "En vignettes";
+    Modified: "Modified", "Modifié";
+    SizeOf: "Size", "Taille";
+    FreeOf: "{} free of {all}", "{} libres sur {all}";
+    EmptyFolder: "Nothing here", "Rien ici";
+    NothingFound: "Nothing by that name", "Rien à ce nom";
+    CannotOpen: "This folder cannot be opened", "Ce dossier ne s’ouvre pas";
+    OpenInTab: "Open in a new tab", "Ouvrir dans un onglet";
+    TerminalHere: "Open a terminal here", "Ouvrir un terminal ici";
+    MoreChoices: "More choices…", "Plus de choix…";
+    ShowHidden: "Show hidden files", "Afficher les fichiers cachés";
+    Refresh: "Refresh", "Actualiser";
+    OwnTerminal: "Œdess Terminal", "Œdess Terminal";
+    OwnFiles: "Œdess Files", "Œdess Fichiers";
+    FoldersInOwn: "Open folders in Œdess Files, and with Win+E", "Ouvrir les dossiers dans Œdess Fichiers, et avec Win+E";
     Running: "running", "ouverte";
 }
 
@@ -353,6 +391,10 @@ strings! {
 pub fn bytes(n: u64, l: Lang) -> String {
     let (gb, mb) = if l == Lang::Fr { ("Go", "Mo") } else { ("GB", "MB") };
     let g = n as f64 / (1u64 << 30) as f64;
+    if n < 1 << 20 {
+        // Rounded up: a file of ten bytes is not an empty one.
+        return format!("{} {}", n.div_ceil(1024), if l == Lang::Fr { "Ko" } else { "KB" });
+    }
     if g >= 1.0 { format!("{} {gb}", decimal(g, l)) } else { format!("{:.0} {mb}", n as f64 / (1u64 << 20) as f64) }
 }
 
@@ -399,6 +441,7 @@ mod tests {
         assert_eq!(bytes(11_210_000_000, Lang::En), "10.4 GB");
         assert_eq!(bytes(11_210_000_000, Lang::Fr), "10,4 Go");
         assert_eq!(bytes(550 << 20, Lang::En), "550 MB");
+        assert_eq!((bytes(10, Lang::En), bytes(0, Lang::Fr), bytes(300 << 10, Lang::Fr)), ("1 KB".into(), "0 Ko".into(), "300 Ko".into()));
         assert_eq!(percent(0.037, Lang::Fr), "3,7 %");
         assert_eq!((gigabytes(64 << 30, Lang::Fr), gigabytes(1863 << 30, Lang::En)), ("64 Go".into(), "1.8 TB".into()));
         assert_eq!((rate(1.24e6, Lang::Fr), rate(3.4e5, Lang::En)), ("1,2 Mo/s".into(), "340 KB/s".into()));

@@ -22,6 +22,8 @@ mod preview;
 #[cfg(windows)]
 mod screen;
 #[cfg(windows)]
+mod suite;
+#[cfg(windows)]
 mod sys;
 #[cfg(windows)]
 mod ui;
@@ -44,7 +46,7 @@ mod imp {
     use windows::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, FindWindowW, PostMessageW, WM_APP, WM_CLOSE};
     use windows::core::w;
 
-    use crate::{app, preview, sys};
+    use crate::{app, preview, suite, sys};
 
     pub const OPEN_SETTINGS: u32 = WM_APP + 20;
 
@@ -52,6 +54,8 @@ mod imp {
 
   oedess                     start; when already running, open the settings
   oedess --quit              stop, and put the Windows taskbar back
+  oedess --open terminal     a terminal made of glass; a folder may follow
+  oedess --open files        a file window; a folder may follow
   oedess --restore           put the Windows taskbar back, nothing else
   oedess --preview FILE.png  draw the interface into a picture
                              [--style onde|cupertino|ilots] [--scene desktop|menu|control|launcher|settings|...]
@@ -125,6 +129,23 @@ mod imp {
                     log(&format!("the properties of a file: {e}"));
                 }
             }
+            // A file, from the folder it is in.
+            Some("--run") => {
+                if let (Some(file), Some(folder)) = (args.get(1), args.get(2))
+                    && let Err(e) = sys::apps::run(file, folder)
+                {
+                    log(&format!("opening a file: {e}"));
+                }
+            }
+            // A terminal or a file window, in a process that only holds those.
+            Some("--open") => {
+                let kind = args.get(1).and_then(|k| sys::suite::Kind::from(k)).unwrap_or(sys::suite::Kind::Files);
+                std::panic::set_hook(Box::new(|p| log(&format!("windows: {p}"))));
+                if let Err(e) = suite::run(kind, args.get(2).map_or("", |f| f)) {
+                    log(&format!("windows: {e}"));
+                    std::process::exit(1);
+                }
+            }
             Some("--preview") => {
                 if let Err(e) = preview::run(&args[1..]) {
                     eprintln!("oedess: {e}");
@@ -135,6 +156,17 @@ mod imp {
             Some(other) => {
                 eprintln!("oedess: unknown option {other}\n\n{HELP}");
                 std::process::exit(2);
+            }
+        }
+    }
+
+    /// An update leaves the executable under another name when a terminal is still running in it.
+    fn sweep() {
+        let folder = std::env::current_exe().ok().and_then(|p| Some(p.parent()?.to_owned()));
+        for f in folder.and_then(|d| std::fs::read_dir(d).ok()).into_iter().flatten().flatten() {
+            let name = f.file_name().to_string_lossy().into_owned();
+            if name.starts_with("oedess-old") && name.ends_with(".exe") {
+                let _ = std::fs::remove_file(f.path());
             }
         }
     }
@@ -151,6 +183,7 @@ mod imp {
             }
         }
         std::panic::set_hook(Box::new(|p| log(&format!("{p}"))));
+        sweep();
         let began = std::time::Instant::now();
         if let Err(e) = app::App::new().and_then(app::App::run) {
             log(&format!("stopped: {e}"));

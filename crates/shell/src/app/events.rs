@@ -121,6 +121,8 @@ impl App {
                 }
             }
             Event::Message(m, wp, lp) => self.message(m, wp, lp)?,
+            // Only ordinary windows send these, and we have none here.
+            Event::Focus(_) | Event::AltChar(..) | Event::Close(_) | Event::Placed(..) => {}
         }
         Ok(())
     }
@@ -814,6 +816,7 @@ impl App {
                 }
             }
             WM_HOTKEY if wp == HOTKEY_SWITCH || wp == HOTKEY_SWITCH + 1 => self.finish_switch()?,
+            WM_HOTKEY if wp == HOTKEY_WINDOWS && winkey::folders() => suite::open(suite::Kind::Files, ""),
             WM_HOTKEY if wp == HOTKEY_LAUNCHER || wp == HOTKEY_WINDOWS => {
                 // Where the user is looking, not where the last window happens to be.
                 self.at = self.under_pointer();

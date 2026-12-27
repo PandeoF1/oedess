@@ -1,0 +1,1303 @@
+//! The process of the terminal and of the files.
+//!
+//! One graphics device, one loop and one set of letters for all of their windows. It is meant to cost nothing while nothing
+//! happens: no timer, no animation left running, and no frame for a window that cannot be seen, be it minimised or behind a
+//! game that fills the screen.
+
+mod files;
+mod terminal;
+
+use std::cell::RefCell;
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::time::{Duration, Instant};
+
+use oedess_core::config::{Config, GlassMode, Motion};
+use oedess_core::field::{Field, Go};
+use oedess_core::geom::Rect;
+use oedess_core::style::{System, Theme};
+use oedess_core::text::{Lang, S};
+use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Dwm::DwmFlush;
+use windows::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint, MonitorFromWindow,
+};
+use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+use windows::Win32::System::Threading::*;
+use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
+use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::{HSTRING, Result, w};
+
+use crate::access::Request;
+use crate::gfx::Backdrop;
+use crate::model::{Action, Do};
+use crate::paint::Painter;
+use crate::sys::clipboard;
+use crate::sys::pictures::{Done, Job, Loader};
+use crate::sys::pty::Shell;
+use crate::sys::suite::{self as door, Kind};
+use crate::sys::{config_dir, look, wallpaper};
+use crate::ui::{Role, id};
+use crate::views::files::Place;
+use crate::views::frame::{self, Choice, Frame, Pop, STRIP};
+use crate::views::terminal::cell_px;
+use crate::window::*;
+use files::{Icons, Pane, Reading};
+use terminal::Session;
+
+/// A terminal has something to say, or has ended.
+const WM_PTY: u32 = WM_APP + 30;
+/// A folder has been read, or the places have.
+const WM_READ: u32 = WM_APP + 31;
+
+/// Between two frames that nobody asked for: text that scrolls by faster than one can read.
+const LAZY: Duration = Duration::from_millis(16);
+/// Between two frames that answer to a hand.
+const QUICK: Duration = Duration::from_millis(6);
+
+/// The glass bends what is far and blurred: a quarter of the picture is plenty.
+const SHRINK: u32 = 4;
+
+struct Wall {
+    monitor: isize,
+    rect: RECT,
+    picture: Option<Backdrop>,
+}
+
+enum Tabs {
+    Terminal(Vec<Session>),
+    Files(Vec<Pane>),
+}
+
+impl Tabs {
+    fn len(&self) -> usize {
+        match self {
+            Self::Terminal(v) => v.len(),
+            Self::Files(v) => v.len(),
+        }
+    }
+
+    fn kind(&self) -> Kind {
+        match self {
+            Self::Terminal(_) => Kind::Terminal,
+            Self::Files(_) => Kind::Files,
+        }
+    }
+}
+
+/// What a question is about.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Doubt {
+    CloseTab(usize),
+    CloseWindow,
+    /// Several lines at once: a shell runs each of them.
+    Paste,
+}
+
+struct Win {
+    s: Surface,
+    tabs: Tabs,
+    at: usize,
+    front: bool,
+    zoomed: bool,
+    hidden: bool,
+    pop: Option<Pop>,
+    doubt: Option<Doubt>,
+    /// What waits to be pasted.
+    clip: String,
+    last: Instant,
+    /// The next frame is not worth drawing before that.
+    not_before: Option<Instant>,
+    /// Something was done by hand since the last frame.
+    quick: bool,
+    /// What the pointer is on.
+    over: Option<u64>,
+    /// Where the left button went down, and how many times in a row.
+    down: Option<(f32, f32)>,
+    clicks: (u32, Instant, (f32, f32)),
+    /// The next character belongs to a shortcut that has been dealt with.
+    swallow: bool,
+    title: String,
+    closing: bool,
+}
+
+impl Win {
+    fn id(&self) -> isize {
+        self.s.hwnd.0 as isize
+    }
+
+    /// Wants a frame in answer to a hand.
+    fn touch(&mut self) {
+        (self.s.dirty, self.quick, self.s.touched) = (true, true, None);
+    }
+
+    fn pointer(&self) -> (f32, f32) {
+        self.s.input.pointer.unwrap_or((-1.0, -1.0))
+    }
+
+    /// Everything under the tabs.
+    fn body(&self) -> Rect {
+        let (w, h) = self.s.size();
+        Rect::new(0.0, STRIP, w, (h - STRIP).max(0.0))
+    }
+}
+
+pub struct Suite {
+    p: Painter,
+    comp: Composition,
+    host: HWND,
+    cfg: Config,
+    sys: System,
+    theme: Theme,
+    lang: Lang,
+    still: bool,
+    /// Font size of the terminals, and size of a character.
+    size: f32,
+    cell: (f32, f32),
+    walls: Vec<Wall>,
+    wins: Vec<Win>,
+    loader: Loader,
+    icons: Icons,
+    rest_at: Option<Instant>,
+    reload_at: Option<Instant>,
+    /// When to look whether a game has the screen: another window has just come to the front.
+    front_at: Option<Instant>,
+    /// Terminals that write without a pause, and when to read them next.
+    floods: Vec<(usize, Instant)>,
+    game: bool,
+    shells: Vec<Shell>,
+    places: Vec<Place>,
+    cut: Vec<String>,
+    next_id: usize,
+    tx: Sender<Reading>,
+    rx: Receiver<Reading>,
+    buf: Vec<u8>,
+    eco: bool,
+}
+
+thread_local!(static SUITE: RefCell<Option<Suite>> = const { RefCell::new(None) });
+
+/// Runs between two messages. Does nothing when called from within itself, which Windows is fond of.
+fn turn() {
+    SUITE.with(|s| {
+        if let Ok(mut s) = s.try_borrow_mut()
+            && let Some(s) = s.as_mut()
+        {
+            s.events();
+            s.timers();
+            s.paint();
+        }
+    });
+}
+
+thread_local! {
+    static ANOTHER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+unsafe extern "system" fn another(_: HWINEVENTHOOK, _: u32, _: HWND, _: i32, _: i32, _: u32, _: u32) {
+    ANOTHER.set(true);
+}
+
+/// Whether the window in front has a whole screen for itself, and is not there to show a film.
+fn playing() -> bool {
+    const FILMS: [&str; 14] = [
+        "firefox",
+        "chrome",
+        "msedge",
+        "brave",
+        "opera",
+        "vivaldi",
+        "zen",
+        "vlc",
+        "mpv",
+        "mpc-hc64",
+        "mpc-be64",
+        "potplayermini64",
+        "applicationframehost",
+        "explorer",
+    ];
+    let h = unsafe { GetForegroundWindow() };
+    let mut r = RECT::default();
+    if h.is_invalid() || unsafe { GetWindowRect(h, &mut r) }.is_err() {
+        return false;
+    }
+    let s = monitor_info(unsafe { MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) }).rcMonitor;
+    if r.left > s.left || r.top > s.top || r.right < s.right || r.bottom < s.bottom {
+        return false;
+    }
+    // A maximised window goes past the edges too, but keeps its title bar.
+    let framed = unsafe { GetWindowLongPtrW(h, GWL_STYLE) } as u32 & WS_CAPTION.0 == WS_CAPTION.0;
+    if framed && unsafe { IsZoomed(h) }.as_bool() {
+        return false;
+    }
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
+    let exe = crate::sys::apps::exe_of(pid).and_then(|p| Some(p.file_stem()?.to_str()?.to_lowercase()));
+    // A program that hides its name is no film either: games that fear cheaters do.
+    pid != std::process::id() && exe.is_none_or(|e| e != "oedess" && !FILMS.contains(&e.as_str()))
+}
+
+/// Body of the process: a first window, then whatever is asked for, until the last one is closed.
+pub fn run(kind: Kind, folder: &str) -> Result<()> {
+    unsafe {
+        // Two copies started at once: the second one hands its request over to the first.
+        let _mutex = CreateMutexW(None, false, w!("Local\\oedess-suite"));
+        if GetLastError() == ERROR_ALREADY_EXISTS {
+            for _ in 0..40 {
+                if let Ok(h) = FindWindowW(w!("oedess.suite"), None)
+                    && door::ask(h, kind, folder)
+                {
+                    return Ok(());
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            return Ok(());
+        }
+    }
+    let mut s = Suite::new()?;
+    s.open(kind, folder)?;
+    SUITE.set(Some(s));
+    on_message(turn);
+    while let Some((ms, watched)) = SUITE.with_borrow(|s| s.as_ref().filter(|s| !s.wins.is_empty()).map(Suite::sleep)) {
+        let some = (!watched.is_empty()).then_some(&watched[..]);
+        let r = unsafe { MsgWaitForMultipleObjectsEx(some, ms, QS_ALLINPUT, MWMO_INPUTAVAILABLE) };
+        if let Some(h) = watched.get(r.0 as usize) {
+            SUITE.with_borrow_mut(|s| s.as_mut().unwrap().changed(*h));
+        }
+        let mut m = MSG::default();
+        while unsafe { PeekMessageW(&mut m, None, 0, 0, PM_REMOVE) }.as_bool() {
+            unsafe {
+                let _ = TranslateMessage(&m);
+                DispatchMessageW(&m);
+            }
+            // One at a time: which keys are held is only true for the latest message.
+            SUITE.with_borrow_mut(|s| s.as_mut().unwrap().events());
+        }
+        turn();
+        if SUITE.with_borrow(|s| s.as_ref().unwrap().wins.iter().any(|w| w.s.moving && !w.hidden)) {
+            let _ = unsafe { DwmFlush() };
+        }
+    }
+    // The windows are gone. What remains is not worth the time it takes to put away.
+    std::process::exit(0);
+}
+
+impl Suite {
+    fn new() -> Result<Self> {
+        let comp = Composition::new()?;
+        let host = host()?;
+        let cfg = read_config();
+        let p = Painter::new(&cfg.font, look::text_scale())?;
+        let sys = look::system();
+        let (tx, rx) = channel();
+        let mut me = Self {
+            theme: Theme::resolve(&cfg, &sys),
+            lang: Lang::pick(&cfg.language, &look::language()),
+            still: false,
+            size: cfg.terminal.size,
+            cell: (8.0, 16.0),
+            p,
+            comp,
+            host,
+            cfg,
+            sys,
+            walls: Vec::new(),
+            wins: Vec::new(),
+            loader: Loader::new(host, WM_LOADED),
+            icons: Icons::default(),
+            rest_at: None,
+            reload_at: None,
+            front_at: None,
+            floods: Vec::new(),
+            game: false,
+            shells: Vec::new(),
+            places: Vec::new(),
+            cut: Vec::new(),
+            next_id: 1,
+            tx,
+            rx,
+            buf: Vec::new(),
+            eco: false,
+        };
+        me.settle()?;
+        unsafe {
+            let e = EVENT_SYSTEM_FOREGROUND;
+            SetWinEventHook(e, e, None, Some(another), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+        }
+        Ok(me)
+    }
+
+    /// Draws what the settings say from now on.
+    fn settle(&mut self) -> Result<()> {
+        self.theme = Theme::resolve(&self.cfg, &self.sys);
+        self.lang = Lang::pick(&self.cfg.language, &look::language());
+        self.still = match self.cfg.motion.mode {
+            Motion::Auto => !self.sys.animations,
+            Motion::Full => false,
+            _ => true,
+        };
+        self.set_font()?;
+        for w in &mut self.wins {
+            (w.s.dirty, w.s.stale) = (true, true);
+        }
+        Ok(())
+    }
+
+    fn set_font(&mut self) -> Result<()> {
+        let fonts = [self.cfg.terminal.font.as_str(), "Cascadia Mono", "Consolas"];
+        self.cell = self.p.atlas.set_mono(&self.p.gfx, &fonts, self.size)?;
+        for i in 0..self.wins.len() {
+            self.fit(i);
+        }
+        Ok(())
+    }
+
+    fn reload(&mut self) {
+        let (cfg, sys) = (read_config(), look::system());
+        if (&cfg, &sys) == (&self.cfg, &self.sys) {
+            return;
+        }
+        if cfg.terminal.size != self.cfg.terminal.size {
+            self.size = cfg.terminal.size;
+        }
+        if cfg.terminal.shell != self.cfg.terminal.shell {
+            self.shells.clear();
+        }
+        (self.cfg, self.sys) = (cfg, sys);
+        // The blur of the picture depends on the style.
+        self.walls.clear();
+        if let Err(e) = self.settle() {
+            crate::log(&format!("windows: {e}"));
+        }
+    }
+
+    // -- windows
+
+    fn open(&mut self, kind: Kind, folder: &str) -> Result<()> {
+        let mut p = POINT::default();
+        let _ = unsafe { GetCursorPos(&mut p) };
+        let monitor = unsafe { MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST) };
+        let area = monitor_info(monitor).rcWork;
+        let (mut dx, mut dy) = (96, 96);
+        let _ = unsafe { GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dx, &mut dy) };
+        let k = dx as f32 / 96.0;
+        let (w, h) = remembered(kind).unwrap_or(if kind == Kind::Terminal { (960.0, 600.0) } else { (1040.0, 680.0) });
+        let (room_w, room_h) = (area.right - area.left, area.bottom - area.top);
+        let (w, h) = (((w * k) as i32).min(room_w - 40), ((h * k) as i32).min(room_h - 40));
+        // Each a little lower than the one before.
+        let step = (self.wins.len() % 6) as i32 * (30.0 * k) as i32;
+        let x = (area.left + (room_w - w) / 2 + step).min(area.right - w);
+        let y = (area.top + (room_h - h) / 2 + step).min(area.bottom - h);
+
+        let mut s = Surface::new(&self.p.gfx, &self.comp, kind.name(self.lang), Level::App, [x, y, w, h], k)?;
+        door::mark(s.hwnd, kind);
+        dress(s.hwnd, kind);
+        s.follow(false)?;
+        if kind == Kind::Files {
+            s.accept_files();
+        }
+        let now = Instant::now();
+        self.wins.push(Win {
+            s,
+            tabs: match kind {
+                Kind::Terminal => Tabs::Terminal(vec![]),
+                Kind::Files => Tabs::Files(vec![]),
+            },
+            at: 0,
+            front: true,
+            zoomed: false,
+            hidden: false,
+            pop: None,
+            doubt: None,
+            clip: String::new(),
+            last: now,
+            not_before: None,
+            quick: true,
+            over: None,
+            down: None,
+            clicks: (0, now, (0.0, 0.0)),
+            swallow: false,
+            title: String::new(),
+            closing: false,
+        });
+        let i = self.wins.len() - 1;
+        self.new_tab(i, folder, None);
+        // The first frame is there when the window appears.
+        self.draw(i)?;
+        self.wins[i].s.show(true);
+        Ok(())
+    }
+
+    /// Another tab, of the kind this window holds.
+    fn new_tab(&mut self, i: usize, folder: &str, shell: Option<usize>) {
+        let id = self.next_id;
+        self.next_id += 1;
+        let n = match &self.wins[i].tabs {
+            Tabs::Terminal(v) => {
+                let n = v.len();
+                let session = self.session(i, id, folder, shell.unwrap_or(0));
+                if let Tabs::Terminal(v) = &mut self.wins[i].tabs {
+                    v.push(session);
+                }
+                n
+            }
+            Tabs::Files(v) => {
+                let n = v.len();
+                if self.places.is_empty() {
+                    self.read_places();
+                }
+                if let Tabs::Files(v) = &mut self.wins[i].tabs {
+                    v.push(Pane::new(id));
+                }
+                self.wins[i].at = n;
+                self.go(i, folder.to_owned(), true);
+                n
+            }
+        };
+        self.choose(i, n);
+    }
+
+    fn choose(&mut self, i: usize, n: usize) {
+        let w = &mut self.wins[i];
+        w.at = n.min(w.tabs.len().saturating_sub(1));
+        w.touch();
+        self.fit(i);
+        self.name(i);
+        self.catch_up(i);
+    }
+
+    fn close_tab(&mut self, i: usize, n: usize) {
+        let w = &mut self.wins[i];
+        if n >= w.tabs.len() {
+            return;
+        }
+        match &mut w.tabs {
+            Tabs::Terminal(v) => drop(v.remove(n)),
+            Tabs::Files(v) => drop(v.remove(n)),
+        }
+        if w.tabs.len() == 0 {
+            w.closing = true;
+        } else {
+            let at = if w.at > n { w.at - 1 } else { w.at };
+            self.choose(i, at);
+        }
+    }
+
+    /// Whether closing this would stop something.
+    fn busy(&self, i: usize, tab: Option<usize>) -> bool {
+        match &self.wins[i].tabs {
+            Tabs::Terminal(v) => v.iter().enumerate().any(|(n, s)| tab.is_none_or(|t| t == n) && s.busy()),
+            Tabs::Files(_) => false,
+        }
+    }
+
+    fn doubt(&mut self, i: usize, d: Doubt) {
+        let tab = if let Doubt::CloseTab(n) = d { Some(n) } else { None };
+        // Asked twice from outside, by the dock for one: that is an answer.
+        if (d == Doubt::Paste || self.busy(i, tab)) && self.wins[i].doubt != Some(d) {
+            let w = &mut self.wins[i];
+            (w.doubt, w.pop) = (Some(d), None);
+            w.touch();
+            unsafe {
+                if IsIconic(w.s.hwnd).as_bool() {
+                    let _ = ShowWindow(w.s.hwnd, SW_RESTORE);
+                }
+                let _ = SetForegroundWindow(w.s.hwnd);
+            }
+            return;
+        }
+        self.wins[i].doubt = None;
+        match d {
+            Doubt::CloseTab(n) => self.close_tab(i, n),
+            Doubt::CloseWindow => self.wins[i].closing = true,
+            Doubt::Paste => self.paste_for_good(i),
+        }
+    }
+
+    /// The name in the title and in the lists of windows.
+    fn name(&mut self, i: usize) {
+        let home = S::Computer.get(self.lang);
+        let w = &mut self.wins[i];
+        let title = match &w.tabs {
+            Tabs::Terminal(v) => v.get(w.at).map(|s| s.title().to_owned()),
+            Tabs::Files(v) => v.get(w.at).map(|p| p.folder.title(home)),
+        };
+        if let Some(t) = title.filter(|t| *t != w.title && !t.is_empty()) {
+            let _ = unsafe { SetWindowTextW(w.s.hwnd, &HSTRING::from(&t)) };
+            w.title = t;
+        }
+    }
+
+    fn find(&self, h: isize) -> Option<usize> {
+        self.wins.iter().position(|w| w.id() == h)
+    }
+
+    // -- events
+
+    fn events(&mut self) {
+        while let Some(e) = next_event() {
+            self.event(e);
+        }
+        // Closed here, once nothing refers to them any more.
+        if self.wins.iter().any(|w| w.closing) {
+            for w in self.wins.iter().filter(|w| w.closing) {
+                if !w.zoomed && !w.hidden {
+                    remember(w.tabs.kind(), w.s.size());
+                }
+                door::unmark(w.s.hwnd);
+            }
+            self.wins.retain(|w| !w.closing);
+        }
+    }
+
+    fn event(&mut self, e: Event) {
+        let of = |h| self.find(h);
+        match e {
+            Event::Message(m, wp, lp) => self.message(m, wp, lp),
+            Event::Move(h, x, y) => {
+                if let Some(i) = of(h) {
+                    self.moved(i, x, y);
+                }
+            }
+            Event::Leave(h) => {
+                if let Some(i) = of(h) {
+                    let w = &mut self.wins[i];
+                    w.s.input.pointer = None;
+                    if w.over.take().is_some() {
+                        w.touch();
+                    }
+                }
+            }
+            Event::Down(h, right) => {
+                if let Some(i) = of(h) {
+                    self.pressed(i, right);
+                }
+            }
+            Event::Up(h, right) => {
+                if let Some(i) = of(h) {
+                    self.released(i, right);
+                }
+            }
+            Event::Wheel(h, d) => {
+                if let Some(i) = of(h) {
+                    self.wheel(i, d);
+                }
+            }
+            Event::Key(h, vk) => {
+                if let Some(i) = of(h) {
+                    self.wins[i].swallow = false;
+                    self.key(i, VIRTUAL_KEY(vk));
+                }
+            }
+            Event::Char(h, c) => {
+                if let Some(i) = of(h)
+                    && !std::mem::take(&mut self.wins[i].swallow)
+                {
+                    self.typed(i, c);
+                }
+            }
+            Event::AltChar(h, c) => {
+                if let Some(i) = of(h)
+                    && self.wins[i].pop.is_none()
+                {
+                    self.send(i, &format!("\x1b{c}"));
+                }
+            }
+            Event::Focus(h) | Event::Blur(h) => {
+                if let Some(i) = of(h) {
+                    let on = matches!(e, Event::Focus(_));
+                    self.focused(i, on);
+                }
+            }
+            Event::Placed(h, hidden) => {
+                if let Some(i) = of(h) {
+                    self.placed(i, hidden);
+                }
+            }
+            Event::Close(h) => {
+                if let Some(i) = of(h) {
+                    self.doubt(i, Doubt::CloseWindow);
+                }
+            }
+            Event::Access(h, r) => {
+                if let Some(i) = of(h) {
+                    self.assist(i, r);
+                }
+            }
+            Event::Files(h, at, files) => {
+                if let Some(i) = of(h) {
+                    self.landed(i, at, files);
+                }
+            }
+            Event::Dpi => {}
+        }
+    }
+
+    fn message(&mut self, m: u32, wp: usize, lp: isize) {
+        match m {
+            WM_ASKED => {
+                let text = unsafe { Box::from_raw(wp as *mut String) };
+                let (kind, folder) = text.split_once('\t').unwrap_or((&text, ""));
+                if let Some(k) = Kind::from(kind)
+                    && let Err(e) = self.open(k, folder)
+                {
+                    crate::log(&format!("windows: {e}"));
+                }
+            }
+            WM_PTY if lp == 0 && self.flooded(wp) => {}
+            WM_PTY => self.heard(wp, lp != 0),
+            WM_READ => self.answers(),
+            WM_LOADED => self.loaded(),
+            WM_RELOAD | WM_SETTINGCHANGE | WM_DWMCOLORIZATIONCOLORCHANGED => {
+                // They come in bursts.
+                self.reload_at = Some(Instant::now() + Duration::from_millis(250));
+            }
+            WM_DISPLAYCHANGE => {
+                self.walls.clear();
+                self.wins.iter_mut().for_each(|w| (w.s.dirty, w.s.stale) = (true, true));
+            }
+            WM_DEVICECHANGE if !self.places.is_empty() => self.read_places(),
+            _ => {}
+        }
+    }
+
+    fn placed(&mut self, i: usize, hidden: bool) {
+        let w = &mut self.wins[i];
+        let was = w.hidden;
+        (w.hidden, w.zoomed) = (hidden, unsafe { IsZoomed(w.s.hwnd) }.as_bool());
+        if let Err(e) = w.s.follow(hidden) {
+            crate::log(&format!("windows: {e}"));
+        }
+        w.quick = true;
+        self.glaze(i);
+        if hidden {
+            self.p.gfx.trim();
+        } else {
+            if was {
+                self.catch_up(i);
+            }
+            // Programs draw everything again when the size changes: once is enough, at the end.
+            if !modal() {
+                self.fit(i);
+            }
+        }
+    }
+
+    fn focused(&mut self, i: usize, on: bool) {
+        let w = &mut self.wins[i];
+        w.front = on;
+        w.touch();
+        if !on {
+            (w.pop, w.down) = (None, None);
+            (w.s.input.pressed, w.s.input.keyboard) = (None, false);
+        }
+        self.glaze(i);
+        self.focus_told(i, on);
+        let eco = !self.wins.iter().any(|w| w.front);
+        if eco != self.eco {
+            self.eco = eco;
+            self.save_power(eco);
+        }
+    }
+
+    /// While none of our windows is used, Windows may give us the slow cores: somebody else needs the fast ones.
+    fn save_power(&self, on: bool) {
+        let p = PROCESS_POWER_THROTTLING_STATE {
+            Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+            ControlMask: PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+            StateMask: if on { PROCESS_POWER_THROTTLING_EXECUTION_SPEED } else { 0 },
+        };
+        let size = size_of::<PROCESS_POWER_THROTTLING_STATE>() as u32;
+        let _ = unsafe { SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, (&raw const p).cast(), size) };
+    }
+
+    /// Chooses what shows through the glass. The windows behind, that the system blurs, or the wallpaper, a picture that never
+    /// changes: during a game, on battery, or with a small graphics card, whatever moves behind must not cost anything.
+    fn glaze(&mut self, i: usize) {
+        let mut power = SYSTEM_POWER_STATUS::default();
+        let saving = unsafe { GetSystemPowerStatus(&mut power) }.is_ok() && power.SystemStatusFlag == 1;
+        let small = self.p.gfx.memory < 1 << 30;
+        let plain = self.p.gfx.software || saving || self.game || self.cfg.glass.mode == GlassMode::Solid || self.theme.panel.tint.a >= 1.0;
+        let w = &mut self.wins[i];
+        let target = if (w.front || !small) && !w.zoomed && !plain { 0.0 } else { 1.0 };
+        if w.s.picture.target != target {
+            w.s.picture.target = target;
+            w.s.dirty = true;
+        }
+    }
+
+    /// The picture of the monitor a window is on. Read when it is first needed.
+    fn wall(&mut self, i: usize) -> usize {
+        let m = unsafe { MonitorFromWindow(self.wins[i].s.hwnd, MONITOR_DEFAULTTONEAREST) };
+        let key = m.0 as isize;
+        if let Some(n) = self.walls.iter().position(|w| w.monitor == key) {
+            return n;
+        }
+        let rect = monitor_info(m).rcMonitor;
+        let (w, h) = ((rect.right - rect.left) as u32, (rect.bottom - rect.top) as u32);
+        let source = wallpaper::source(rect, ((w / SHRINK).max(1), (h / SHRINK).max(1)));
+        self.loader.load(vec![Job::Wallpaper { source, screens: vec![key] }]);
+        self.walls.push(Wall { monitor: key, rect, picture: None });
+        self.walls.len() - 1
+    }
+
+    fn loaded(&mut self) {
+        while let Ok(d) = self.loader.rx.try_recv() {
+            match d {
+                Done::Wallpaper { image, screens } => {
+                    let frost = self.theme.panel.frost;
+                    for w in self.walls.iter_mut().filter(|w| screens.contains(&w.monitor)) {
+                        w.picture = Backdrop::from_image(&self.p.gfx, &image, frost).ok();
+                    }
+                    self.wins.iter_mut().for_each(|w| (w.s.dirty, w.s.stale) = (true, true));
+                }
+                Done::Icon { key, px } => {
+                    let icon = self.p.icons.insert(&self.p.gfx, &px).ok();
+                    self.icons.set(key, icon);
+                    self.show_files();
+                }
+                Done::Missing { key, .. } => self.icons.set(key, None),
+                _ => {}
+            }
+        }
+        // The second process has nothing left to do.
+        if self.rest_at.is_some() {
+            self.rest_at = Some(Instant::now() + Duration::from_secs(4));
+        }
+    }
+
+    /// Files are in sight whose pictures have changed.
+    fn show_files(&mut self) {
+        self.wins.iter_mut().filter(|w| w.tabs.kind() == Kind::Files).for_each(|w| w.s.dirty = true);
+    }
+
+    // -- pointer
+
+    fn moved(&mut self, i: usize, x: i32, y: i32) {
+        let w = &mut self.wins[i];
+        let at = (x as f32 / w.s.scale, y as f32 / w.s.scale);
+        w.s.input.pointer = Some(at);
+        let over = w.s.nodes.iter().rev().find(|n| n.rect.contains(at.0, at.1)).map(|n| n.id);
+        if over != w.over {
+            w.over = over;
+            w.touch();
+        }
+        if w.pop.is_none() && w.doubt.is_none() {
+            match w.tabs {
+                Tabs::Terminal(_) => self.terminal_moved(i, at),
+                Tabs::Files(_) => self.files_moved(i, at),
+            }
+        }
+    }
+
+    fn pressed(&mut self, i: usize, right: bool) {
+        let w = &mut self.wins[i];
+        let at = w.pointer();
+        w.s.input.keyboard = false;
+        w.touch();
+        let (n, when, place) = w.clicks;
+        let again = when.elapsed().as_millis() < unsafe { GetDoubleClickTime() } as u128
+            && (place.0 - at.0).abs() < 5.0
+            && (place.1 - at.1).abs() < 5.0;
+        w.clicks = (if again { n + 1 } else { 1 }, Instant::now(), at);
+        let hit = w.s.nodes.iter().rev().find(|n| n.rect.contains(at.0, at.1) && n.action.is_some()).map(|n| n.id);
+        if w.pop.is_some() && hit.is_none() {
+            w.pop = None;
+            return;
+        }
+        w.s.input.pressed = hit;
+        if w.pop.is_some() || w.doubt.is_some() {
+            return;
+        }
+        if !right {
+            w.down = Some(at);
+        }
+        match w.tabs {
+            Tabs::Terminal(_) if hit.is_none() => self.terminal_pressed(i, at, right),
+            Tabs::Files(_) => self.files_pressed(i, at, right),
+            _ => {}
+        }
+    }
+
+    fn released(&mut self, i: usize, right: bool) {
+        let w = &mut self.wins[i];
+        let at = w.pointer();
+        let pressed = w.s.input.pressed.take();
+        let down = w.down.take();
+        w.touch();
+        let hit = w.s.nodes.iter().rev().find(|n| Some(n.id) == pressed && n.rect.contains(at.0, at.1));
+        let action = hit.and_then(|n| n.action.clone());
+        let free = w.pop.is_none() && w.doubt.is_none();
+        match (action, right) {
+            // Files answer when the button goes down.
+            (Some(Action::Suite(Do::Pick(_))), _) if free => self.files_released(i, at),
+            (Some(Action::Suite(d)), false) => self.act(i, d),
+            _ if !free => {}
+            _ => match self.wins[i].tabs {
+                Tabs::Terminal(_) => self.terminal_released(i, at, right, down),
+                Tabs::Files(_) => self.files_released(i, at),
+            },
+        }
+    }
+
+    fn wheel(&mut self, i: usize, d: f32) {
+        if self.wins[i].pop.is_some() || self.wins[i].doubt.is_some() {
+            return;
+        }
+        match self.wins[i].tabs {
+            Tabs::Terminal(_) => self.terminal_wheel(i, d),
+            Tabs::Files(_) => self.files_wheel(i, d),
+        }
+    }
+
+    fn assist(&mut self, i: usize, r: Request) {
+        let w = &mut self.wins[i];
+        w.touch();
+        match r {
+            Request::Click(n) => {
+                if let Some(Action::Suite(d)) = w.s.nodes.iter().find(|x| x.id == n).and_then(|x| x.action.clone()) {
+                    match d {
+                        Do::Pick(n) => self.pick(i, n, false, false),
+                        d => self.act(i, d),
+                    }
+                }
+            }
+            Request::Focus(n) => w.s.input.focus = Some(n),
+            _ => {}
+        }
+    }
+
+    // -- keyboard
+
+    fn key(&mut self, i: usize, vk: VIRTUAL_KEY) {
+        let m = Mods::now();
+        let w = &mut self.wins[i];
+        if w.pop.is_some() || w.doubt.is_some() {
+            w.swallow = true;
+            w.touch();
+            match vk {
+                VK_ESCAPE => (w.pop, w.doubt) = (None, None),
+                VK_UP | VK_DOWN | VK_TAB | VK_LEFT | VK_RIGHT => {
+                    let back = matches!(vk, VK_UP | VK_LEFT) || m.shift;
+                    self.wander(i, back, |r| matches!(r, Role::MenuItem | Role::Button));
+                }
+                VK_RETURN => {
+                    let focus = w.s.input.focus;
+                    let node = w.s.nodes.iter().find(|n| Some(n.id) == focus);
+                    match (node.and_then(|n| n.action.clone()), w.doubt) {
+                        (Some(Action::Suite(d)), _) => self.act(i, d),
+                        (_, Some(_)) => self.act(i, Do::Sure(true)),
+                        _ => {}
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
+        if m.ctrl && !m.alt {
+            let n = w.tabs.len();
+            let to = |step: usize| (w.at + step) % n.max(1);
+            let d = match (vk, m.shift) {
+                (VK_TAB, false) => Some(Do::Tab(to(1))),
+                (VK_TAB, true) => Some(Do::Tab(to(n - 1))),
+                (VK_T, true) => Some(Do::NewTab),
+                (VK_W, true) => Some(Do::CloseTab(w.at)),
+                _ => None,
+            };
+            if let Some(d) = d {
+                w.swallow = true;
+                return self.act(i, d);
+            }
+            if vk == VK_N && m.shift && w.tabs.kind() == Kind::Terminal {
+                w.swallow = true;
+                if let Err(e) = self.open(Kind::Terminal, "") {
+                    crate::log(&format!("windows: {e}"));
+                }
+                return;
+            }
+        }
+        match w.tabs {
+            Tabs::Terminal(_) => self.terminal_key(i, vk, m),
+            Tabs::Files(_) => self.files_key(i, vk, m),
+        }
+    }
+
+    /// Moves the focus to the next control of these kinds.
+    fn wander(&mut self, i: usize, back: bool, of: fn(Role) -> bool) {
+        let input = &mut self.wins[i].s;
+        let all: Vec<u64> = input.nodes.iter().filter(|n| of(n.role) && n.action.is_some()).map(|n| n.id).collect();
+        if all.is_empty() {
+            return;
+        }
+        let at = all.iter().position(|n| Some(*n) == input.input.focus);
+        let next = match (at, back) {
+            (None, false) => 0,
+            (None, true) => all.len() - 1,
+            (Some(n), false) => (n + 1) % all.len(),
+            (Some(n), true) => (n + all.len() - 1) % all.len(),
+        };
+        (input.input.focus, input.input.keyboard) = (Some(all[next]), true);
+    }
+
+    fn typed(&mut self, i: usize, c: char) {
+        if self.wins[i].pop.is_some() || self.wins[i].doubt.is_some() {
+            return;
+        }
+        match self.wins[i].tabs {
+            Tabs::Terminal(_) => self.terminal_typed(i, c),
+            Tabs::Files(_) => self.files_typed(i, c),
+        }
+    }
+
+    // -- actions
+
+    fn act(&mut self, i: usize, d: Do) {
+        let w = &mut self.wins[i];
+        w.touch();
+        w.pop = None;
+        let h = w.s.hwnd;
+        match d {
+            Do::Tab(n) => self.choose(i, n),
+            Do::CloseTab(n) => self.doubt(i, Doubt::CloseTab(n)),
+            Do::NewTab => {
+                let folder = self.here(i);
+                self.new_tab(i, &folder, None);
+            }
+            Do::Shells => {
+                self.know_shells();
+                let choices = self.shells.iter().enumerate().map(|(n, s)| Choice::new(s.name.clone(), "", Do::Shell(n))).collect();
+                let w = &mut self.wins[i];
+                let at =
+                    w.s.nodes.iter().find(|n| n.id == id("shells")).map_or((40.0, STRIP), |n| (n.rect.x - 20.0, n.rect.bottom() + 6.0));
+                w.pop = Some(Pop { at, choices });
+                w.s.input.focus = None;
+            }
+            Do::Shell(n) => self.new_tab(i, "", Some(n)),
+            Do::Minimize => drop(unsafe { ShowWindow(h, SW_MINIMIZE) }),
+            Do::Maximize => drop(unsafe { ShowWindow(h, if w.zoomed { SW_RESTORE } else { SW_MAXIMIZE }) }),
+            Do::Close => self.doubt(i, Doubt::CloseWindow),
+            Do::Sure(true) => {
+                if let Some(d) = w.doubt {
+                    self.doubt(i, d);
+                }
+            }
+            Do::Sure(false) => w.doubt = None,
+            d => match w.tabs {
+                Tabs::Terminal(_) => {}
+                Tabs::Files(_) => self.files_act(i, d),
+            },
+        }
+    }
+
+    /// The folder a new tab starts in.
+    fn here(&self, i: usize) -> String {
+        match &self.wins[i].tabs {
+            Tabs::Terminal(_) => String::new(),
+            Tabs::Files(v) => v.get(self.wins[i].at).map(|p| p.folder.path.clone()).unwrap_or_default(),
+        }
+    }
+
+    // -- time
+
+    /// How long there is nothing to do, and the folders to watch meanwhile.
+    fn sleep(&self) -> (u32, Vec<HANDLE>) {
+        let now = Instant::now();
+        let frames = self.wins.iter().filter(|w| w.s.dirty && !w.hidden).map(|w| w.not_before.unwrap_or(now));
+        let next = frames
+            .chain(self.rest_at)
+            .chain(self.reload_at)
+            .chain(self.front_at)
+            .chain(self.floods.iter().map(|f| f.1))
+            .chain(self.next_reading())
+            .min();
+        let ms = next.map_or(INFINITE, |t| (t.saturating_duration_since(now).as_micros() as u32).div_ceil(1000));
+        // Windows waits for 63 things at most, and for its own messages.
+        (ms, self.watched().take(60).collect())
+    }
+
+    fn timers(&mut self) {
+        let now = Instant::now();
+        if self.rest_at.is_some_and(|t| t <= now) {
+            self.rest_at = None;
+            self.loader.rest();
+        }
+        while let Some(n) = self.floods.iter().position(|f| f.1 <= now) {
+            let (id, _) = self.floods.swap_remove(n);
+            self.heard(id, false);
+        }
+        if ANOTHER.take() {
+            // Games take the screen a moment after they have come to the front.
+            self.front_at = Some(now + Duration::from_millis(900));
+        }
+        if self.front_at.is_some_and(|t| t <= now) {
+            self.front_at = None;
+            let game = playing();
+            if game != self.game {
+                self.game = game;
+                (0..self.wins.len()).for_each(|i| self.glaze(i));
+            }
+        }
+        if self.reload_at.is_some_and(|t| t <= now) {
+            self.reload_at = None;
+            self.reload();
+        }
+        self.read_again(now);
+    }
+
+    /// A window that has the whole screen for itself stands before this one.
+    fn covered(&self, i: usize) -> bool {
+        let w = &self.wins[i];
+        if w.front {
+            return false;
+        }
+        unsafe {
+            let front = GetForegroundWindow();
+            let mut r = RECT::default();
+            if front.is_invalid() || GetWindowRect(front, &mut r).is_err() {
+                return false;
+            }
+            let mut pid = 0;
+            GetWindowThreadProcessId(front, Some(&mut pid));
+            let s = monitor_info(MonitorFromWindow(w.s.hwnd, MONITOR_DEFAULTTONEAREST)).rcMonitor;
+            // The desktop itself fills the screen too, and covers nothing.
+            let mut class = [0u16; 32];
+            let n = windows::Win32::UI::WindowsAndMessaging::GetClassNameW(front, &mut class).max(0) as usize;
+            let desktop = ["Progman", "WorkerW", "oedess"].contains(&String::from_utf16_lossy(&class[..n]).as_str());
+            pid != std::process::id() && !desktop && r.left <= s.left && r.top <= s.top && r.right >= s.right && r.bottom >= s.bottom
+        }
+    }
+
+    fn paint(&mut self) {
+        for i in 0..self.wins.len() {
+            let now = Instant::now();
+            let w = &self.wins[i];
+            if w.hidden || !w.s.dirty && !w.s.moving || w.closing {
+                continue;
+            }
+            if w.not_before.is_some_and(|t| t > now) && !w.s.moving {
+                continue;
+            }
+            if self.covered(i) {
+                // Looked at again now and then: nobody says when a game goes away.
+                (self.wins[i].not_before, self.wins[i].s.dirty) = (Some(now + Duration::from_millis(700)), true);
+                self.wins[i].s.moving = false;
+                continue;
+            }
+            if let Err(e) = self.draw(i) {
+                crate::log(&format!("windows: {e}"));
+                // The driver has been updated or has given up. What runs in the terminals must not pay for it.
+                if let Err(e) = self.revive() {
+                    crate::log(&format!("windows, again: {e}"));
+                    self.wins[i].not_before = Some(now + Duration::from_secs(2));
+                }
+            }
+        }
+    }
+
+    fn revive(&mut self) -> Result<()> {
+        self.p = Painter::new(&self.cfg.font, look::text_scale())?;
+        self.icons = Icons::default();
+        self.walls.clear();
+        for w in &mut self.wins {
+            w.s.revive(&self.p.gfx)?;
+        }
+        self.set_font()
+    }
+
+    fn draw(&mut self, i: usize) -> Result<()> {
+        // Only when it shows: most windows live and die without ever needing it.
+        let wall = (self.wins[i].s.picture.target > 0.0).then(|| self.wall(i));
+        self.want_icons(i);
+        let now = Instant::now();
+        let Self { p, wins, walls, theme, lang, cfg, icons, places, cut, cell, still, .. } = self;
+        let w = &mut wins[i];
+        let known = wall.map(|n| &walls[n]);
+        let env = SurfaceEnv {
+            backdrop: known.and_then(|w| w.picture.as_ref()),
+            theme,
+            lang: *lang,
+            dt: now.duration_since(w.last).as_secs_f32().min(1.0 / 50.0),
+            still: *still,
+        };
+        let screen = known.map_or(w.s.screen_rect(), |w| w.rect);
+        w.last = now;
+        let size = w.s.size();
+        let kind = w.tabs.kind();
+        let veil = if kind == Kind::Terminal { cfg.terminal.opacity } else { 0.42 };
+        let home = S::Computer.get(*lang);
+        let names: Vec<String> = match &w.tabs {
+            Tabs::Terminal(v) => v.iter().map(|s| s.title().to_owned()).collect(),
+            Tabs::Files(v) => v.iter().map(|p| p.folder.title(home)).collect(),
+        };
+        let frame = Frame {
+            tabs: names.iter().map(String::as_str).collect(),
+            glyph: if kind == Kind::Terminal { crate::gfx::glyphs::Glyph::Terminal } else { crate::gfx::glyphs::Glyph::Folder },
+            at: w.at,
+            kinds: kind == Kind::Terminal,
+            zoomed: w.zoomed,
+            front: w.front,
+        };
+        let (zoomed, at, front) = (w.zoomed, w.at, w.front);
+        let body = w.body();
+        let lines = w.clip.trim_end().lines().count().to_string();
+        let (tabs, pop, doubt) = (&mut w.tabs, &w.pop, w.doubt);
+        if let Tabs::Files(v) = tabs
+            && let Some(p) = v.get_mut(at)
+        {
+            p.step(env.dt, *still);
+        }
+        let tabs = &*tabs;
+        let scrolling = matches!(tabs, Tabs::Files(v) if v.get(at).is_some_and(|p| !p.folder.scroll.settled()));
+        w.s.paint_app(
+            p,
+            screen,
+            env,
+            |ui| frame::ground(ui, size, zoomed, veil),
+            |ui| {
+                match tabs {
+                    Tabs::Terminal(v) => {
+                        if let Some(s) = v.get(at) {
+                            s.view(*cell, front).draw(ui, body);
+                        }
+                    }
+                    Tabs::Files(v) => {
+                        if let Some(p) = v.get(at) {
+                            p.view(icons, places, cut).draw(ui, size);
+                        }
+                    }
+                }
+                frame::strip(ui, &frame, size.0);
+                if let Some(p) = pop {
+                    frame::pop(ui, p, size);
+                }
+                if let Some(d) = doubt {
+                    let (a, b, c) = match d {
+                        Doubt::Paste => (S::PasteLines, S::PasteLinesHint, S::Paste),
+                        _ => (S::StillBusy, S::StillBusyHint, S::CloseAnyway),
+                    };
+                    let title = ui.tr(a).replace("{}", &lines);
+                    let (hint, yes) = (ui.tr(b), ui.tr(c));
+                    frame::question(ui, &title, hint, yes, d != Doubt::Paste, size);
+                }
+                ui.moving |= scrolling;
+            },
+        )?;
+        w.s.title(STRIP);
+        w.s.dirty = w.s.moving;
+        w.not_before = Some(now + if std::mem::take(&mut w.quick) { QUICK } else { LAZY });
+        Ok(())
+    }
+}
+
+/// Which keys are held.
+#[derive(Clone, Copy, Default)]
+struct Mods {
+    ctrl: bool,
+    shift: bool,
+    alt: bool,
+}
+
+impl Mods {
+    fn now() -> Self {
+        let held = |k: VIRTUAL_KEY| unsafe { GetKeyState(k.0 as i32) } < 0;
+        Self { ctrl: held(VK_CONTROL), shift: held(VK_SHIFT), alt: held(VK_MENU) }
+    }
+
+    /// As terminals count them.
+    fn bits(self) -> u8 {
+        self.shift as u8 | (self.alt as u8) << 1 | (self.ctrl as u8) << 2
+    }
+}
+
+/// What a key does to a line being written. Returns whether it did something.
+fn edit(f: &mut Field, vk: VIRTUAL_KEY, m: Mods) -> bool {
+    match vk {
+        VK_LEFT => f.go(Go::Left, m.shift),
+        VK_RIGHT => f.go(Go::Right, m.shift),
+        VK_HOME => f.go(Go::Start, m.shift),
+        VK_END => f.go(Go::End, m.shift),
+        VK_DELETE => f.delete(),
+        VK_BACK if m.ctrl => f.backspace_word(),
+        VK_BACK => f.backspace(),
+        _ => return false,
+    }
+    true
+}
+
+/// A character for the same line, or one of its shortcuts.
+fn write(f: &mut Field, c: char, owner: HWND) {
+    match c {
+        '\u{1}' => f.select_all(),
+        '\u{3}' | '\u{18}' if !f.selected().is_empty() => {
+            clipboard::set_text(owner, f.selected());
+            if c == '\u{18}' {
+                f.cut();
+            }
+        }
+        '\u{16}' => {
+            if let Some(t) = clipboard::text() {
+                f.insert(t.lines().next().unwrap_or_default());
+            }
+        }
+        c if !c.is_control() => f.insert(c.encode_utf8(&mut [0; 4])),
+        _ => {}
+    }
+}
+
+fn read_config() -> Config {
+    let text = std::fs::read_to_string(config_dir().join("config.toml")).unwrap_or_default();
+    // Being written, or written wrong: the dock says so.
+    Config::parse(&text).unwrap_or_default()
+}
+
+fn monitor_info(m: HMONITOR) -> MONITORINFO {
+    let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    let _ = unsafe { GetMonitorInfoW(m, &mut i) };
+    i
+}
+
+/// Its own picture for the lists of windows.
+fn dress(h: HWND, kind: Kind) {
+    unsafe {
+        let Ok(module) = windows::Win32::System::LibraryLoader::GetModuleHandleW(None) else { return };
+        for (which, side) in [(ICON_BIG, SM_CXICON), (ICON_SMALL, SM_CXSMICON)] {
+            let side = GetSystemMetrics(side);
+            let name = windows::core::PCWSTR(kind.icon() as usize as _);
+            if let Ok(i) = LoadImageW(Some(module.into()), name, IMAGE_ICON, side, side, LR_SHARED) {
+                SendMessageW(h, WM_SETICON, Some(WPARAM(which as usize)), Some(LPARAM(i.0 as isize)));
+            }
+        }
+    }
+}
+
+fn sizes_file() -> Option<std::path::PathBuf> {
+    Some(std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("oedess").join("windows.txt"))
+}
+
+/// The size the last window of this kind had when it was closed.
+fn remembered(kind: Kind) -> Option<(f32, f32)> {
+    let text = std::fs::read_to_string(sizes_file()?).ok()?;
+    let line = text.lines().find_map(|l| l.strip_prefix(kind.key())?.strip_prefix('='))?;
+    let (w, h) = line.split_once('x')?;
+    let ok = |v: &str| v.parse::<f32>().ok().filter(|v| (200.0..20_000.0).contains(v));
+    Some((ok(w)?, ok(h)?))
+}
+
+fn remember(kind: Kind, (w, h): (f32, f32)) {
+    let Some(file) = sizes_file() else { return };
+    let old = std::fs::read_to_string(&file).unwrap_or_default();
+    let others = old.lines().filter(|l| !l.starts_with(kind.key())).map(|l| format!("{l}\n"));
+    let text: String = others.chain([format!("{}={}x{}\n", kind.key(), w.round(), h.round())]).collect();
+    if text != old {
+        let _ = file.parent().map(std::fs::create_dir_all);
+        let _ = std::fs::write(file, text);
+    }
+}
+
+/// How a cell is counted from a place in the window.
+fn cell_at(at: (f32, f32), body: Rect, cell: (f32, f32), scale: f32) -> (i32, i32) {
+    let r = crate::views::terminal::inside(body);
+    let (w, h) = cell_px(cell, scale);
+    (((at.0 - r.x) * scale / w).floor() as i32, ((at.1 - r.y) * scale / h).floor() as i32)
+}

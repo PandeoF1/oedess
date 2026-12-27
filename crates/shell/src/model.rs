@@ -5,6 +5,7 @@ use oedess_core::config::{City, Module, Widget};
 use oedess_core::field::Field;
 use oedess_core::history::History;
 use oedess_core::ics::Event;
+use oedess_core::listing::Sort;
 use oedess_core::smbios::MemoryModule;
 use oedess_core::tiling::Tile;
 
@@ -111,6 +112,8 @@ pub enum Action {
     OpenLog,
     /// Keeps a window above the others, or no longer.
     OnTop(isize),
+    /// Something to do in a window of ours that stands in a process of its own.
+    Suite(Do),
     Quit,
 }
 
@@ -247,6 +250,52 @@ pub enum Tab {
     Widgets,
     Plugins,
     General,
+}
+
+/// What can be done in a terminal or a file window.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Do {
+    Tab(usize),
+    CloseTab(usize),
+    NewTab,
+    /// The other kinds of tab there are.
+    Shells,
+    /// A tab with this shell.
+    Shell(usize),
+    Minimize,
+    Maximize,
+    Close,
+    /// Go on although something is still running, or not.
+    Sure(bool),
+    Copy,
+    Paste,
+    SelectAll,
+
+    /// This folder. Empty: the computer itself.
+    Go(String),
+    /// Through the folders seen before: -1 or 1.
+    Travel(i32),
+    Up,
+    Reload,
+    EditPath,
+    Filter,
+    Sort(Sort),
+    /// As pictures rather than rows.
+    Pictures(bool),
+    /// One of the files in sight.
+    Pick(usize),
+    Open,
+    OpenInTab,
+    OpenTerminal,
+    Cut,
+    Rename,
+    Trash,
+    NewFolder,
+    Properties,
+    /// The menu of Windows for the same file.
+    More,
+    /// Hidden files too.
+    Hidden(bool),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

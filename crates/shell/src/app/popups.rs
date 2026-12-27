@@ -167,7 +167,7 @@ impl App {
         if self.screens.len() > 1 && self.wins.iter().any(|w| w.key == key && w.hwnd == self.front) {
             v.push(Entry::new(S::NextScreen.get(l), "", Action::Window(WindowOp::NextScreen)));
         }
-        if !key.starts_with("shell:") {
+        if !key.starts_with("shell:") && suite::of(key).is_none() {
             v.push(Entry::new(S::ShowInFolder.get(l), "", Action::ShowInFolder(key.into())));
         }
         v.push(Entry::rule());

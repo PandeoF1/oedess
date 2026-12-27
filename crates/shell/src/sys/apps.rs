@@ -16,7 +16,7 @@ use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{BOOL, Interface, PCWSTR, PWSTR, w};
 
-use super::{from_wide, prism, wide};
+use super::{from_wide, prism, suite, wide};
 use crate::model::Program;
 
 const APPS_FOLDER: &str = "shell:AppsFolder\\";
@@ -125,6 +125,9 @@ fn app_of(h: HWND) -> Option<String> {
     unsafe {
         let mut pid = 0;
         GetWindowThreadProcessId(h, Some(&mut pid));
+        if let Some(k) = suite::kind_of(h) {
+            return Some(k.target());
+        }
         let exe = exe_of(pid)?;
         // Store applications live inside a shared host process; the window itself says who it is.
         if exe.file_name().is_some_and(|n| n.eq_ignore_ascii_case("ApplicationFrameHost.exe")) {
@@ -196,6 +199,9 @@ pub fn key_of(p: &Path) -> String {
 fn display_name(key: &str) -> String {
     if let Some(id) = prism::id_of(key) {
         return prism::title(id);
+    }
+    if let Some(k) = suite::of(key) {
+        return k.name(suite::language()).into();
     }
     if key.starts_with(APPS_FOLDER) {
         return shell_name(key).unwrap_or_else(|| key[APPS_FOLDER.len()..].to_owned());
@@ -358,6 +364,9 @@ pub fn resolve(entry: &str) -> Option<Pin> {
     if let Some(id) = prism::id_of(entry) {
         return prism::place(id).map(|_| Pin { key: entry.to_owned(), target: entry.to_owned(), name: Some(prism::title(id)) });
     }
+    if let Some(k) = suite::of(entry) {
+        return Some(Pin { key: k.target(), target: k.target(), name: None });
+    }
     if entry.to_ascii_lowercase().starts_with(&APPS_FOLDER.to_ascii_lowercase()) {
         let target = format!("{APPS_FOLDER}{}", &entry[APPS_FOLDER.len()..]);
         // A classic program listed there still shows windows that belong to its executable.
@@ -424,8 +433,38 @@ pub fn open(target: &str) {
     if let Some(id) = prism::id_of(target) {
         return prism::launch(id);
     }
+    if let Some(k) = suite::of(target) {
+        return suite::open(k, "");
+    }
     unsafe {
         ShellExecuteW(None, w!("open"), &wide(target), None, None, SW_SHOWNORMAL);
+    }
+}
+
+/// Opens a file from its own folder, in a copy of oedess that ends right after: whatever other programs plug into the shell is
+/// loaded there, and leaves with it.
+pub fn open_aside(target: &str, folder: &str) {
+    let Ok(exe) = std::env::current_exe() else { return };
+    if let Ok(c) = std::process::Command::new(exe).args(["--run", target, folder]).spawn() {
+        let _ = unsafe { AllowSetForegroundWindow(c.id()) };
+    }
+}
+
+/// Body of that copy.
+pub fn run(target: &str, folder: &str) -> windows::core::Result<()> {
+    unsafe {
+        let _ = AllowSetForegroundWindow(ASFW_ANY);
+        let (file, dir) = (wide(target), wide(folder));
+        let mut i = SHELLEXECUTEINFOW {
+            cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+            // The process ends as soon as this returns.
+            fMask: SEE_MASK_NOASYNC,
+            lpFile: PCWSTR(file.as_ptr()),
+            lpDirectory: PCWSTR(dir.as_ptr()),
+            nShow: SW_SHOWNORMAL.0,
+            ..Default::default()
+        };
+        ShellExecuteExW(&mut i)
     }
 }
 

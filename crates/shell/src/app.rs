@@ -56,8 +56,8 @@ use crate::sys::tray::Tray;
 use crate::sys::weather::{self, Forecast};
 use crate::sys::winkey::{self, PHANTOM, WinKey};
 use crate::sys::{
-    about, agenda, clipboard, commands, config_dir, heat, helper, look, menus, net, pads, pictures, prism, stats, taskbar, thermometer,
-    wallpaper,
+    about, agenda, clipboard, commands, config_dir, heat, helper, look, menus, net, pads, pictures, prism, stats, suite, taskbar,
+    thermometer, wallpaper,
 };
 use crate::ui::{Id, Input, Node, Role, Ui};
 use crate::views::bar::BarView;
@@ -499,6 +499,7 @@ impl App {
         }
         me.follow_explorer();
         me.find_screens();
+        suite::speak(me.lang);
         prism::enable(me.cfg.plugins.prism);
         me.model.prism = prism::present();
         me.load_pins();
@@ -1000,6 +1001,12 @@ impl App {
     fn configure(&mut self, wallpaper: bool) -> Result<()> {
         self.theme = Theme::resolve(&self.cfg, &self.sys);
         self.lang = Lang::pick(&self.cfg.language, &look::language());
+        if suite::language() != self.lang {
+            suite::speak(self.lang);
+            self.windows.forget();
+        }
+        // The other windows of ours look the same.
+        suite::reload();
         self.model.dark = self.theme.dark;
         self.read_calendar();
         if self.widget(Widget::System) {
@@ -1151,9 +1158,11 @@ impl App {
         self.model.motionless = !self.sys.animations;
         self.model.stats.heat_shown = [self.cfg.monitor.cpu_temperature, self.cfg.monitor.gpu_temperature];
         let switch = self.cfg.apps.switcher;
-        winkey::listen(self.ctl, tap, shots, switch);
-        if (tap || shots || switch) != self.winkey.is_some() {
-            self.winkey = if tap || shots || switch { WinKey::start() } else { None };
+        let folders = self.cfg.apps.files;
+        winkey::listen(self.ctl, tap, shots, switch, folders);
+        let any = tap || shots || switch || folders;
+        if any != self.winkey.is_some() {
+            self.winkey = if any { WinKey::start() } else { None };
         }
 
         self.watch_titles();
@@ -1957,6 +1966,11 @@ impl App {
                 None => self.launch(key),
             },
         }
+    }
+
+    /// Opens a file, or a folder in the window the user has chosen for them.
+    fn open_path(&self, path: &str) {
+        if self.cfg.apps.files && std::path::Path::new(path).is_dir() { suite::open(suite::Kind::Files, path) } else { apps::open(path) }
     }
 
     fn launch(&mut self, key: &str) {

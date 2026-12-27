@@ -7,6 +7,8 @@ pub mod control;
 pub mod desk;
 pub mod displays;
 pub mod dock;
+pub mod files;
+pub mod frame;
 pub mod launcher;
 pub mod menu;
 pub mod network;
@@ -16,6 +18,7 @@ pub mod probe;
 pub mod settings;
 pub mod switcher;
 pub mod tasks;
+pub mod terminal;
 pub mod widgets;
 
 use oedess_core::geom::Rect;

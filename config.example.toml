@@ -92,3 +92,11 @@ disable = false             # turning a screen off: false covers it in black, tr
 task_manager = true         # false: the menus open the one of Windows
 switcher = true             # false: Alt+Tab opens the one of Windows
 title_menu = true           # a right click on any title bar: keep on top, tile, close. With Shift, the one of Windows
+files = true                # folders opened from here, and Win+E, in Œdess Files. false: in the Explorer of Windows
+
+[terminal]
+shell = ""                  # command to start; empty: PowerShell 7 if it is there, or the one of Windows
+font = ""                   # empty: Cascadia Mono
+size = 13.0
+opacity = 0.55              # 0: as clear as the other panels, 1: plain
+scrollback = 5000           # lines that are remembered

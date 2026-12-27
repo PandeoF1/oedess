@@ -6,8 +6,8 @@
 //! The window procedure does no work. It turns messages into [`Event`]s that the application handles once the call stack
 //! has unwound, so no Windows callback ever finds our state half-updated.
 
-use std::cell::RefCell;
-use std::collections::VecDeque;
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, VecDeque};
 
 use oedess_core::geom::Rect;
 use oedess_core::motion::Spring;
@@ -15,18 +15,20 @@ use windows::UI::Composition::Desktop::DesktopWindowTarget;
 use windows::UI::Composition::{CompositionStretch, Compositor, ContainerVisual, RectangleClip, SpriteVisual};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Direct3D11::{ID3D11RenderTargetView, ID3D11Texture2D};
-use windows::Win32::Graphics::Dwm::{DWMWA_USE_HOSTBACKDROPBRUSH, DwmSetWindowAttribute};
+use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Graphics::Dxgi::*;
-use windows::Win32::Graphics::Gdi::{CombineRgn, CreateRectRgn, DeleteObject, RGN_OR, SetWindowRgn, ValidateRect};
+use windows::Win32::Graphics::Gdi::{ClientToScreen, CombineRgn, CreateRectRgn, DeleteObject, RGN_OR, SetWindowRgn, ValidateRect};
+use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::WinRT::Composition::{ICompositorDesktopInterop, ICompositorInterop};
 use windows::Win32::System::WinRT::*;
-use windows::Win32::UI::Controls::WM_MOUSELEAVE;
+use windows::Win32::UI::Controls::{MARGINS, WM_MOUSELEAVE};
+use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent};
 use windows::Win32::UI::Shell::{DragAcceptFiles, DragFinish, DragQueryFileW, DragQueryPoint, HDROP};
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{BOOL, HSTRING, Interface, Result, w};
+use windows::core::{BOOL, HSTRING, Interface, PCWSTR, Result, w};
 use windows_numerics::{Vector2, Vector3};
 
 use crate::access;
@@ -75,6 +77,14 @@ pub enum Event {
     Char(isize, char),
     Blur(isize),
     Access(isize, access::Request),
+    /// The window has the keyboard.
+    Focus(isize),
+    /// A character typed while Alt was held.
+    AltChar(isize, char),
+    /// The window is asked to go.
+    Close(isize),
+    /// The system has moved or resized the window; whether it is out of sight.
+    Placed(isize, bool),
     /// Files let go of over the window, at this point.
     Files(isize, (i32, i32), Vec<String>),
     Dpi,
@@ -86,6 +96,33 @@ thread_local!(static QUEUE: RefCell<VecDeque<Event>> = RefCell::default());
 
 pub fn next_event() -> Option<Event> {
     QUEUE.with_borrow_mut(VecDeque::pop_front)
+}
+
+thread_local!(static PUMP: Cell<Option<fn()>> = const { Cell::new(None) });
+thread_local!(static MODAL: Cell<bool> = const { Cell::new(false) });
+thread_local!(static TITLES: RefCell<HashMap<isize, Title>> = RefCell::default());
+
+/// The part of an ordinary window that moves it, in pixels: how high it is, and what in it is there to be clicked.
+#[derive(Default)]
+struct Title {
+    height: i32,
+    holes: Vec<[i32; 4]>,
+}
+
+/// What to run after each message while the system has a loop of its own, because a window is being moved or resized: ours is
+/// stuck until then.
+pub fn on_message(f: fn()) {
+    PUMP.set(Some(f));
+}
+
+pub fn pump() {
+    if let Some(f) = PUMP.get().filter(|_| MODAL.get()) {
+        f();
+    }
+}
+
+pub fn modal() -> bool {
+    MODAL.get()
 }
 
 pub fn push(e: Event) {
@@ -123,16 +160,7 @@ pub fn controller() -> Result<HWND> {
     unsafe {
         let instance = GetModuleHandleW(None)?.into();
         for (name, proc) in [(w!("oedess"), surface_proc as WindowProc), (w!("oedess.controller"), controller_proc)] {
-            let class = WNDCLASSW {
-                lpfnWndProc: Some(proc),
-                hInstance: instance,
-                hCursor: LoadCursorW(None, IDC_ARROW)?,
-                // The logo, placed in the executable by build.rs.
-                hIcon: LoadIconW(Some(instance), windows::core::PCWSTR(1 as _)).unwrap_or_default(),
-                lpszClassName: name,
-                ..Default::default()
-            };
-            RegisterClassW(&class);
+            register(name, proc)?;
         }
         // Top-level, not message-only: broadcasts such as WM_SETTINGCHANGE skip message-only windows.
         let h = CreateWindowExW(
@@ -158,6 +186,178 @@ pub fn controller() -> Result<HWND> {
 }
 
 type WindowProc = unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT;
+
+unsafe fn register(name: PCWSTR, proc: WindowProc) -> Result<()> {
+    unsafe {
+        let instance = GetModuleHandleW(None)?.into();
+        let class = WNDCLASSW {
+            lpfnWndProc: Some(proc),
+            hInstance: instance,
+            hCursor: LoadCursorW(None, IDC_ARROW)?,
+            // The logo, placed in the executable by build.rs.
+            hIcon: LoadIconW(Some(instance), PCWSTR(1 as _)).unwrap_or_default(),
+            lpszClassName: name,
+            ..Default::default()
+        };
+        RegisterClassW(&class);
+        Ok(())
+    }
+}
+
+/// The class of ordinary windows, and the invisible one that hears about the rest: other copies, threads, settings.
+pub fn host() -> Result<HWND> {
+    unsafe {
+        register(w!("oedess.app"), app_proc)?;
+        register(w!("oedess.suite"), host_proc)?;
+        let instance = GetModuleHandleW(None)?.into();
+        CreateWindowExW(WS_EX_TOOLWINDOW, w!("oedess.suite"), w!("oedess"), WS_POPUP, 0, 0, 0, 0, None, None, Some(instance), None)
+    }
+}
+
+/// What another copy of oedess asked for, in words.
+pub const WM_ASKED: u32 = WM_APP + 21;
+/// The settings have changed.
+pub const WM_RELOAD: u32 = WM_APP + 22;
+
+unsafe extern "system" fn host_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let r = match m {
+        WM_COPYDATA => {
+            let d = unsafe { &*(lp.0 as *const COPYDATASTRUCT) };
+            // Anybody may send this: a kind of window and a folder, nothing that could be run.
+            if d.dwData == WM_ASKED as usize && d.cbData % 2 == 0 && d.cbData < 1 << 16 && !d.lpData.is_null() {
+                let mut text = vec![0u16; d.cbData as usize / 2];
+                unsafe { std::ptr::copy_nonoverlapping(d.lpData.cast::<u8>(), text.as_mut_ptr().cast::<u8>(), d.cbData as usize) };
+                push(Event::Message(WM_ASKED, Box::into_raw(Box::new(String::from_utf16_lossy(&text))) as usize, 0));
+            }
+            LRESULT(1)
+        }
+        WM_ASKED => LRESULT(0),
+        WM_SETTINGCHANGE | WM_DISPLAYCHANGE | WM_DWMCOLORIZATIONCOLORCHANGED | WM_DEVICECHANGE | WM_APP..=0xBFFF => {
+            push(Event::Message(m, wp.0, lp.0));
+            LRESULT(1)
+        }
+        _ => return unsafe { DefWindowProcW(h, m, wp, lp) },
+    };
+    pump();
+    r
+}
+
+/// How far the edges of a window can be caught, in pixels.
+unsafe fn border(h: HWND) -> i32 {
+    unsafe {
+        let dpi = GetDpiForWindow(h);
+        GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi)
+    }
+}
+
+/// An ordinary window: the system moves, resizes, snaps and shades it, and we draw all of it, its title bar included.
+unsafe extern "system" fn app_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let id = h.0 as isize;
+    let r = unsafe {
+        match m {
+            // All of it is ours. Maximised, its edges hang over those of the screen.
+            WM_NCCALCSIZE if wp.0 != 0 => {
+                if IsZoomed(h).as_bool() {
+                    let r = &mut (*(lp.0 as *mut NCCALCSIZE_PARAMS)).rgrc[0];
+                    let b = border(h);
+                    (r.left, r.top, r.right, r.bottom) = (r.left + b, r.top + b, r.right - b, r.bottom - b);
+                }
+                LRESULT(0)
+            }
+            WM_NCHITTEST => {
+                let mut r = RECT::default();
+                let _ = GetWindowRect(h, &mut r);
+                let zoomed = IsZoomed(h).as_bool();
+                let b = border(h);
+                let (x, y) = ((lp.0 & 0xffff) as i16 as i32 - r.left, (lp.0 >> 16 & 0xffff) as i16 as i32 - r.top);
+                let edge = |v: i32, size: i32| if zoomed { 1 } else { (v >= b) as i32 + (v >= size - b) as i32 };
+                let hit = match (edge(x, r.right - r.left), edge(y, r.bottom - r.top)) {
+                    (0, 0) => HTTOPLEFT,
+                    (1, 0) => HTTOP,
+                    (2, 0) => HTTOPRIGHT,
+                    (0, 1) => HTLEFT,
+                    (2, 1) => HTRIGHT,
+                    (0, 2) => HTBOTTOMLEFT,
+                    (1, 2) => HTBOTTOM,
+                    (2, 2) => HTBOTTOMRIGHT,
+                    _ => {
+                        let (x, y) = if zoomed { (x - b, y - b) } else { (x, y) };
+                        let inside = |r: &[i32; 4]| x >= r[0] && y >= r[1] && x < r[2] && y < r[3];
+                        TITLES.with_borrow(|t| {
+                            let free = t.get(&id).is_some_and(|t| y < t.height && !t.holes.iter().any(inside));
+                            if free { HTCAPTION } else { HTCLIENT }
+                        })
+                    }
+                };
+                return LRESULT(hit as isize);
+            }
+            WM_GETMINMAXINFO => {
+                let k = GetDpiForWindow(h).max(96) as i32;
+                (*(lp.0 as *mut MINMAXINFO)).ptMinTrackSize = POINT { x: 520 * k / 96, y: 340 * k / 96 };
+                LRESULT(0)
+            }
+            WM_ENTERSIZEMOVE => {
+                MODAL.set(true);
+                LRESULT(0)
+            }
+            WM_EXITSIZEMOVE => {
+                MODAL.set(false);
+                push(Event::Placed(id, false));
+                LRESULT(0)
+            }
+            WM_SIZE | WM_MOVE => {
+                push(Event::Placed(id, IsIconic(h).as_bool()));
+                LRESULT(0)
+            }
+            WM_DPICHANGED => {
+                let r = &*(lp.0 as *const RECT);
+                let _ = SetWindowPos(h, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
+                push(Event::Placed(id, false));
+                LRESULT(0)
+            }
+            // Without a frame there is nothing for the system to paint when the focus changes.
+            WM_NCACTIVATE => DefWindowProcW(h, m, wp, LPARAM(-1)),
+            WM_ACTIVATE if wp.0 & 0xffff != 0 => {
+                push(Event::Focus(id));
+                surface_proc(h, m, wp, lp)
+            }
+            // The menu of the window.
+            WM_SYSCHAR if wp.0 == 0x20 => DefWindowProcW(h, m, wp, lp),
+            WM_SYSCHAR => {
+                if let Some(c) = char::from_u32(wp.0 as u32) {
+                    push(Event::AltChar(id, c));
+                }
+                LRESULT(0)
+            }
+            // Beyond the first 65536, a character comes in two halves.
+            WM_CHAR if (0xd800..0xe000).contains(&wp.0) => {
+                thread_local!(static HALF: Cell<u16> = const { Cell::new(0) });
+                let v = wp.0 as u16;
+                match char::decode_utf16([HALF.replace(v), v]).next() {
+                    Some(Ok(c)) => push(Event::Char(id, c)),
+                    _ => return LRESULT(0),
+                }
+                LRESULT(0)
+            }
+            WM_MBUTTONUP => {
+                push(Event::Key(id, 0x04));
+                LRESULT(0)
+            }
+            // Back and forward.
+            WM_XBUTTONUP => {
+                push(Event::Key(id, if wp.0 >> 16 == 1 { 0xa6 } else { 0xa7 }));
+                LRESULT(1)
+            }
+            WM_CLOSE => {
+                push(Event::Close(id));
+                LRESULT(0)
+            }
+            _ => surface_proc(h, m, wp, lp),
+        }
+    };
+    pump();
+    r
+}
 
 unsafe extern "system" fn controller_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match m {
@@ -275,8 +475,10 @@ pub enum Level {
     Fixture,
     /// Menus and panels: above everything, takes the focus and goes away when it loses it.
     Popup,
-    /// An ordinary window.
+    /// A window with a place of its own, that floats like a panel.
     Window,
+    /// An ordinary window, that the system can resize, snap and maximise. See `app_proc`.
+    App,
     /// On the desktop, below every window.
     Desktop,
     /// The same with nothing to show, on the other monitors: only there to be clicked, and weighs nothing.
@@ -321,6 +523,12 @@ pub struct Surface {
     bare: bool,
     /// What was drawn first, and that over the backdrop: only while something is drawn on top. See `paint_over`.
     under: Option<(Texture, Backdrop)>,
+    /// The glass of an ordinary window, drawn once and copied from then on. See `paint_app`.
+    ground: Option<Texture>,
+    /// It has to be drawn again.
+    pub stale: bool,
+    /// Where something has changed since the last frame, when that is known: top and bottom, in pixels.
+    pub touched: Option<(i32, i32)>,
 }
 
 impl Surface {
@@ -331,13 +539,24 @@ impl Surface {
                 | match level {
                     Level::Fixture => WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
                     Level::Popup => WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
-                    Level::Window => WS_EX_APPWINDOW,
+                    Level::Window | Level::App => WS_EX_APPWINDOW,
                     Level::Desktop | Level::Bare => WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
                 };
             let [x, y, w, h] = at;
             let (w, h) = (w.max(1), h.max(1));
             let instance = GetModuleHandleW(None)?.into();
-            let hwnd = CreateWindowExW(ex, w!("oedess"), &HSTRING::from(title), WS_POPUP, x, y, w, h, None, None, Some(instance), None)?;
+            let app = level == Level::App;
+            let (class, style) = if app { (w!("oedess.app"), WS_OVERLAPPEDWINDOW) } else { (w!("oedess"), WS_POPUP) };
+            let hwnd = CreateWindowExW(ex, class, &HSTRING::from(title), style, x, y, w, h, None, None, Some(instance), None)?;
+            if app {
+                // Corners and shadow come from the system, which draws them anyway.
+                let round = DWMWCP_ROUND;
+                let _ = DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, (&raw const round).cast(), 4);
+                let none = DWMWA_COLOR_NONE;
+                let _ = DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, (&raw const none).cast(), 4);
+                let _ = DwmExtendFrameIntoClientArea(hwnd, &MARGINS { cyBottomHeight: 1, ..Default::default() });
+                SetWindowPos(hwnd, None, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED)?;
+            }
             let on = BOOL(1);
             let _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_HOSTBACKDROPBRUSH, (&on as *const BOOL).cast(), 4);
             access::attach(hwnd, title);
@@ -376,6 +595,9 @@ impl Surface {
                 shown: false,
                 bare,
                 under: None,
+                ground: None,
+                stale: true,
+                touched: None,
             };
             me.bind()?;
             Ok(me)
@@ -424,6 +646,46 @@ impl Surface {
         }
         (self.pos, self.px, self.dirty) = ((x, y), px, true);
         Ok(())
+    }
+
+    /// The system has moved or resized an ordinary window: follows. Out of sight, it gives its memory back.
+    pub fn follow(&mut self, hidden: bool) -> Result<()> {
+        unsafe {
+            let (mut r, mut at) = (RECT::default(), POINT::default());
+            GetClientRect(self.hwnd, &mut r)?;
+            let _ = ClientToScreen(self.hwnd, &mut at);
+            let px = if hidden { (8, 8) } else { (r.right.max(8) as u32, r.bottom.max(8) as u32) };
+            if px != self.px {
+                (self.rtv, self.under, self.ground) = (None, None, None);
+                self.swap.ResizeBuffers(0, px.0, px.1, DXGI_FORMAT_UNKNOWN, DXGI_SWAP_CHAIN_FLAG(0))?;
+                self.content.SetSize(Vector2 { X: px.0 as f32, Y: px.1 as f32 })?;
+                (self.dirty, self.stale) = (true, true);
+            }
+            // Glass shows another part of the picture elsewhere; the blur of the system follows by itself.
+            if self.pos != (at.x, at.y) && self.picture.value > 0.0 {
+                (self.dirty, self.stale) = (true, true);
+            }
+            self.dirty &= !hidden;
+            (self.pos, self.px) = ((at.x, at.y), px);
+            self.scale = GetDpiForWindow(self.hwnd).max(96) as f32 / 96.0;
+        }
+        Ok(())
+    }
+
+    /// The graphics card has been lost, and everything on it: starts again on another device.
+    pub fn revive(&mut self, gfx: &Gfx) -> Result<()> {
+        (self.rtv, self.under, self.ground) = (None, None, None);
+        self.swap = swap_chain(gfx, self.px.0, self.px.1)?;
+        (self.dirty, self.stale) = (true, true);
+        self.bind()
+    }
+
+    /// The first `height` device-independent pixels move the window, except where there is something to click.
+    pub fn title(&self, height: f32) {
+        let px = |v: f32| (v * self.scale).round() as i32;
+        let holes = self.nodes.iter().filter(|n| n.rect.y < height && n.action.is_some());
+        let holes = holes.map(|n| [px(n.rect.x), px(n.rect.y), px(n.rect.right()), px(n.rect.bottom())]).collect();
+        TITLES.with_borrow_mut(|t| t.insert(self.hwnd.0 as isize, Title { height: px(height), holes }));
     }
 
     /// Limits the window to `r` (device-independent pixels): clicks elsewhere reach what is behind.
@@ -559,6 +821,7 @@ impl Surface {
             fades: &mut self.fades,
             dt: env.dt,
             still: env.still,
+            lamp: true,
             picture: self.picture.value.clamp(0.0, 1.0),
         };
         let mut f = p.paint(&target, e, view)?;
@@ -585,6 +848,7 @@ impl Surface {
                 fades: &mut self.fades,
                 dt: 0.0,
                 still: env.still,
+                lamp: true,
                 picture: 1.0,
             };
             let more = p.paint(&target, e, draw)?;
@@ -594,6 +858,98 @@ impl Surface {
         self.moving = f.moving || fading;
         self.blur_behind(f.panes)?;
         unsafe { self.swap.Present(0, DXGI_PRESENT(0)).ok()? };
+        if self.nodes.len() != f.nodes.len() || !self.moving {
+            access::update(self.hwnd, &f.nodes, self.input.focus, self.scale);
+        }
+        self.nodes = f.nodes;
+        Ok(())
+    }
+
+    /// Draws an ordinary window. `ground`, its glass, is worth twenty reads of a picture per pixel, on a window that may fill the
+    /// screen: it is drawn when the window or its place changes, not for each character that appears.
+    pub fn paint_app(
+        &mut self,
+        p: &mut Painter,
+        screen: RECT,
+        env: SurfaceEnv,
+        ground: impl FnMut(&mut Ui),
+        view: impl FnMut(&mut Ui),
+    ) -> Result<()> {
+        self.dirty = false;
+        let fading = !self.picture.settled();
+        if env.still {
+            self.picture.jump(self.picture.target);
+        } else {
+            self.picture.step(env.dt);
+        }
+        let back: ID3D11Texture2D = unsafe { self.swap.GetBuffer(0)? };
+        let rtv = match &self.rtv {
+            Some(r) => r.clone(),
+            None => unsafe {
+                let mut r = None;
+                p.gfx.device.CreateRenderTargetView(&back, None, Some(&mut r))?;
+                self.rtv.insert(r.unwrap()).clone()
+            },
+        };
+        let (sw, sh) = ((screen.right - screen.left) as f32, (screen.bottom - screen.top) as f32);
+        let fresh = self.ground.is_none();
+        let tex = match self.ground.take() {
+            Some(t) => t,
+            None => p.gfx.texture(self.px.0, self.px.1, None, true)?,
+        };
+        let mut target = Target {
+            rtv: tex.rtv.as_ref().unwrap(),
+            size: (self.px.0 as f32, self.px.1 as f32),
+            origin: (0.0, 0.0),
+            scale: self.scale,
+            clear: true,
+            backdrop: [(self.pos.0 - screen.left) as f32 / sw, (self.pos.1 - screen.top) as f32 / sh, 1.0 / sw, 1.0 / sh],
+        };
+        let picture = self.picture.value.clamp(0.0, 1.0);
+        let mut touched = self.touched.take();
+        if std::mem::take(&mut self.stale) || fresh || fading {
+            touched = None;
+            let e = Env {
+                backdrop: env.backdrop,
+                theme: env.theme,
+                lang: env.lang,
+                input: &Input::default(),
+                fades: &mut Fades::default(),
+                dt: 0.0,
+                still: true,
+                lamp: false,
+                picture,
+            };
+            let f = p.paint(&target, e, ground)?;
+            self.blur_behind(f.panes)?;
+        }
+        unsafe { p.gfx.ctx.CopyResource(&back, &tex.tex) };
+        (target.rtv, target.clear) = (&rtv, false);
+        let e = Env {
+            backdrop: env.backdrop,
+            theme: env.theme,
+            lang: env.lang,
+            input: &self.input,
+            fades: &mut self.fades,
+            dt: env.dt,
+            still: env.still,
+            lamp: false,
+            picture,
+        };
+        let f = p.paint(&target, e, view)?;
+        self.ground = Some(tex);
+        self.moving = f.moving || !self.picture.settled();
+        unsafe {
+            // The compositor then only looks again at this part, and at what it blurs behind it.
+            let part = touched.map(|(top, bottom)| RECT { left: 0, top, right: self.px.0 as i32, bottom: bottom.min(self.px.1 as i32) });
+            let mut part = part.filter(|r| r.bottom > r.top && !self.moving);
+            let how = DXGI_PRESENT_PARAMETERS {
+                DirtyRectsCount: part.is_some() as u32,
+                pDirtyRects: part.as_mut().map_or(std::ptr::null_mut(), |r| r),
+                ..Default::default()
+            };
+            self.swap.Present1(0, DXGI_PRESENT(0), &how).ok()?;
+        }
         if self.nodes.len() != f.nodes.len() || !self.moving {
             access::update(self.hwnd, &f.nodes, self.input.focus, self.scale);
         }
@@ -648,6 +1004,7 @@ pub struct SurfaceEnv<'a> {
 impl Drop for Surface {
     fn drop(&mut self) {
         access::detach(self.hwnd);
+        TITLES.with_borrow_mut(|t| t.remove(&(self.hwnd.0 as isize)));
         let _ = unsafe { DestroyWindow(self.hwnd) };
     }
 }

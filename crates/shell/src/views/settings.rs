@@ -663,7 +663,9 @@ fn plugins(ui: &mut Ui, p: &mut Page, c: &Config, m: &Model, edit: Option<&(Writ
 }
 
 fn general(ui: &mut Ui, p: &mut Page, c: &Config, m: &Model) {
-    let g = p.group(ui, 6);
+    let g = p.group(ui, 7);
+    let folders = c.apps.files;
+    p.switch(ui, g, 6, S::FoldersInOwn, folders, Action::Set("apps.files", Setting::Flag(!folders)));
     let menu = c.apps.title_menu;
     p.switch(ui, g, 5, S::TitleMenu, menu, Action::Set("apps.title_menu", Setting::Flag(!menu)));
     let switcher = c.apps.switcher;

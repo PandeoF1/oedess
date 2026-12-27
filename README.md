@@ -32,6 +32,10 @@ sans service en arrière-plan.
 - **Lanceur** : tous les programmes installés, en grille, filtrés pendant la frappe (`vsc` trouve Visual Studio Code), sur
   l'écran où se trouve la souris.
 - **Alt+Tab** en verre, avec l'aperçu en direct de chaque fenêtre. `apps.switcher = false` rend celui de Windows.
+- **Terminal** et **fichiers** en verre : onglets, PowerShell, invite de commandes, Git Bash et WSL d'un côté ; liste ou grille avec
+  aperçus, recherche, glisser-déposer, corbeille de l'autre. Ils vivent dans un processus à part, qui n'existe que tant qu'une de
+  leurs fenêtres est ouverte. Dans le lanceur, avec `Win+E`, ou par `oedess --open terminal` et `oedess --open files`.
+  `apps.files = false` rend les dossiers et `Win+E` à l'Explorateur.
 - **Premier plan** : clic droit sur la barre de titre de n'importe quelle fenêtre, ou `Ctrl+Alt+T`, pour la garder par-dessus
   les autres. Avec `Maj`, le menu de Windows s'ouvre comme avant ; `apps.title_menu = false` le rend toujours.
 - **Éteindre des écrans** : en noir, d'un clic, ou retirés du bureau pour un moment. `Ctrl+Alt+F10` éteint tous les autres, ou

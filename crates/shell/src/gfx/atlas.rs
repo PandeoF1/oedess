@@ -56,6 +56,16 @@ pub struct Entry {
     pub height: f32,
 }
 
+/// A font in which every character has the same width.
+struct Mono {
+    font: HSTRING,
+    size: f32,
+    /// Regular, bold, italic, both.
+    formats: [IDWriteTextFormat; 4],
+    /// Of one character, in device-independent pixels.
+    cell: (f32, f32),
+}
+
 pub struct Atlas {
     tex: Texture,
     target: ID2D1Bitmap1,
@@ -65,6 +75,9 @@ pub struct Atlas {
     tabular: IDWriteTypography,
     font: HSTRING,
     text_scale: f32,
+    /// Characters of a terminal, one by one: which one, its style, and the scale.
+    cells: HashMap<u64, Entry>,
+    mono: Option<Mono>,
     // Shelf packing.
     x: f32,
     y: f32,
@@ -99,6 +112,8 @@ impl Atlas {
                 tabular,
                 font: HSTRING::from(font),
                 text_scale,
+                cells: HashMap::new(),
+                mono: None,
                 x: 0.0,
                 y: 0.0,
                 shelf: 0.0,
@@ -116,6 +131,7 @@ impl Atlas {
     /// Called when the font or the scale changed, or when the texture is full.
     pub fn wipe(&mut self, gfx: &Gfx) {
         self.entries.clear();
+        self.cells.clear();
         (self.x, self.y, self.shelf) = (0.0, 0.0, 0.0);
         self.generation = self.generation.wrapping_add(1);
         unsafe {
@@ -210,6 +226,66 @@ impl Atlas {
             .ok()?;
             let e = entry(x, y, w, h, advance, m.height);
             self.entries.insert(key(if cut || wrap { max.to_bits() } else { 0 }), e);
+            Some(e)
+        }
+    }
+
+    /// Chooses the font of terminals: the first of these that is installed. Returns the size of a character.
+    pub fn set_mono(&mut self, gfx: &Gfx, fonts: &[&str], size: f32) -> Result<(f32, f32)> {
+        unsafe {
+            let mut known = None;
+            gfx.dwrite.GetSystemFontCollection(&mut known, false)?;
+            let there = |f: &str| {
+                let (mut i, mut found) = (0, false.into());
+                let all: &IDWriteFontCollection = known.as_ref()?;
+                all.FindFamilyName(&HSTRING::from(f), &mut i, &mut found).ok()?;
+                found.as_bool().then(|| HSTRING::from(f))
+            };
+            let font = fonts.iter().filter(|f| !f.is_empty()).find_map(|f| there(f)).unwrap_or(HSTRING::from("Consolas"));
+            if let Some(m) = self.mono.as_ref().filter(|m| m.font == font && m.size == size) {
+                return Ok(m.cell);
+            }
+            let format = |i: i32| {
+                let weight = DWRITE_FONT_WEIGHT(if i & 1 != 0 { 700 } else { 400 });
+                let style = if i & 2 != 0 { DWRITE_FONT_STYLE_ITALIC } else { DWRITE_FONT_STYLE_NORMAL };
+                let f = gfx.dwrite.CreateTextFormat(&font, None, weight, style, DWRITE_FONT_STRETCH_NORMAL, size, w!(""))?;
+                f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+                Ok::<_, windows::core::Error>(f)
+            };
+            let formats = [format(0)?, format(1)?, format(2)?, format(3)?];
+            let mut m = DWRITE_TEXT_METRICS::default();
+            gfx.dwrite.CreateTextLayout(&[b'0' as u16], &formats[0], 4096.0, 4096.0)?.GetMetrics(&mut m)?;
+            let cell = (m.widthIncludingTrailingWhitespace, m.height);
+            self.mono = Some(Mono { font, size, formats, cell });
+            self.wipe(gfx);
+            Ok(cell)
+        }
+    }
+
+    /// One character of a terminal. `style`: 1 for bold, 2 for italic.
+    pub fn cell(&mut self, gfx: &Gfx, c: char, style: u8, scale: f32) -> Option<Entry> {
+        let key = c as u64 | (style as u64 & 3) << 21 | (scale.to_bits() as u64) << 32;
+        if let Some(e) = self.cells.get(&key) {
+            return Some(*e);
+        }
+        let (format, height) = self.mono.as_ref().map(|m| (m.formats[style as usize & 3].clone(), m.cell.1))?;
+        let mut b = [0u16; 2];
+        unsafe {
+            let layout = gfx.dwrite.CreateTextLayout(c.encode_utf16(&mut b), &format, 4096.0, 4096.0).ok()?;
+            // A character borrowed from another font may be taller: it must not push the line down.
+            let _ = layout.SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, height, height * 0.8);
+            let mut m = DWRITE_TEXT_METRICS::default();
+            layout.GetMetrics(&mut m).ok()?;
+            let advance = m.widthIncludingTrailingWhitespace;
+            let (w, h) = ((advance * scale).ceil() + 2.0 * PAD, (height * scale).ceil() + 2.0 * PAD);
+            let (x, y) = self.reserve(gfx, w, h)?;
+            self.paint(gfx, x, y, w, h, |d, brush| {
+                d.SetTransform(&Matrix3x2 { M11: scale, M12: 0.0, M21: 0.0, M22: scale, M31: x + PAD, M32: y + PAD });
+                d.DrawTextLayout(Vector2 { X: 0.0, Y: 0.0 }, &layout, brush, D2D1_DRAW_TEXT_OPTIONS_NONE);
+            })
+            .ok()?;
+            let e = entry(x, y, w, h, advance, height);
+            self.cells.insert(key, e);
             Some(e)
         }
     }

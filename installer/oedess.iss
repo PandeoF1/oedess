@@ -43,8 +43,8 @@ Name: "fr"; MessagesFile: "compiler:Languages\French.isl"
 [CustomMessages]
 en.Autostart=Start oedess with Windows
 fr.Autostart=Lancer oedess au démarrage de Windows
-en.StillRunning=oedess is still running. Quit it from its menu, then try again.
-fr.StillRunning=oedess est encore ouvert. Quittez-le depuis son menu, puis réessayez.
+en.StillRunning=oedess is still running. Quit it from its menu, close its terminals and folders, then try again.
+fr.StillRunning=oedess est encore ouvert. Quittez-le depuis son menu, fermez ses terminaux et ses dossiers, puis réessayez.
 
 [Tasks]
 Name: "autostart"; Description: "{cm:Autostart}"
@@ -67,6 +67,8 @@ Filename: "{app}\oedess.exe"; Description: "{cm:LaunchProgram,oedess}"; Flags: n
 Filename: "{app}\oedess.exe"; Flags: nowait; Check: SilentUpdate
 
 [UninstallDelete]
+Type: files; Name: "{app}\oedess-old*.exe"
+Type: files; Name: "{localappdata}\oedess\windows.txt"
 Type: files; Name: "{localappdata}\oedess\oedess.log"
 Type: dirifempty; Name: "{localappdata}\oedess"
 
@@ -90,14 +92,27 @@ begin
   if Result and FileExists(Exe) then Sleep(500);
 end;
 
+{ A terminal may be busy: its windows stay, with the program they were opened with. The next start of oedess removes it. }
+procedure SetAside;
+var
+  I: Integer;
+begin
+  if CheckForMutexes('Local\oedess-suite') then
+    for I := 1 to 20 do
+      if RenameFile(ExpandConstant('{app}\oedess.exe'), ExpandConstant('{app}\oedess-old') + IntToStr(I) + '.exe') then
+        Exit;
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   WasRunning := CheckForMutexes('Local\oedess');
   ExtractTemporaryFile('oedess.exe');
   { The copy in the installer does the asking: the one that runs may be elsewhere, or older. }
   if Leave(ExpandConstant('{tmp}\oedess.exe')) then
-    Result := ''
-  else
+  begin
+    Result := '';
+    SetAside;
+  end else
     Result := CustomMessage('StillRunning');
 end;
 
@@ -117,7 +132,10 @@ end;
 
 function InitializeUninstall: Boolean;
 begin
-  Result := Leave(ExpandConstant('{app}\oedess.exe'));
+  { The windows of the terminal are for the user to close. }
+  Result := not CheckForMutexes('Local\oedess-suite');
+  if Result then
+    Result := Leave(ExpandConstant('{app}\oedess.exe'));
   if not Result then
     SuppressibleMsgBox(CustomMessage('StillRunning'), mbError, MB_OK, IDOK);
 end;

@@ -53,7 +53,7 @@ impl App {
         }
         let quick = Duration::from_millis(unsafe { GetDoubleClickTime() } as u64);
         if self.picked_at.take().is_some_and(|(t, p)| t.elapsed() < quick && p == path) {
-            apps::open(&path);
+            self.open_path(&path);
         } else {
             self.picked_at = Some((Instant::now(), path.clone()));
         }
@@ -239,7 +239,7 @@ impl App {
         let owner = self.ctl;
         match op {
             // Dozens of windows at once are never what was meant.
-            FileOp::Open => picked.iter().take(15).for_each(|p| apps::open(p)),
+            FileOp::Open => picked.iter().take(15).for_each(|p| self.open_path(p)),
             FileOp::Cut | FileOp::Copy if !picked.is_empty() => clipboard::set_files(owner, &picked, op == FileOp::Cut),
             FileOp::Paste => {
                 if let (Some((files, cut)), Some(to)) = (clipboard::files(), here) {

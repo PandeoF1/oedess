@@ -25,6 +25,8 @@ pub struct Env<'a> {
     pub fades: &'a mut Fades,
     pub dt: f32,
     pub still: bool,
+    /// The light that some glass makes the pointer carry, at the price of a frame each time it moves.
+    pub lamp: bool,
     pub picture: f32,
 }
 
@@ -46,10 +48,10 @@ impl Painter {
 
     /// Runs `view` and draws the result.
     pub fn paint(&mut self, target: &Target, env: Env, mut view: impl FnMut(&mut Ui)) -> Result<Frame> {
-        let Env { backdrop, theme, lang, input, fades, mut dt, still, picture } = env;
+        let Env { backdrop, theme, lang, input, fades, mut dt, still, lamp, picture } = env;
         let mut moving = false;
         // Only for glass that answers to it: any other would be drawn again for nothing.
-        let lit = theme.panel.light == Light::Aurora;
+        let lit = lamp && theme.panel.light == Light::Aurora;
         let lamp = fades.lamp(input.pointer.filter(|_| lit), dt, still, &mut moving);
         // The atlas may fill up halfway through a frame; what was laid out before that points to erased glyphs. Start over
         // once: a single frame never needs more than a fraction of the atlas.

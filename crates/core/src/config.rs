@@ -171,6 +171,7 @@ pub struct Config {
     pub calendar: Calendar,
     pub monitor: Monitor,
     pub apps: Apps,
+    pub terminal: Terminal,
     pub displays: Displays,
     pub plugins: Plugins,
 }
@@ -322,6 +323,29 @@ pub struct Apps {
     pub switcher: bool,
     /// A right click on the title bar of any window.
     pub title_menu: bool,
+    /// The folders opened from here, and Win+E.
+    pub files: bool,
+}
+
+/// The terminal made of glass.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Terminal {
+    /// The command to start. Empty: the best shell there is.
+    pub shell: String,
+    /// Empty: Cascadia Mono, which comes with Windows.
+    pub font: String,
+    pub size: f32,
+    /// How plain the glass is behind the text, 0..=1.
+    pub opacity: f32,
+    /// Lines that are remembered.
+    pub scrollback: u32,
+}
+
+impl Default for Terminal {
+    fn default() -> Self {
+        Self { shell: String::new(), font: String::new(), size: 13.0, opacity: 0.55, scrollback: 5000 }
+    }
 }
 
 /// What oedess can do with other programs, when they are there.
@@ -340,7 +364,7 @@ impl Default for Plugins {
 
 impl Default for Apps {
     fn default() -> Self {
-        Self { task_manager: true, switcher: true, title_menu: true }
+        Self { task_manager: true, switcher: true, title_menu: true, files: true }
     }
 }
 
@@ -363,6 +387,7 @@ impl Default for Config {
             calendar: Calendar::default(),
             monitor: Monitor::default(),
             apps: Apps::default(),
+            terminal: Terminal::default(),
             displays: Displays::default(),
             plugins: Plugins::default(),
         }
@@ -454,6 +479,10 @@ impl Config {
         clamp(&mut c.dock.icon_size, 24.0, 96.0);
         clamp(&mut c.dock.magnification, 1.0, 2.2);
         clamp(&mut c.bar.height, 22.0, 48.0);
+        let within = |v: f32, lo: f32, hi: f32, or: f32| if v.is_finite() { v.clamp(lo, hi) } else { or };
+        c.terminal.size = within(c.terminal.size, 7.0, 40.0, 13.0);
+        c.terminal.opacity = within(c.terminal.opacity, 0.0, 1.0, 0.55);
+        c.terminal.scrollback = c.terminal.scrollback.min(100_000);
         c.motion.speed = if c.motion.speed.is_finite() { c.motion.speed.clamp(0.25, 4.0) } else { 1.0 };
         c.monitor.interval = if c.monitor.interval.is_finite() { c.monitor.interval.clamp(0.5, 60.0) } else { 3.0 };
         Ok(c)

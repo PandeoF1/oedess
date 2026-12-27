@@ -255,6 +255,25 @@ impl<'a> Draw<'a> {
         e.advance
     }
 
+    /// One character of a terminal, at this place in whole pixels.
+    pub fn cell(&mut self, c: char, style: u8, (x, y): (f32, f32), ink: Color) {
+        let Some(e) = self.atlas.cell(self.gfx, c, style, self.scale) else { return };
+        let i = Inst {
+            rect: [x - e.pad, y - e.pad, e.px_w, e.px_h],
+            aux: e.uv,
+            c0: ink.fade(self.opacity).array(),
+            q: [0.0, 0.0, 0.0, TEXT],
+            ..Default::default()
+        };
+        self.push(Pass::Ui, i);
+    }
+
+    /// A rectangle in whole pixels.
+    pub fn block(&mut self, rect: [f32; 4], c: Color) {
+        let c = c.fade(self.opacity).array();
+        self.push(Pass::Ui, Inst { rect, c0: c, c1: c, q: [0.0, 0.0, 0.0, FILL], ..Default::default() });
+    }
+
     /// Multi-line text, top aligned. Returns its height.
     pub fn paragraph(&mut self, text: &str, style: TextStyle, x: f32, y: f32, width: f32, c: Color) -> f32 {
         let Some(e) = self.atlas.paragraph(self.gfx, text, style, self.scale, width) else { return 0.0 };

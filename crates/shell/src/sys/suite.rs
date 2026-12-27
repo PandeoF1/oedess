@@ -1,0 +1,129 @@
+//! The terminal and the files, seen from outside: they live in a process of their own, that starts with the first window and
+//! ends with the last. Nothing of them weighs on the dock, and what runs in a terminal survives it.
+
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+
+use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, WPARAM};
+use windows::Win32::System::DataExchange::COPYDATASTRUCT;
+use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::w;
+
+use crate::model::Program;
+use crate::window::{WM_ASKED, WM_RELOAD};
+use oedess_core::search;
+use oedess_core::text::{Lang, S};
+
+/// Stands before the kind of window wherever a program is expected.
+pub const SCHEME: &str = "oedess:";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Terminal,
+    Files,
+}
+
+impl Kind {
+    pub const ALL: [Self; 2] = [Self::Terminal, Self::Files];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Terminal => "terminal",
+            Self::Files => "files",
+        }
+    }
+
+    pub fn from(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|k| k.key() == key)
+    }
+
+    /// What the dock and the search know it by.
+    pub fn target(self) -> String {
+        format!("{SCHEME}{}", self.key())
+    }
+
+    pub fn name(self, l: Lang) -> &'static str {
+        match self {
+            Self::Terminal => S::OwnTerminal,
+            Self::Files => S::OwnFiles,
+        }
+        .get(l)
+    }
+
+    /// Number of its picture in the executable. The first is the one of oedess itself.
+    pub fn icon(self) -> u16 {
+        self as u16 + 2
+    }
+}
+
+pub fn of(target: &str) -> Option<Kind> {
+    Kind::from(target.strip_prefix(SCHEME)?)
+}
+
+/// For the search.
+pub fn programs(l: Lang) -> impl Iterator<Item = Program> {
+    Kind::ALL.into_iter().map(move |k| Program { name: k.name(l).into(), target: k.target(), folded: search::fold(k.name(l)) })
+}
+
+/// Names are asked for deep inside of the list of windows, that knows nothing of languages.
+static FRENCH: AtomicBool = AtomicBool::new(false);
+
+pub fn speak(l: Lang) {
+    FRENCH.store(l == Lang::Fr, Relaxed);
+}
+
+pub fn language() -> Lang {
+    if FRENCH.load(Relaxed) { Lang::Fr } else { Lang::En }
+}
+
+fn host() -> Option<HWND> {
+    unsafe { FindWindowW(w!("oedess.suite"), None) }.ok()
+}
+
+/// Opens a window, on a folder when there is one.
+pub fn open(kind: Kind, folder: &str) {
+    // The click was ours: pass on the right to come to the front.
+    let allow = |pid| drop(unsafe { AllowSetForegroundWindow(pid) });
+    if let Some(h) = host() {
+        let mut pid = 0;
+        unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
+        allow(pid);
+        if ask(h, kind, folder) {
+            return;
+        }
+    }
+    let Ok(exe) = std::env::current_exe() else { return };
+    if let Ok(c) = std::process::Command::new(exe).args(["--open", kind.key(), folder]).spawn() {
+        allow(c.id());
+    }
+}
+
+/// Hands a request to the process that is already there. Returns whether it took it.
+pub fn ask(h: HWND, kind: Kind, folder: &str) -> bool {
+    let text: Vec<u16> = format!("{}\t{folder}", kind.key()).encode_utf16().collect();
+    let d = COPYDATASTRUCT { dwData: WM_ASKED as usize, cbData: text.len() as u32 * 2, lpData: text.as_ptr() as *mut _ };
+    let mut r = 0;
+    let lp = LPARAM(&raw const d as isize);
+    unsafe { SendMessageTimeoutW(h, WM_COPYDATA, WPARAM(0), lp, SMTO_ABORTIFHUNG, 2000, Some(&mut r)).0 != 0 && r != 0 }
+}
+
+/// The settings have changed.
+pub fn reload() {
+    if let Some(h) = host() {
+        let _ = unsafe { PostMessageW(Some(h), WM_RELOAD, WPARAM(0), LPARAM(0)) };
+    }
+}
+
+/// Marks a window, for the dock to know what it is.
+pub fn mark(h: HWND, kind: Kind) {
+    let _ = unsafe { SetPropW(h, w!("oedess.kind"), Some(HANDLE((kind as usize + 1) as _))) };
+}
+
+pub fn unmark(h: HWND) {
+    let _ = unsafe { RemovePropW(h, w!("oedess.kind")) };
+}
+
+/// What a window of oedess in another process is.
+pub fn kind_of(h: HWND) -> Option<Kind> {
+    let n = unsafe { GetPropW(h, w!("oedess.kind")) }.0 as usize;
+    Kind::ALL.get(n.checked_sub(1)?).copied()
+}

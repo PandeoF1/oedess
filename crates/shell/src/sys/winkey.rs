@@ -1,6 +1,6 @@
 //! The Windows key, pressed and released alone; the keys that take a screenshot; and Alt+Tab.
 //!
-//! Combinations such as Win+E stay what they are. The hook has a thread of its own: Windows waits for its answer at every key
+//! Combinations such as Win+R stay what they are, save Win+E when folders are ours. The hook has a thread of its own: Windows waits for its answer at every key
 //! press, and a frame being drawn must never delay what the user types.
 
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering::Relaxed};
@@ -30,6 +30,12 @@ static STATE: AtomicU32 = AtomicU32::new(UP);
 
 static TAP: AtomicBool = AtomicBool::new(false);
 static SHOTS: AtomicBool = AtomicBool::new(false);
+/// Win+E is ours.
+static FOLDERS: AtomicBool = AtomicBool::new(false);
+/// E is still down since then: the keyboard repeats itself.
+static HELD: AtomicBool = AtomicBool::new(false);
+/// The next Win+phantom stands for Win+E.
+static WANTED: AtomicBool = AtomicBool::new(false);
 static OWNER: AtomicIsize = AtomicIsize::new(0);
 /// Alt+Tab is ours, and is going on.
 static SWITCH: AtomicBool = AtomicBool::new(false);
@@ -63,13 +69,19 @@ pub fn heard() {
     ASKED.store(0, Relaxed);
 }
 
+/// Whether the shortcut that has just come was Win+E.
+pub fn folders() -> bool {
+    WANTED.swap(false, Relaxed)
+}
+
 /// The list has gone for another reason than the keyboard.
 pub fn turned() {
     TURNING.store(false, Relaxed);
 }
 
-/// What to listen to: the lone Windows key, screenshots, which `owner` hears about as `WM_SHOT`, and Alt+Tab.
-pub fn listen(owner: HWND, tap: bool, shots: bool, switch: bool) {
+/// What to listen to: the lone Windows key, screenshots, which `owner` hears about as `WM_SHOT`, Alt+Tab, and Win+E.
+pub fn listen(owner: HWND, tap: bool, shots: bool, switch: bool, folders: bool) {
+    FOLDERS.store(folders, Relaxed);
     SWITCH.store(switch, Relaxed);
     OWNER.store(owner.0 as isize, Relaxed);
     TAP.store(tap, Relaxed);
@@ -187,6 +199,17 @@ unsafe extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                     || matches!(key, VK_LSHIFT | VK_RSHIFT | VK_LMENU | VK_LCONTROL) && modifiers();
                 if !down && switches {
                     let _ = PostMessageW(Some(HWND(OWNER.load(Relaxed) as _)), WM_LAYOUT, WPARAM(0), LPARAM(0));
+                }
+                if key == VK_E && !down {
+                    HELD.store(false, Relaxed);
+                } else if key == VK_E && FOLDERS.load(Relaxed) && win() && !modifiers() {
+                    STATE.store(USED, Relaxed);
+                    if !HELD.swap(true, Relaxed) {
+                        WANTED.store(true, Relaxed);
+                        // Win+phantom: Windows sees a combination, and gives us the right to come to the front.
+                        send(&[(PHANTOM, false), (PHANTOM, true)]);
+                    }
+                    return LRESULT(1);
                 }
                 let state = STATE.load(Relaxed);
                 let (state, tapped) = next(state, key, down, state == UP && down && modifiers());

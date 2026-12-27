@@ -13,13 +13,15 @@ use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
 use windows::Win32::System::LibraryLoader::*;
 use windows::Win32::System::Threading::{CREATE_NO_WINDOW, CreateSemaphoreW, ReleaseSemaphore};
-use windows::Win32::UI::Shell::{IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY};
+use windows::Win32::UI::Shell::{
+    IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY, SIIGBF_THUMBNAILONLY,
+};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{Error, HRESULT, PCWSTR, Result};
 
 use oedess_core::icon;
 
-use super::{apps, prism, wide};
+use super::{apps, prism, suite, wide};
 use crate::gfx::icons::SIDE;
 use crate::gfx::image::{self, Fit, Image};
 use crate::model::Program;
@@ -27,6 +29,11 @@ use crate::model::Program;
 #[derive(Clone)]
 pub enum Job {
     Icon {
+        key: String,
+        target: String,
+    },
+    /// What is inside a file, or its icon if that cannot be shown.
+    Inside {
         key: String,
         target: String,
     },
@@ -141,7 +148,7 @@ impl Loader {
                     drop(ask);
                     listen(child, &alone, &send);
                 }
-                if let (false, Job::Icon { key, .. }) = (alone.lock().unwrap().is_empty(), j) {
+                if let (false, Job::Icon { key, .. } | Job::Inside { key, .. }) = (alone.lock().unwrap().is_empty(), j) {
                     send(Done::Missing { key, why: "the shell did not survive the question".into() });
                 }
             }
@@ -192,7 +199,7 @@ fn listen(mut child: Child, pending: &Pending, send: &impl Fn(Done) -> bool) {
     if let Some(mut out) = child.stdout.take() {
         while let Some(d) = receive(&mut out) {
             pending.lock().unwrap().retain(|j| match (&d, j) {
-                (Done::Icon { key, .. } | Done::Missing { key, .. }, Job::Icon { key: k, .. }) => key != k,
+                (Done::Icon { key, .. } | Done::Missing { key, .. }, Job::Icon { key: k, .. } | Job::Inside { key: k, .. }) => key != k,
                 (Done::ProgramIcon { target, .. } | Done::Missing { key: target, .. }, Job::ProgramIcon(t)) => target != t,
                 (Done::Programs(_), Job::Programs(_)) => false,
                 _ => true,
@@ -212,6 +219,10 @@ fn perform(j: Job) -> Option<Done> {
     };
     match j {
         Job::Icon { key, target } => Some(found(icon(&target), key, |key, px| Done::Icon { key, px })),
+        Job::Inside { key, target } => {
+            let px = inside(&target).or_else(|_| icon(&target));
+            Some(found(px, key, |key, px| Done::Icon { key, px }))
+        }
         Job::Wallpaper { source: s, screens } => {
             let image = s.path.and_then(|p| image::load(&p, s.screen, s.size, s.fit, s.background).ok());
             Some(Done::Wallpaper { image: image.unwrap_or_else(|| plain(s.size, s.background)), screens })
@@ -220,6 +231,7 @@ fn perform(j: Job) -> Option<Done> {
             let mut all = apps::installed();
             // After the others: they are looked for by name, not leafed through.
             all.extend(if games { prism::programs() } else { vec![] });
+            all.extend(suite::programs(suite::language()));
             Some(Done::Programs(all))
         }
         Job::ProgramIcon(target) => Some(found(icon(&target), target, |target, px| Done::ProgramIcon { target, px })),
@@ -334,6 +346,7 @@ fn wait(bell: Option<isize>, ms: u32) {
 fn line(j: &Job) -> String {
     match j {
         Job::Icon { key, target } => format!("icon\t{key}\t{target}\n"),
+        Job::Inside { key, target } => format!("inside\t{key}\t{target}\n"),
         Job::ProgramIcon(target) => format!("program\t{target}\n"),
         Job::Programs(games) => format!("programs\t{games}\n"),
         Job::Wallpaper { .. } => String::new(),
@@ -344,6 +357,7 @@ fn job(line: &str) -> Option<Job> {
     let mut p = line.split('\t');
     match (p.next()?, p.next(), p.next()) {
         ("icon", Some(k), Some(t)) => Some(Job::Icon { key: k.into(), target: t.into() }),
+        ("inside", Some(k), Some(t)) => Some(Job::Inside { key: k.into(), target: t.into() }),
         ("program", Some(t), None) => Some(Job::ProgramIcon(t.into())),
         ("programs", Some(games), None) => Some(Job::Programs(games == "true")),
         _ => None,
@@ -408,12 +422,29 @@ fn icon(target: &str) -> Result<Vec<u8>> {
     if let Some(id) = prism::id_of(target) {
         return prism::icon(id).ok_or_else(|| Error::from(E_FAIL));
     }
+    if let Some(k) = suite::of(target) {
+        // One of the pictures in our own executable.
+        let exe = std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+        return from_file(&exe, k.icon() as i32 - 1).ok_or_else(|| Error::from(E_FAIL));
+    }
     match from_shell(target) {
         // Now and then the shell answers with the picture of any program at all, although this one has its own.
         Ok(px) if apps::faceless(target) => Ok(apps::icon_places(target).iter().find_map(|(file, i)| from_file(file, *i)).unwrap_or(px)),
         Ok(px) => Ok(px),
         // The shell may be confused by an extension; the file still holds its icon.
         Err(e) => from_file(target, 0).ok_or(e),
+    }
+}
+
+/// What Windows shows of a picture, a film or a document. It keeps them: the second time costs nothing.
+fn inside(target: &str) -> Result<Vec<u8>> {
+    unsafe {
+        let f: IShellItemImageFactory = SHCreateItemFromParsingName(&wide(target), None)?;
+        let side = SIDE as i32;
+        let bmp = f.GetImage(SIZE { cx: side, cy: side }, SIIGBF_THUMBNAILONLY)?;
+        let r = whole(bmp);
+        let _ = DeleteObject(bmp.into());
+        r.ok_or_else(|| Error::from(E_FAIL))
     }
 }
 
@@ -556,6 +587,35 @@ unsafe fn from_bitmap(bmp: HBITMAP) -> Option<Vec<u8>> {
         let n = GetDIBits(dc, bmp, 0, h as u32, Some(px.as_mut_ptr().cast()), &mut info, DIB_RGB_COLORS);
         ReleaseDC(None, dc);
         (n == h).then(|| resize(&fix_alpha(px), w as usize, h as usize))
+    }
+}
+
+/// All of a picture, whatever its shape, in the middle of a square.
+unsafe fn whole(bmp: HBITMAP) -> Option<Vec<u8>> {
+    unsafe {
+        let mut b = BITMAP::default();
+        if GetObjectW(bmp.into(), size_of::<BITMAP>() as i32, Some((&mut b as *mut BITMAP).cast())) == 0 {
+            return None;
+        }
+        let (w, h) = (b.bmWidth, b.bmHeight.abs());
+        let side = SIDE as i32;
+        if w == 0 || h == 0 || w > side || h > side {
+            return from_bitmap(bmp);
+        }
+        let mut px = vec![0u8; (w * h * 4) as usize];
+        let mut info = header(w, h);
+        let dc = GetDC(None);
+        let n = GetDIBits(dc, bmp, 0, h as u32, Some(px.as_mut_ptr().cast()), &mut info, DIB_RGB_COLORS);
+        ReleaseDC(None, dc);
+        let px = (n == h).then(|| fix_alpha(px))?;
+        let mut out = vec![0u8; SIDE * SIDE * 4];
+        let (w, h) = (w as usize, h as usize);
+        let (x, y) = ((SIDE - w) / 2, (SIDE - h) / 2);
+        for (i, row) in px.chunks_exact(w * 4).enumerate() {
+            let at = ((y + i) * SIDE + x) * 4;
+            out[at..at + w * 4].copy_from_slice(row);
+        }
+        Some(out)
     }
 }
 

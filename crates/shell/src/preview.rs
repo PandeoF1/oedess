@@ -313,6 +313,7 @@ impl Shot<'_> {
             fades,
             dt,
             still: false,
+            lamp: true,
             picture: if self.solid { 0.0 } else { 1.0 },
         };
         Ok(self.p.paint(&target, env, view)?.nodes)
@@ -334,6 +335,7 @@ impl Shot<'_> {
                 fades: &mut fades,
                 dt: 0.05,
                 still: false,
+                lamp: true,
                 picture: 1.0,
             };
             if !self.p.paint(&target, env, &mut view)?.moving {
@@ -401,6 +403,7 @@ fn demo(p: &mut Painter) -> Result<Model> {
             fades: &mut Fades::default(),
             dt: 0.0,
             still: true,
+            lamp: true,
             picture: 0.0,
         };
         p.paint(&target, env, |ui| {
