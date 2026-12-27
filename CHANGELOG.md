@@ -1,0 +1,54 @@
+# Changelog
+
+What changed for the people who use oedess, version by version. [En français](docs/CHANGELOG.fr.md).
+
+The dates are those of the work. What can be downloaded is on the [releases page](https://github.com/PandeoF1/oedess/releases).
+
+## 0.2.0 - 2026-12-27
+
+A desktop of its own, windows made of glass, and glass that bends what is really behind it.
+
+### New
+
+- **Terminal and files made of glass**, with tabs. PowerShell, the command prompt, Git Bash and WSL on one side; list or grid, thumbnails, search and drag and drop on the other.
+- **Alt+Tab** with live pictures, in the order windows were last used. A cross on each card, or `Delete`, closes a window.
+- **A desktop one can work on**: files and widgets anywhere, selection by rectangle, names written in place. Weather, music, world clocks, network, disks and more.
+- **Task manager** made of glass.
+- **Two styles**: `cristal`, clear glass with thick edges, and `aurore`, iridescent, with a light that follows the pointer.
+- **Music** in the menu bar. When several players run, a click exchanges them and the space bar plays or pauses.
+- **Graphics card, controllers and temperatures** in the menu bar. With an Intel processor and the PawnIO driver, oedess reads the temperature of the processor itself.
+- **Calendar**: days open in Google Calendar, and a private iCal address brings events into the panel.
+- **Keep on top** from a right click on any title bar.
+- **Screens one can turn off**, in black or out of the desktop.
+- **Merged title bars**, off by default: a maximized window lends its title bar to the menu bar. Pull the bar down to restore the window.
+- **Minecraft instances** of Prism Launcher in the launcher and the dock.
+
+### Better
+
+- Live glass follows windows, videos and games, and rests as soon as nothing moves behind it.
+- Refraction, blur, tint and dispersion go from nothing to twice what a style asks for, and apply everywhere.
+- The Windows key opens the launcher, over full-screen games too.
+- The dock leaves when a window needs its place, and comes back at the edge of the screen.
+- Everything in the menu bar can be moved or hidden, and the icons of applications live there too.
+
+### Fixed
+
+- Panels no longer open black, and live glass survives the lock screen.
+- The taskbar of Windows no longer flashes when the style changes.
+- Applications that keep each version in its own folder, such as Discord, have a single icon.
+
+## 0.1.0 - 2026-12-26
+
+The first version that holds together.
+
+### New
+
+- **Dock** with continuous magnification, pinning, open windows and the recycle bin, on any of three edges.
+- **Menu bar** with the real menus of the active application, when it has any.
+- **Launcher** for everything installed, filtered as one types.
+- **Panels**: control centre, calendar, network, battery, processor, memory, volume.
+- **Three styles**: `onde`, `cupertino` and `ilots`.
+- **Several monitors** and ultra-wide screens, each with its own bar, dock and scale.
+- **Settings** in a window or in a file, in English and in French.
+- **Accessibility**: a name and a role for everything, the keyboard everywhere, reduced motion and high contrast followed from Windows.
+- **Installer** without administrator rights, and a portable archive.

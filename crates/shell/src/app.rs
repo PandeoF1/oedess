@@ -1914,11 +1914,11 @@ impl App {
         // Windows stops blurring to save the battery, and never does without a graphics card. Glass that keeps showing the
         // blurred wallpaper beats a grey hole.
         let blur = !self.saver && !self.p.gfx.software;
+        let may_live = self.may_live();
         let up = self.wins.iter().map(|w| HWND(w.hwnd as _)).filter(|h| !unsafe { IsIconic(*h) }.as_bool());
-        let rects: Vec<RECT> = if blur || self.cfg.widgets.enabled { up.map(visible_rect).collect() } else { Vec::new() };
+        let rects: Vec<RECT> = if blur || may_live || self.cfg.widgets.enabled { up.map(visible_rect).collect() } else { Vec::new() };
         let windows = self.settings.iter().map(|s| &s.0).chain(self.tasks.iter().map(|t| &t.0)).chain(self.probe.iter().map(|t| &t.0));
         let windows: Vec<_> = windows.map(|s| (s.hwnd, shrink(s.screen_rect(), MARGIN * s.scale))).collect();
-        let may_live = self.may_live();
         // While a screenshot is taken the picture stands still, and new glass makes do with the blur of the system.
         let shot = self.shot_until.is_some();
         // The rectangle to watch, if a window is behind this glass and the live picture is worth having.

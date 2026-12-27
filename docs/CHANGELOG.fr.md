@@ -1,0 +1,54 @@
+# Historique des versions
+
+Ce qui change pour ceux qui utilisent oedess, version par version. [In English](../CHANGELOG.md).
+
+Les dates sont celles du travail. Ce qui peut être téléchargé se trouve sur la [page des versions](https://github.com/PandeoF1/oedess/releases).
+
+## 0.2.0 - 2026-12-27
+
+Un bureau à soi, des fenêtres en verre, et un verre qui déforme vraiment ce qui se trouve derrière.
+
+### Nouveau
+
+- **Terminal et fichiers en verre**, avec des onglets. PowerShell, invite de commandes, Git Bash et WSL d'un côté ; liste ou grille, aperçus, recherche et glisser-déposer de l'autre.
+- **Alt+Tab** avec l'image en direct des fenêtres, dans l'ordre de leur dernière utilisation. Une croix sur chaque carte, ou `Suppr`, ferme une fenêtre.
+- **Un bureau où l'on peut travailler** : fichiers et widgets où l'on veut, sélection au rectangle, renommage sur place. Météo, musique, horloges du monde, réseau, disques et d'autres.
+- **Gestionnaire des tâches** en verre.
+- **Deux styles** : `cristal`, un verre clair aux bords épais, et `aurore`, irisé, avec une lumière qui suit la souris.
+- **Musique** dans la barre des menus. Quand plusieurs lecteurs tournent, un clic les échange, et la barre d'espace lance ou met en pause.
+- **Carte graphique, manettes et températures** dans la barre des menus. Avec un processeur Intel et le pilote PawnIO, oedess lit lui-même la température du processeur.
+- **Calendrier** : les jours s'ouvrent dans Google Agenda, et une adresse iCal privée amène les événements dans le panneau.
+- **Garder au premier plan** d'un clic droit sur n'importe quelle barre de titre.
+- **Éteindre des écrans**, en noir ou en les retirant du bureau.
+- **Barres de titre fusionnées**, désactivées par défaut : une fenêtre agrandie prête la sienne à la barre des menus. Tirer la barre vers le bas rend sa taille à la fenêtre.
+- **Instances Minecraft** de Prism Launcher dans le lanceur et le dock.
+
+### Mieux
+
+- Le verre en direct suit les fenêtres, les vidéos et les jeux, et se repose dès que rien ne bouge derrière lui.
+- Réfraction, flou, teinte et dispersion vont de rien au double de ce que demande un style, et s'appliquent partout.
+- La touche Windows ouvre le lanceur, même par-dessus un jeu en plein écran.
+- Le dock s'efface quand une fenêtre a besoin de sa place, et revient au bord de l'écran.
+- Tout se déplace ou se cache dans la barre des menus, et les icônes des applications y ont leur place.
+
+### Corrigé
+
+- Les panneaux ne s'ouvrent plus en noir, et le verre en direct survit à l'écran de verrouillage.
+- La barre des tâches de Windows ne clignote plus quand on change de style.
+- Les applications qui rangent chaque version dans son dossier, comme Discord, n'ont plus qu'une icône.
+
+## 0.1.0 - 2026-12-26
+
+La première version qui tient debout.
+
+### Nouveau
+
+- **Dock** : agrandissement continu, épinglage, fenêtres ouvertes et corbeille, sur trois bords au choix.
+- **Barre des menus** avec les vrais menus de l'application active, quand elle en a.
+- **Lanceur** de tout ce qui est installé, filtré pendant la frappe.
+- **Panneaux** : centre de contrôle, calendrier, réseau, batterie, processeur, mémoire, volume.
+- **Trois styles** : `onde`, `cupertino` et `ilots`.
+- **Plusieurs écrans** et ultra-large, chacun avec sa barre, son dock et son échelle.
+- **Réglages** dans une fenêtre ou dans un fichier, en français et en anglais.
+- **Accessibilité** : un nom et un rôle pour chaque élément, le clavier partout, animations réduites et contraste élevé suivis depuis Windows.
+- **Installeur** sans droits d'administrateur, et archive portable.

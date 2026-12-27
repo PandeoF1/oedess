@@ -10,9 +10,11 @@ use oedess_core::calendar::Date;
 use oedess_core::color::Color;
 use oedess_core::config::{Appearance, City, Config, Edge, GlassMode, IconLook, Style, Wide, Widget};
 use oedess_core::geom::Rect;
+use oedess_core::listing::Item;
 use oedess_core::smbios::MemoryModule;
 use oedess_core::style::{System, Theme};
-use oedess_core::text::Lang;
+use oedess_core::text::{Lang, S};
+use oedess_core::vt::Term;
 use windows::Win32::Graphics::Direct3D11::ID3D11RenderTargetView;
 use windows::core::Result;
 
@@ -29,10 +31,13 @@ use crate::ui::{Fades, Input, Ui};
 use crate::views::bar::BarView;
 use crate::views::desk::{DeskView, Layer};
 use crate::views::dock::DockView;
+use crate::views::files::{FilesView, Folder, Place, State};
+use crate::views::frame::{self, Frame, STRIP};
 use crate::views::menu::Space;
 use crate::views::settings::SettingsView;
 use crate::views::switcher::{self, Switcher};
 use crate::views::tasks::{self, TasksView};
+use crate::views::terminal::{self, TerminalView};
 use crate::views::{Reveal, menu, panel, settings};
 
 /// Scenes that open one panel under its place in the menu bar.
@@ -135,7 +140,7 @@ pub fn run(args: &[String]) -> std::result::Result<(), String> {
 
 fn draw(a: &Args) -> Result<()> {
     let mut p = Painter::new(&a.config.font, 1.0)?;
-    let mut model = demo(&mut p)?;
+    let mut model = demo(&mut p, a.lang)?;
     model.bar.merged = a.config.bar.merge_titles;
     if let Some(ms) = a.swapped {
         let at = std::time::Instant::now() - std::time::Duration::from_millis(ms);
@@ -159,6 +164,8 @@ fn draw(a: &Args) -> Result<()> {
     if a.scene == "wallpaper" {
         return image::save_png(&image::read_back(&p.gfx, &canvas.tex)?, &a.out);
     }
+    let fonts = [a.config.terminal.font.as_str(), "Cascadia Mono", "Consolas"];
+    let cell = p.atlas.set_mono(&p.gfx, &fonts, a.config.terminal.size)?;
     let mut shot = Shot {
         p: &mut p,
         backdrop: &backdrop,
@@ -294,6 +301,34 @@ fn draw(a: &Args) -> Result<()> {
             let input = Input { pointer: list.cards.first().map(|c| (c.cell.right() - 20.0, c.cell.y + 18.0)), ..Default::default() };
             shot.settle(r, input, |ui| list.draw(ui, &mut Reveal::done()))?;
         }
+        "terminal" => {
+            let s = (880.0, 520.0);
+            let body = Rect::new(0.0, STRIP, s.0, s.1 - STRIP);
+            let (cols, rows) = terminal::fits(terminal::inside(body), cell, a.scale);
+            let mut term = Term::new(cols, rows, 100);
+            term.feed(SESSION.replace('\n', "\r\n").as_bytes());
+            let view = TerminalView { term: &term, first: term.top(), picked: None, cell, front: true };
+            let tabs = Frame { tabs: vec!["PowerShell", "Ubuntu"], glyph: Glyph::Terminal, at: 0, kinds: true, zoomed: false, front: true };
+            shot.settle(Rect::new((a.size.0 - s.0) * 0.5, (a.size.1 - s.1) * 0.42, s.0, s.1), Input::default(), |ui| {
+                frame::ground(ui, s, false, a.config.terminal.opacity);
+                view.draw(ui, body);
+                frame::strip(ui, &tabs, s.0);
+            })?;
+        }
+        "files" => {
+            let s = (900.0, 500.0);
+            let (folder, places) = (demo_folder(a.lang), demo_places(a.lang));
+            // The faces of the applications of the dock stand for those of files.
+            let face = |_: &Folder, i: &Item| model.dock[if i.folder { 1 } else { 5 + i.name.len() % 4 }].icon;
+            let view = FilesView { folder: &folder, places: &places, icon: &face, today: Date::new(2026, 12, 26), local: |t| t, cut: &[] };
+            let name = folder.title("");
+            let tabs = Frame { tabs: vec![&name], glyph: Glyph::Folder, at: 0, kinds: false, zoomed: false, front: true };
+            shot.settle(Rect::new((a.size.0 - s.0) * 0.5, (a.size.1 - s.1) * 0.42, s.0, s.1), Input::default(), |ui| {
+                frame::ground(ui, s, false, 0.25);
+                view.draw(ui, s);
+                frame::strip(ui, &tabs, s.0);
+            })?;
+        }
         "tasks" => {
             let s = tasks::size();
             let mut v = TasksView { reveal: Reveal::done(), picked: Some("Studio".into()), armed: true, ..Default::default() };
@@ -412,24 +447,156 @@ fn wallpaper(w: u32, h: u32) -> Image {
     Image { w, h, px }
 }
 
-fn demo(p: &mut Painter) -> Result<Model> {
+const SESSION: &str = "\x1b[36mPS\x1b[0m C:\\Projects\\garden> \x1b[93mgit\x1b[0m status --short --branch
+\x1b[32m## main\x1b[0m...\x1b[31morigin/main\x1b[0m [ahead 2]
+ \x1b[31mM\x1b[0m src/seeds.rs
+ \x1b[31mM\x1b[0m src/weather.rs
+\x1b[31m??\x1b[0m notes/spring.md
+
+\x1b[36mPS\x1b[0m C:\\Projects\\garden> \x1b[93mcargo\x1b[0m test
+\x1b[1;32m   Compiling\x1b[0m garden v0.4.0
+\x1b[1;32m    Finished\x1b[0m \x1b[34m`test`\x1b[0m profile in 1.84s
+
+running 5 tests
+test seeds::sorted_by_season ... \x1b[32mok\x1b[0m
+test seeds::none_is_planted_twice ... \x1b[32mok\x1b[0m
+test weather::frost_moves_the_date ... \x1b[32mok\x1b[0m
+test weather::rain_saves_the_water ... \x1b[32mok\x1b[0m
+test notes::accents_survive ... \x1b[32mok\x1b[0m
+
+test result: \x1b[32mok\x1b[0m. 5 passed; 0 failed
+
+\x1b[36mPS\x1b[0m C:\\Projects\\garden> ";
+
+fn demo_folder(lang: Lang) -> Folder {
+    let base = if lang == Lang::Fr { "C:\\Projets\\Jardin" } else { "C:\\Projects\\Garden" };
+    let mut f = Folder::new(base.into());
+    // Seconds since 1970 on the day of the demonstration, at noon.
+    let noon = 1_798_286_400;
+    let item = |(name, kb, days): (&'static str, u64, i64)| Item {
+        name: say(name, lang).into(),
+        folder: kb == 0,
+        size: kb << 10,
+        modified: noon - days * 86_400 - 1_000 * kb as i64 % 7_000,
+        hidden: false,
+    };
+    f.items = [
+        ("Photos", 0, 0),
+        ("Plans", 0, 3),
+        ("Invoices", 0, 12),
+        ("Seeds.xlsx", 48, 0),
+        ("Watering.docx", 31, 1),
+        ("Greenhouse.pdf", 2_310, 4),
+        ("Shed.png", 5_120, 9),
+        ("Spring.md", 6, 0),
+    ]
+    .map(item)
+    .into();
+    f.state = State::Ready;
+    f.arrange();
+    f.picked.insert(4);
+    f
+}
+
+fn demo_places(lang: Lang) -> Vec<Place> {
+    let folder = |(s, glyph): (S, Glyph)| Place { label: s.get(lang).into(), path: s.get(Lang::En).into(), glyph, room: None };
+    let mut all: Vec<Place> = [
+        (S::Desktop, Glyph::Screen),
+        (S::Downloads, Glyph::Download),
+        (S::Documents, Glyph::Note),
+        (S::Pictures, Glyph::Picture),
+        (S::MusicFolder, Glyph::Music),
+        (S::Videos, Glyph::Film),
+    ]
+    .map(folder)
+    .into();
+    all.extend([("C:", 781, 931), ("D:", 1223, 1863)].map(|(d, used, whole)| Place {
+        label: d.into(),
+        path: format!("{d}\\"),
+        glyph: Glyph::Disk,
+        room: Some((used << 30, whole << 30)),
+    }));
+    all
+}
+
+/// The demonstration is written in English.
+fn say(en: &'static str, lang: Lang) -> &'static str {
+    if lang == Lang::En {
+        return en;
+    }
+    match en {
+        "File Explorer" => "Explorateur de fichiers",
+        "Browser" => "Navigateur",
+        "Music" => "Musique",
+        "Colours" => "Couleurs",
+        "Preferences" => "Réglages",
+        "Apps" => "Applications",
+        "Monitor" => "Moniteur",
+        "Explorer" => "Explorateur",
+        "Calendar" => "Agenda",
+        "Calculator" => "Calculatrice",
+        "Notebook" => "Carnet",
+        "Mail" => "Courrier",
+        "Drawing" => "Dessin",
+        "Clock" => "Horloge",
+        "Player" => "Lecteur",
+        "Weather" => "Météo",
+        "System" => "Paramètres",
+        "Spreadsheet" => "Tableur",
+        "Translator" => "Traduction",
+        "Meetings" => "Visio",
+        "Messages, 3 unread" => "Messages, 3 non lus",
+        "Launcher" => "Lanceur",
+        "Recycle Bin" => "Corbeille",
+        "Sat 26 Dec" => "sam. 26 déc.",
+        "Workshop" => "Atelier",
+        "Workshop guests" => "Atelier invités",
+        "Station" => "Gare",
+        "Saturday 26 December" => "samedi 26 décembre",
+        "December 2026" => "décembre 2026",
+        "Sunday 27 December" => "dimanche 27 décembre",
+        "Invoices" => "Factures",
+        "Seeds.xlsx" => "Semis.xlsx",
+        "Watering.docx" => "Arrosage.docx",
+        "Greenhouse.pdf" => "Serre.pdf",
+        "Shed.png" => "Cabane.png",
+        "Spring.md" => "Printemps.md",
+        "Holidays 2026" => "Vacances 2026",
+        "Cover letter.docx" => "Lettre de motivation.docx",
+        "Windows 11 Pro 25H2" => "Windows 11 Professionnel 25H2",
+        "Team meeting" => "Point d’équipe",
+        "Family dinner" => "Dîner en famille",
+        "Mon" => "lun",
+        "Tue" => "mar",
+        "Wed" => "mer",
+        "Thu" => "jeu",
+        "Fri" => "ven",
+        "Sat" => "sam",
+        "Sun" => "dim",
+        _ => en,
+    }
+}
+
+fn demo(p: &mut Painter, lang: Lang) -> Result<Model> {
+    let say = |en| say(en, lang);
     // name, glyph, tile colours (None: a free-standing shape), glyph colour, pinned, running
     type Demo = (&'static str, Glyph, Option<(u32, u32)>, u32, bool, bool);
     const APPS: [Demo; 11] = [
-        ("Explorateur de fichiers", Glyph::Folder, None, 0xf6c343, true, true),
-        ("Navigateur", Glyph::Compass, Some((0x3aa0ff, 0x1657d8)), 0xffffff, true, true),
+        ("File Explorer", Glyph::Folder, None, 0xf6c343, true, true),
+        ("Browser", Glyph::Compass, Some((0x3aa0ff, 0x1657d8)), 0xffffff, true, true),
         ("Terminal", Glyph::Terminal, Some((0x2c313a, 0x14171c)), 0xe9eef5, true, true),
         ("Messages", Glyph::Bubble, Some((0x6c7bff, 0x4a55e8)), 0xffffff, true, true),
-        ("Musique", Glyph::Music, Some((0xff6a7e, 0xe8304f)), 0xffffff, true, false),
+        ("Music", Glyph::Music, Some((0xff6a7e, 0xe8304f)), 0xffffff, true, false),
         ("Notes", Glyph::Note, Some((0xfafafa, 0xe8e8ea)), 0xd9962b, true, false),
         ("Studio", Glyph::Wave, Some((0x17c3a2, 0x078a78)), 0xffffff, true, false),
-        ("Couleurs", Glyph::Palette, None, 0xb074ff, true, false),
-        ("Réglages", Glyph::Gear, Some((0x9aa4b2, 0x616b7a)), 0xffffff, true, false),
-        ("Applications", Glyph::Grid, Some((0xffa24a, 0xf0701c)), 0xffffff, false, true),
-        ("Moniteur", Glyph::Processor, None, 0x4bd07f, false, true),
+        ("Colours", Glyph::Palette, None, 0xb074ff, true, false),
+        ("Preferences", Glyph::Gear, Some((0x9aa4b2, 0x616b7a)), 0xffffff, true, false),
+        ("Apps", Glyph::Grid, Some((0xffa24a, 0xf0701c)), 0xffffff, false, true),
+        ("Monitor", Glyph::Processor, None, 0x4bd07f, false, true),
     ];
     let mut dock = Vec::new();
     for (i, (name, glyph, tile, ink, pinned, running)) in APPS.into_iter().enumerate() {
+        let name = say(name);
         let side = SIDE as u32;
         let tex = p.gfx.texture(side, side, None, true)?;
         let rtv = tex.rtv.clone().unwrap();
@@ -439,7 +606,7 @@ fn demo(p: &mut Painter) -> Result<Model> {
         let env = Env {
             backdrop: None,
             theme: &theme,
-            lang: Lang::Fr,
+            lang,
             input: &Input::default(),
             fades: &mut Fades::default(),
             dt: 0.0,
@@ -460,8 +627,8 @@ fn demo(p: &mut Painter) -> Result<Model> {
         dock.push(DockItem { key: name.into(), name: name.into(), icon: Some(icon), kind: ItemKind::App, pinned, running, active: i == 2 });
     }
     let icon = |i: usize| dock[i].icon;
-    let process = |i: usize, name: &str, cpu: f32, mb: u64| Process {
-        name: name.into(),
+    let process = |i: usize, name: &'static str, cpu: f32, mb: u64| Process {
+        name: say(name).into(),
         pid: 0,
         count: 1 + i as u32 % 4,
         icon: icon(i),
@@ -472,20 +639,20 @@ fn demo(p: &mut Painter) -> Result<Model> {
         cpu_name: "Ryzen 7 9800X3D".into(),
         cores: (0..16).map(|i| 0.10 + 0.35 * (i as f32 * 2.3).sin().abs() + if i == 14 { 0.45 } else { 0.0 }).collect(),
         by_cpu: vec![
-            process(1, "Navigateur", 0.037, 0),
+            process(1, "Browser", 0.037, 0),
             process(6, "Studio", 0.024, 0),
             process(3, "Messages", 0.016, 0),
             process(2, "Terminal", 0.014, 0),
-            process(0, "Explorateur", 0.004, 0),
+            process(0, "Explorer", 0.004, 0),
         ],
         mem_used: 11_210_000_000,
         mem_total: 64 << 30,
         by_memory: vec![
-            process(1, "Navigateur", 0.0, 1430),
+            process(1, "Browser", 0.0, 1430),
             process(6, "Studio", 0.0, 812),
             process(3, "Messages", 0.0, 550),
-            process(4, "Musique", 0.0, 359),
-            process(0, "Explorateur", 0.0, 238),
+            process(4, "Music", 0.0, 359),
+            process(0, "Explorer", 0.0, 238),
         ],
         card: Some(Card { load: 0.34, heat: Some(58.0), power: Some(0.41), fan: Some(1180), used: 5 << 30, total: 12 << 30 }),
         cpu_heat: Some(52.0),
@@ -511,57 +678,52 @@ fn demo(p: &mut Painter) -> Result<Model> {
         traffic.push(1e5 + 4.6e6 * ((i as f32 * 0.21).sin() * (i as f32 * 0.57).cos()).abs());
     }
     let names = [
-        "Agenda",
-        "Calculatrice",
-        "Carnet",
-        "Courrier",
-        "Dessin",
-        "Explorateur",
-        "Horloge",
+        "Calendar",
+        "Calculator",
+        "Notebook",
+        "Mail",
+        "Drawing",
+        "Explorer",
+        "Clock",
         "Journal",
-        "Lecteur",
+        "Player",
         "Messages",
-        "Météo",
-        "Musique",
-        "Navigateur",
+        "Weather",
+        "Music",
+        "Browser",
         "Notes",
-        "Paramètres",
+        "System",
         "Photos",
         "Podcasts",
         "Studio",
-        "Tableur",
+        "Spreadsheet",
         "Terminal",
-        "Traduction",
-        "Visio",
+        "Translator",
+        "Meetings",
     ];
     let programs: Vec<Program> =
-        names.iter().map(|n| Program { name: (*n).into(), target: (*n).into(), folded: n.to_lowercase() }).collect();
-    let tray = [
-        (3, "Messages, 3 non lus", true),
-        (4, "Musique", true),
-        (6, "G502 X – 67%", true),
-        (0, "Explorateur", false),
-        (5, "Paramètres", false),
-    ];
+        names.map(say).iter().map(|n| Program { name: (*n).into(), target: (*n).into(), folded: n.to_lowercase() }).collect();
+    let tray =
+        [(3, "Messages, 3 unread", true), (4, "Music", true), (6, "G502 X – 67%", true), (0, "Explorer", false), (5, "System", false)];
     let tray = tray.map(|(i, tip, shown)| TrayIcon {
         level: oedess_core::icon::percentage(tip),
         key: i as u32,
         icon: icon(i),
         fine: true,
-        tip: tip.into(),
+        tip: say(tip).into(),
         program: tip.to_lowercase(),
         shown,
     });
     let apps = dock.len();
     let program_icons = programs.iter().enumerate().filter_map(|(i, p)| Some((p.target.clone(), dock[i % apps].icon?))).collect();
     let mut launcher = dock[0].clone();
-    (launcher.key, launcher.name, launcher.icon) = ("launcher".into(), "Lanceur".into(), None);
+    (launcher.key, launcher.name, launcher.icon) = ("launcher".into(), say("Launcher").into(), None);
     (launcher.kind, launcher.pinned, launcher.running, launcher.active) = (ItemKind::Launcher, true, false, false);
     let faces: Vec<_> = dock.iter().map(|d| d.icon).collect();
     dock.insert(0, launcher);
     dock.push(DockItem {
         key: "trash".into(),
-        name: "Corbeille".into(),
+        name: say("Recycle Bin").into(),
         icon: None,
         kind: ItemKind::Trash,
         pinned: true,
@@ -589,12 +751,12 @@ fn demo(p: &mut Painter) -> Result<Model> {
             app: "Terminal".into(),
             has_window: true,
             menus: Vec::new(),
-            date: "sam. 26 déc.".into(),
+            date: say("Sat 26 Dec").into(),
             time: "21:26".into(),
             link: Link::Wifi(3),
             battery: Some(Battery { level: 0.82, charging: false, plugged: false, left: Some(312), saver: false }),
             sound: Some(Sound { level: 0.6, muted: false }),
-            input: "FR".into(),
+            input: if lang == Lang::Fr { "FR" } else { "EN" }.into(),
             pads: vec![
                 Pad { name: "Xbox Series X|S".into(), seat: Some(1), charge: Charge::Level(3), radio: Some(1) },
                 Pad { name: "DualSense".into(), seat: None, charge: Charge::Unknown, radio: None },
@@ -611,18 +773,18 @@ fn demo(p: &mut Painter) -> Result<Model> {
             media: Some(Media { title: "Clair de lune".into(), artist: "Claude Debussy".into(), playing: true }),
         },
         connection: Connection {
-            name: "Atelier".into(),
-            adapter: "Wi-Fi 7 BE200 320MHz".into(),
+            name: say("Workshop").into(),
+            adapter: "Wi-Fi 7 320MHz".into(),
             address: "192.168.1.24".into(),
             down: 4.2e6,
             up: 3.4e5,
             networks: [
-                ("Atelier", 3, true, true),
-                ("Atelier invités", 3, true, false),
+                ("Workshop", 3, true, true),
+                ("Workshop guests", 3, true, false),
                 ("Studio 4", 2, true, false),
-                ("Gare", 1, false, false),
+                ("Station", 1, false, false),
             ]
-            .map(|(n, bars, secured, on)| Network { name: n.into(), bars, secured, connected: on, known: on })
+            .map(|(n, bars, secured, on)| Network { name: say(n).into(), bars, secured, connected: on, known: on })
             .to_vec(),
             denied: false,
             wireless: true,
@@ -632,22 +794,27 @@ fn demo(p: &mut Painter) -> Result<Model> {
             today: Date::new(2026, 12, 26),
             shown: Date::new(2026, 12, 26),
             first: 0,
-            long: "samedi 26 décembre".into(),
-            title: "décembre 2026".into(),
-            days: ["lun", "mar", "mer", "jeu", "ven", "sam", "dim"].map(String::from).to_vec(),
+            long: say("Saturday 26 December").into(),
+            title: say("December 2026").into(),
+            days: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map(|d| say(d).into()).to_vec(),
             picked: Date::new(2026, 12, 27),
-            picked_long: "dimanche 27 décembre".into(),
+            picked_long: say("Sunday 27 December").into(),
             busy: vec![Date::new(2026, 12, 20), Date::new(2026, 12, 27), Date::new(2026, 12, 31)],
             list: oedess_core::ics::parse(
-                "BEGIN:VCALENDAR\nBEGIN:VEVENT\nDTSTART:20261227T093000\nDTEND:20261227T103000\nSUMMARY:Point d’équipe\nLOCATION:Visio\n\
-                 END:VEVENT\nBEGIN:VEVENT\nDTSTART:20261227T190000\nDTEND:20261227T210000\nSUMMARY:Dîner en famille\nEND:VEVENT\nEND:VCALENDAR",
+                &format!(
+                    "BEGIN:VCALENDAR\nBEGIN:VEVENT\nDTSTART:20261227T093000\nDTEND:20261227T103000\nSUMMARY:{}\nLOCATION:{}\n\
+                     END:VEVENT\nBEGIN:VEVENT\nDTSTART:20261227T190000\nDTEND:20261227T210000\nSUMMARY:{}\nEND:VEVENT\nEND:VCALENDAR",
+                    say("Team meeting"),
+                    say("Meetings"),
+                    say("Family dinner")
+                ),
                 |m| m,
             ),
         },
         launcher: Launcher { found: (0..programs.len()).collect(), programs, icons: program_icons, loaded: true, ..Default::default() },
         about: About {
-            computer: "ATELIER".into(),
-            windows: "Windows 11 Professionnel 25H2".into(),
+            computer: "OEDESS".into(),
+            windows: say("Windows 11 Pro 25H2").into(),
             graphics: "GeForce RTX 5070".into(),
             screens: "3440 × 1440 · 2560 × 1440".into(),
             uptime: 312,
@@ -669,7 +836,7 @@ fn demo(p: &mut Painter) -> Result<Model> {
         }),
         others: vec![Playing {
             track: Track {
-                title: "What is the world fastest drone?".into(),
+                title: "Northern lights, live".into(),
                 artist: "YouTube".into(),
                 source: "Firefox".into(),
                 playing: true,
@@ -687,7 +854,7 @@ fn demo(p: &mut Painter) -> Result<Model> {
         naming: None,
         agenda: Agenda { linked: true, failed: false },
         weather: Some(Weather {
-            city: "Annecy".into(),
+            city: "Paris".into(),
             now: 7.6,
             code: 2,
             daylight: true,
@@ -703,19 +870,21 @@ fn demo(p: &mut Painter) -> Result<Model> {
         clock: (21, 26),
         utc: 9 * 60 + 10,
         world: [(City::NewYork, 926, 0, -360), (City::London, 1226, 0, -60), (City::Dubai, 26, 1, 180), (City::Tokyo, 326, 1, 480)]
-            .map(|(c, minutes, day, ahead)| WorldClock { name: c.name(Lang::Fr), minutes, day, ahead })
+            .map(|(c, minutes, day, ahead)| WorldClock { name: c.name(lang), minutes, day, ahead })
             .into(),
         drives: vec![
             Drive { name: "C:".into(), free: 150 << 30, total: 931 << 30 },
             Drive { name: "D:".into(), free: 640 << 30, total: 1863 << 30 },
         ],
         flow,
-        desk_icons: ["Factures", "Vacances 2026", "Lettre de motivation.docx", "Budget.xlsx", "Studio"]
+        desk_icons: ["Invoices", "Holidays 2026", "Cover letter.docx", "Budget.xlsx", "Studio"]
+            .map(say)
             .iter()
             .enumerate()
             .filter_map(|(i, f)| Some(((*f).to_owned(), faces[i % faces.len()]?)))
             .collect(),
-        files: ["Factures", "Vacances 2026", "Lettre de motivation.docx", "Budget.xlsx", "Studio"]
+        files: ["Invoices", "Holidays 2026", "Cover letter.docx", "Budget.xlsx", "Studio"]
+            .map(say)
             .map(|f| DeskFile { path: f.into(), name: f.into(), folder: !f.contains('.') })
             .into(),
         picked: vec!["Budget.xlsx".into()],

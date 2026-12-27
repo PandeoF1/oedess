@@ -1,0 +1,32 @@
+# Draws again the pictures of the documentation and of the site, in both languages, with the renderer of the application itself.
+# Nothing of this PC is on them: `--preview` shows a desktop that does not exist.
+param([string]$Exe = 'target/release/oedess.exe', [string]$Out = 'docs/img', [long]$Quality = 84)
+
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Drawing
+$jpeg = [Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object MimeType -eq 'image/jpeg'
+$with = New-Object Drawing.Imaging.EncoderParameters 1
+$with.Param[0] = New-Object Drawing.Imaging.EncoderParameter ([Drawing.Imaging.Encoder]::Quality), $Quality
+
+$desktop = '--size', '1600x900', '--scene', 'none', '--widgets', 'on', '--pointer', '0.45'
+# A smaller screen, drawn larger: panels are what these are about.
+$close = '--size', '1200x675', '--scale', '1.334', '--style', 'cristal'
+$pictures = [ordered]@{
+    ultrawide = '--size', '3440x1440', '--scale', '0.6', '--scene', 'launcher', '--style', 'onde', '--ultrawide', 'center', '--widgets', 'on'
+}
+foreach ($s in 'cristal', 'aurore', 'onde', 'cupertino', 'ilots') { $pictures[$s] = $desktop + ('--style', $s) }
+foreach ($s in 'launcher', 'terminal', 'files', 'music', 'control', 'calendar', 'cpu') { $pictures[$s] = $close + ('--scene', $s) }
+$pictures['settings'] = '--size', '1600x900', '--style', 'cristal', '--scene', 'settings', '--tab', 'glass'
+
+$png = Join-Path ([IO.Path]::GetTempPath()) "oedess-picture-$PID.png"
+foreach ($lang in 'en', 'fr') {
+    New-Item -ItemType Directory -Force "$Out/$lang" | Out-Null
+    foreach ($name in $pictures.Keys) {
+        $drawing = Start-Process $Exe -ArgumentList (@('--preview', "`"$png`"", '--lang', $lang) + $pictures[$name]) -PassThru -Wait -WindowStyle Hidden
+        if ($drawing.ExitCode -ne 0) { throw "$name could not be drawn" }
+        $image = [Drawing.Image]::FromFile($png)
+        $image.Save((Join-Path (Resolve-Path "$Out/$lang") "$name.jpg"), $jpeg, $with)
+        $image.Dispose()
+    }
+}
+Remove-Item $png

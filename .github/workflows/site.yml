@@ -1,0 +1,37 @@
+# Publishes the site. Settings > Pages must say "GitHub Actions".
+name: site
+
+on:
+  push:
+    branches: [main]
+    paths: ['docs/**', 'CHANGELOG.md', 'assets/**', 'tools/site.mjs', '.github/workflows/site.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: site
+  cancel-in-progress: true
+
+jobs:
+  publish:
+    # A private repository has no site to show.
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: node tools/site.mjs target/site
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: target/site
+      - id: pages
+        uses: actions/deploy-pages@v4
