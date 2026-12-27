@@ -465,7 +465,8 @@ pub fn upgrade(src: &str) -> Option<String> {
         let all: toml_edit::Array = Bar::default().right.iter().map(|m| m.key()).collect();
         set("bar.right", all.into())?;
     }
-    (new != src).then_some(new)
+    // Editing puts the ends of lines in order: that alone is no reason to write the file again.
+    (new != src.replace("\r\n", "\n") && new != src).then_some(new)
 }
 
 /// Sets `path` (`"dock.icon_size"`) in a TOML document, keeping the user's comments and formatting. `None` removes the key.
@@ -559,6 +560,9 @@ mod tests {
         let c = Config::parse(&new).unwrap();
         assert!(c.dock.visibility == Visibility::Smart && c.launcher.windows_key && c.style == Style::Ilots && new.contains("# comment"));
         assert!(upgrade(&new).is_none() && upgrade(include_str!("../../../config.example.toml")).is_none());
+        // Whatever the ends of its lines: git and Notepad have their own ideas.
+        let example = include_str!("../../../config.example.toml").replace("\r\n", "\n");
+        assert!(upgrade(&example).is_none() && upgrade(&example.replace('\n', "\r\n")).is_none());
         let kept = upgrade("[dock]\nvisibility = \"overlay\"").unwrap();
         assert_eq!(Config::parse(&kept).unwrap().dock.visibility, Visibility::Overlay);
     }
