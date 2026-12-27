@@ -21,7 +21,7 @@ SamplerState s_linear : register(s0);
 
 // See `Light` in style.rs.
 static const float LIGHT_CLEAR = 1, LIGHT_AURORA = 2;
-static const float KIND_FILL = 0, KIND_STROKE = 1, KIND_SHADOW = 2, KIND_TEXT = 3, KIND_ICON = 4;
+static const float KIND_FILL = 0, KIND_STROKE = 1, KIND_SHADOW = 2, KIND_TEXT = 3, KIND_ICON = 4, KIND_CURVE = 6;
 
 struct Inst
 {
@@ -151,6 +151,29 @@ float3 ground(Varying i)
     return saturate(c + (noise(i.px) - 0.5) / 255);
 }
 
+// One piece of a curve, and the light that falls from it. p: how far below the top it starts and ends, and how steep it is there;
+// q: width of the line, strength of the light. The pieces share no column of pixels: they would show where they meet.
+float4 curve(Varying i)
+{
+    const int TAPS = 4;
+    float2 at = i.px - i.rect.xy;
+    if (at.x < 0 || at.x > i.rect.z)
+        return 0;
+    float ink = 0;
+    [unroll] for (int k = 0; k < TAPS; k++)
+    {
+        float t = saturate((at.x + (k + 0.5) / TAPS - 0.5) / i.rect.z);
+        float u = 1 - t;
+        float y = u * u * (1 + 2 * t) * i.p.x + t * t * (1 + 2 * u) * i.p.y + t * u * (u * i.p.z - t * i.p.w);
+        float steep = (6 * t * u * (i.p.y - i.p.x) + u * (1 - 3 * t) * i.p.z + t * (3 * t - 2) * i.p.w) / i.rect.z;
+        // On a slope the line covers more of the column.
+        float body = saturate(i.q.x * 0.5 * sqrt(1 + steep * steep) + 0.5 - abs(at.y - y));
+        float fall = saturate(at.y - y + 0.5) * saturate((i.rect.w - at.y) / max(i.rect.w - y, 1)) * i.q.y;
+        ink += max(body, fall) / TAPS;
+    }
+    return premul(lerp(i.c0, i.c1, saturate(at.x / i.rect.z)), ink);
+}
+
 float4 ps_ui(Varying i) : SV_Target
 {
     float2 n;
@@ -169,6 +192,8 @@ float4 ps_ui(Varying i) : SV_Target
         float f = saturate(0.5 - d / (2 * i.p.y));
         return premul(i.c0, f * f * saturate(outside + 0.5));
     }
+    if (kind == KIND_CURVE)
+        return curve(i);
     float d = body(i.px, i.rect, i.p.x, n);
     float cover = saturate(0.5 - d);
     if (kind == KIND_STROKE)

@@ -142,6 +142,30 @@ impl Drop for Watched {
     }
 }
 
+/// Who was put on display by hand.
+#[derive(Default)]
+struct Choice {
+    chosen: String,
+    /// The one our own button is starting.
+    ours: String,
+}
+
+impl Choice {
+    /// Play or pause was pressed here: nobody moves for that, neither who starts nor who was next.
+    fn pressed(&mut self, lead: &str, source: &str, playing: bool) {
+        self.chosen = lead.to_owned();
+        self.ours = if playing { String::new() } else { source.to_owned() };
+    }
+
+    /// What was picked by hand gives way to what is started elsewhere next.
+    fn started(&mut self, source: &str) {
+        if source != self.chosen && source != self.ours {
+            self.chosen.clear();
+        }
+        self.ours.clear();
+    }
+}
+
 /// Which player comes first: the one that was asked for, or else the latest to have started among those that play, or else the
 /// one Windows prefers. For each: its name, whether it plays, and when it started.
 fn leader(all: &[(&str, bool, u64)], chosen: &str, preferred: &str) -> usize {
@@ -163,7 +187,7 @@ fn listen(rx: &Receiver<Note>, bell: Sender<Note>, send: impl Fn(News) -> bool) 
     }))?;
     let mut all: Vec<Watched> = Vec::new();
     let mut told: Vec<Track> = Vec::new();
-    let (mut starts, mut chosen, mut first) = (0, String::new(), true);
+    let (mut starts, mut choice, mut first) = (0, Choice::default(), true);
     loop {
         let sessions: Vec<Session> = m.GetSessions().map(|l| l.into_iter().collect()).unwrap_or_default();
         let named: Vec<(String, Session)> = sessions.into_iter().map(|s| (id(&s), s)).collect();
@@ -179,9 +203,8 @@ fn listen(rx: &Receiver<Note>, bell: Sender<Note>, send: impl Fn(News) -> bool) 
             if playing && !w.playing {
                 starts += 1;
                 w.started = starts;
-                // What was picked by hand gives way to what is started next.
-                if !first && w.source != chosen {
-                    chosen.clear();
+                if !first {
+                    choice.started(&w.source);
                 }
             }
             w.playing = playing;
@@ -189,7 +212,7 @@ fn listen(rx: &Receiver<Note>, bell: Sender<Note>, send: impl Fn(News) -> bool) 
         }
         let preferred = m.GetCurrentSession().map(|s| id(&s)).unwrap_or_default();
         let shown: Vec<_> = all.iter().filter(|w| w.track.is_some()).map(|w| (w.source.as_str(), w.playing, w.started)).collect();
-        let lead = shown.get(leader(&shown, &chosen, &preferred)).map(|l| l.0.to_owned()).unwrap_or_default();
+        let lead = shown.get(leader(&shown, &choice.chosen, &preferred)).map(|l| l.0.to_owned()).unwrap_or_default();
         all.sort_by_key(|w| (w.source != lead, !w.playing, std::cmp::Reverse(w.started)));
 
         let tracks: Vec<Track> = all.iter().filter_map(|w| w.track.clone()).collect();
@@ -217,12 +240,15 @@ fn listen(rx: &Receiver<Note>, bell: Sender<Note>, send: impl Fn(News) -> bool) 
             match rx.recv_timeout(wait) {
                 Ok(Note::Changed) => heard = true,
                 Ok(Note::Show(source)) => {
-                    chosen = source;
+                    choice = Choice { chosen: source, ..Default::default() };
                     break;
                 }
                 Ok(Note::Do(source, op)) => {
                     if let Some(w) = of(&source) {
                         let s = &w.session;
+                        if op == MediaOp::Toggle {
+                            choice.pressed(&lead, &source, w.playing);
+                        }
                         let _ = match op {
                             MediaOp::Previous => s.TrySkipPreviousAsync(),
                             MediaOp::Toggle => s.TryTogglePlayPauseAsync(),
@@ -285,7 +311,7 @@ fn picture(s: &Session) -> Result<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
-    use super::leader;
+    use super::{Choice, leader};
 
     #[test]
     fn what_plays_comes_before_what_waits() {
@@ -300,5 +326,26 @@ mod tests {
         assert_eq!(leader(&all(false, true), "spotify", "web"), 0);
         assert_eq!(leader(&all(false, true), "gone", "web"), 1);
         assert_eq!(leader(&[], "", ""), 0);
+    }
+
+    #[test]
+    fn a_button_moves_nobody() {
+        let all = |spotify, web| [("spotify", spotify, 1), ("web", web, 2)];
+        let first = |c: &Choice, spotify, web| leader(&all(spotify, web), &c.chosen, "web");
+        // Play, on the one below.
+        let mut c = Choice::default();
+        c.pressed("spotify", "web", false);
+        c.started("web");
+        assert_eq!(first(&c, false, true), 0);
+        // Pause, on the one on display, while the other goes on.
+        c.pressed("spotify", "spotify", true);
+        assert_eq!(first(&c, false, true), 0);
+        // Started in its own window: it comes up.
+        c.started("web");
+        assert_eq!(first(&c, false, true), 1);
+        // Paused from below, then started in its own window.
+        c.pressed("spotify", "web", true);
+        c.started("web");
+        assert_eq!(first(&c, true, true), 1);
     }
 }

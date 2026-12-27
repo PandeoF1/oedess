@@ -29,6 +29,7 @@ const SHADOW: f32 = 2.0;
 const TEXT: f32 = 3.0;
 const ICON: f32 = 4.0;
 const GLASS: f32 = 5.0;
+const CURVE: f32 = 6.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pane {
@@ -243,6 +244,21 @@ impl<'a> Draw<'a> {
             c0: Color::WHITE.fade(self.opacity).array(),
             p: [radius * self.scale, 0.0, if dark { 1.0 } else { -1.0 }, 0.0],
             q: [id.0 as f32, 0.0, 0.0, ICON],
+            ..Default::default()
+        };
+        self.push(Pass::Ui, i);
+    }
+
+    /// One piece of a curve as wide as `r`, and the light under it. How far below the top it starts and ends, how much it would
+    /// climb at the pace it has there, and the colours of both ends.
+    pub fn curve(&mut self, r: Rect, ends: [f32; 2], slopes: [f32; 2], width: f32, light: f32, [from, to]: [Color; 2]) {
+        let s = self.scale;
+        let i = Inst {
+            rect: self.snapped(r),
+            c0: from.fade(self.opacity).array(),
+            c1: to.fade(self.opacity).array(),
+            p: [ends[0] * s, ends[1] * s, slopes[0] * s, slopes[1] * s],
+            q: [width * s, light, 0.0, CURVE],
             ..Default::default()
         };
         self.push(Pass::Ui, i);

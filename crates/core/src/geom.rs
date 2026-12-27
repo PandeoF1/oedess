@@ -60,3 +60,30 @@ impl Rect {
         Self::new(x, y, self.right().max(o.right()) - x, self.bottom().max(o.bottom()) - y)
     }
 }
+
+/// How steep a curve is at a point, from the climbs before and after it: smooth, and never past the points themselves.
+pub fn slope(before: f32, after: f32) -> f32 {
+    if before * after <= 0.0 { 0.0 } else { 2.0 * before * after / (before + after) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_curve_stays_between_its_points() {
+        let points = [0.0f32, 0.1, 0.9, 1.0, 1.0, 0.2, 0.0, 0.7];
+        let at = |i: isize| points[i.clamp(0, 7) as usize];
+        let steep = |i: isize| slope(at(i) - at(i - 1), at(i + 1) - at(i));
+        // Flat on a summit, but not on the way up.
+        assert!(steep(3) == 0.0 && steep(6) == 0.0 && steep(1) > 0.0 && steep(5) < 0.0);
+        for i in 0..7 {
+            let (a, b, low, high) = (at(i), at(i + 1), at(i).min(at(i + 1)), at(i).max(at(i + 1)));
+            for t in (0..=20).map(|t| t as f32 / 20.0) {
+                let u = 1.0 - t;
+                let y = u * u * (1.0 + 2.0 * t) * a + t * t * (1.0 + 2.0 * u) * b + t * u * (u * steep(i) - t * steep(i + 1));
+                assert!((low - 1e-5..=high + 1e-5).contains(&y), "{i} {t} {y}");
+            }
+        }
+    }
+}

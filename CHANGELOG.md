@@ -4,6 +4,20 @@ What changed for the people who use oedess, version by version. [En français](d
 
 The dates are those of the work. What can be downloaded is on the [releases page](https://github.com/PandeoF1/oedess/releases).
 
+## 0.3.2 - 2026-12-27
+
+Alt+Tab where one looks for it, and a new face for the terminal.
+
+### Better
+
+- Alt+Tab always shows on the main display. In the settings, General: on the one with the mouse instead.
+- The terminal is simply called Terminal, and has a new icon in the colours of the logo.
+
+### Fixed
+
+- The curve of the network widget was made of steps. It is smooth now.
+- Play and pause on a player leave it where it is. They used to exchange it with the other one.
+
 ## 0.3.1 - 2026-12-27
 
 Buttons that work beside a game too.
