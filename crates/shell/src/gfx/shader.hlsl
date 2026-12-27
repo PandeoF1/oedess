@@ -325,7 +325,8 @@ float4 ps_glass(Varying i) : SV_Target
     }
     // Nothing can be computed from the blur of the system: a plain veil stands in for all of the above.
     float veil = 1 - (1 - i.c0.a) * (1 - 0.55 * i.c1.y);
-    float4 glass = lerp(float4(i.c0.rgb, 1) * veil, float4(c, 1), i.c1.x);
+    // It scatters light as the rest does: panels start with it, and would come up as dark holes over a dark window.
+    float4 glass = lerp(float4(lerp(i.c0.rgb, 1, 0.13 * (1 - i.c0.a)), 1) * veil, float4(c, 1), i.c1.x);
 
     // Light from the upper left, that crosses the slab and comes out, weaker, on the other side: brightest in these two corners,
     // gone in the others. It takes the colour of the surroundings, and as much strength as they can bear: over a dark place a

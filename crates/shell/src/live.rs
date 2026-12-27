@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, RECT, WPARAM};
+use windows::Win32::Foundation::{E_ACCESSDENIED, HANDLE, HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_UNKNOWN;
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::*;
@@ -174,6 +174,14 @@ fn run(r: &Remote, shared: &Shared, tell: (isize, usize)) {
         }
         match unsafe { duplicate(r, shared, tell) } {
             Ok(()) => failures = 0,
+            // The lock screen and the prompts of the administrator hide the desktop for as long as they please: that is no
+            // reason to give up for good.
+            Err(e) if e.code() == E_ACCESSDENIED => {
+                let regions = shared.regions.lock().unwrap();
+                if !shared.stop.load(Ordering::Acquire) {
+                    drop(shared.bell.wait_timeout(regions, Duration::from_secs(1)).unwrap());
+                }
+            }
             // The duplication dies on every mode change, UAC prompt or exclusive full screen. When it cannot even start
             // (remote session, another graphics card), there is no point in insisting.
             Err(e) => {

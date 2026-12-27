@@ -708,7 +708,8 @@ impl Suite {
                 self.wins.iter_mut().for_each(|w| (w.s.dirty, w.s.stale) = (true, true));
                 (0..self.wins.len()).for_each(|i| self.look(i));
             }
-            WM_RELOAD | WM_SETTINGCHANGE | WM_DWMCOLORIZATIONCOLORCHANGED => {
+            WM_RELOAD => self.reload_at = Some(Instant::now() + Duration::from_millis(30)),
+            WM_SETTINGCHANGE | WM_DWMCOLORIZATIONCOLORCHANGED => {
                 // They come in bursts.
                 self.reload_at = Some(Instant::now() + Duration::from_millis(250));
             }

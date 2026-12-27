@@ -743,6 +743,8 @@ impl App {
         if due(self.save_at) {
             self.save_at = None;
             let _ = std::fs::write(config_dir().join("config.toml"), &self.cfg_src);
+            // Told when the setting changed, the other windows have only found the old file.
+            suite::reload();
         }
         for s in self.screens.iter_mut().filter(|s| due(s.call_at)) {
             s.call_at = None;
@@ -1291,7 +1293,8 @@ impl App {
         match f(&self.cfg_src).and_then(|src| Ok((Config::parse(&src)?, src))) {
             Ok((c, src)) => {
                 self.cfg_src = src;
-                self.save_at = Some(Instant::now() + Duration::from_millis(350));
+                // Not put off by the next one: the terminals and folders follow a slider while it moves.
+                self.save_at.get_or_insert(Instant::now() + Duration::from_millis(350));
                 self.apply(c);
             }
             Err(e) => crate::log(&format!("changing a setting: {e}")),
