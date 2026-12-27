@@ -7,6 +7,7 @@ use oedess_core::config::{
 use oedess_core::field::Field;
 use oedess_core::geom::Rect;
 use oedess_core::motion::Spring;
+use oedess_core::outlook::Trouble;
 use oedess_core::style::{BarShape, Theme};
 use oedess_core::text::S;
 
@@ -238,6 +239,20 @@ impl Page<'_> {
             None => drop(ui.d.text(shown, BODY, line, Align::Left, ui.t.text)),
         }
         ui.focus_ring(nid, f, 9.0);
+    }
+
+    /// Something to do, at the end of a row.
+    fn button(&self, ui: &mut Ui, (g, i): (Rect, usize), label: S, does: S, action: Action) {
+        let s = ui.tr(does);
+        let w = ui.d.measure(s, BODY_MEDIUM, 300.0).ceil() + 28.0;
+        let (r, _) = self.row(ui, g, i, label, w);
+        let r = r.inset_xy(0.0, 8.0);
+        let nid = id(("does", s));
+        let touch = ui.button(nid, r, s, action);
+        ui.d.fill(r, r.h * 0.5, ui.t.track.fade(0.75));
+        ui.wash(r, r.h * 0.5, touch, ui.t.text);
+        ui.d.text(s, BODY_MEDIUM, r, Align::Center, ui.t.text);
+        ui.focus_ring(nid, r, r.h * 0.5);
     }
 
     fn hint(&mut self, ui: &mut Ui, s: S) {
@@ -657,6 +672,29 @@ fn plugins(ui: &mut Ui, p: &mut Page, c: &Config, m: &Model, edit: Option<&(Writ
         let g = p.group(ui, 1);
         p.switch(ui, g, 0, S::OwnHeat, on, Action::OwnHeat(!on));
         p.hint(ui, S::OwnHeatHint);
+    }
+    let o = &m.outlook;
+    if o.offered {
+        let g = p.group(ui, 1);
+        let does = match (o.asking, o.on) {
+            (true, _) => S::Cancel,
+            (_, true) => S::SignOut,
+            _ => S::SignIn,
+        };
+        p.button(ui, (g, 0), S::Outlook, does, Action::Outlook(!o.asking && !o.on));
+        p.hint(
+            ui,
+            match o.trouble {
+                _ if o.asking => S::OutlookAsking,
+                Some(Trouble::Approval) => S::OutlookApproval,
+                Some(Trouble::Again) => S::OutlookAgain,
+                Some(Trouble::Offline) if o.on => S::OutlookOffline,
+                Some(Trouble::Refused | Trouble::Offline) => S::OutlookRefused,
+                Some(Trouble::Failed) => S::AgendaFailed,
+                None if o.on => S::OutlookOn,
+                None => S::OutlookHint,
+            },
+        );
     }
     let g = p.group(ui, 1);
     let writing = edit.filter(|e| e.0 == Written::Agenda).map(|e| &e.1);

@@ -6,13 +6,14 @@ The dates are those of the work. What can be downloaded is on the [releases page
 
 ## 0.3.0 - 2026-12-27
 
-Lighter panels, and music in its own colours.
+Lighter panels, music in its own colours, and your work calendar by itself.
 
 ### New
 
 - **Control centre** in separate pieces of glass, with what is playing in the corner.
 - **Memory** on the desktop, as a liquid that rises when it fills up. Choose it in Settings, Desktop.
 - **Music opens out of its drop** at the top of the screen, as soon as the pointer stays on it. Black, glass, or its cover: choose in Settings, Glass.
+- **Outlook and Teams in the calendar**: sign in to Microsoft from the settings, in your browser. Meetings are read every 15 minutes, and a click joins the one in Teams.
 
 ### Better
 

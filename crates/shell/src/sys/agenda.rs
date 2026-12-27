@@ -32,7 +32,7 @@ pub fn ask(url: String, today: Date, window: HWND, message: u32) -> Receiver<Opt
 }
 
 /// Universal time, as the clock here showed it that day.
-fn local((d, m): Moment) -> Moment {
+pub fn local((d, m): Moment) -> Moment {
     let (hour, minute) = (m as u16 / 60, m as u16 % 60);
     let utc =
         SYSTEMTIME { wYear: d.year as u16, wMonth: d.month as u16, wDay: d.day as u16, wHour: hour, wMinute: minute, ..Default::default() };

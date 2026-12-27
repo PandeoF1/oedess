@@ -6,13 +6,14 @@ Les dates sont celles du travail. Ce qui peut être téléchargé se trouve sur 
 
 ## 0.3.0 - 2026-12-27
 
-Des panneaux plus légers, et la musique dans ses propres couleurs.
+Des panneaux plus légers, la musique dans ses propres couleurs, et votre calendrier du travail tout seul.
 
 ### Nouveau
 
 - **Centre de contrôle** en morceaux de verre séparés, avec la musique en cours dans un coin.
 - **Mémoire** sur le bureau, en liquide qui monte quand elle se remplit. À choisir dans Réglages, Bureau.
 - **La musique s'ouvre depuis sa pastille** en haut de l'écran, dès que la souris s'y pose. Noire, en verre ou sur sa pochette : à choisir dans Réglages, Verre.
+- **Outlook et Teams dans le calendrier** : connexion à Microsoft depuis les réglages, dans votre navigateur. Les réunions sont relues toutes les 15 minutes, et un clic rejoint celle de Teams.
 
 ### Mieux
 

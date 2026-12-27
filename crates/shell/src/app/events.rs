@@ -843,7 +843,10 @@ impl App {
             WM_SHOT => self.photograph(),
             WM_PLAYER => self.track_came()?,
             WM_WEATHER => self.weather_came(),
-            WM_AGENDA => self.agenda_came()?,
+            WM_AGENDA => {
+                self.agenda_came()?;
+                self.outlook_came()?;
+            }
             WM_PHONE => self.phones_came()?,
             WM_LAYOUT => {
                 self.read_layout();

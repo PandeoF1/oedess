@@ -175,6 +175,21 @@ strings! {
     AgendaHint: "Google Calendar on the web: Settings, the calendar, “Secret address in iCal format”. Copy it, click the field, Ctrl+V. It stays on this PC.",
         "Google Agenda sur le web : Paramètres, l’agenda voulu, « Adresse secrète au format iCal ». La copier, cliquer le champ, Ctrl+V. Elle reste sur ce PC.";
     OpenAgenda: "Open Google Calendar…", "Ouvrir Google Agenda…";
+    Outlook: "Outlook and Teams", "Outlook et Teams";
+    SignIn: "Sign in to Microsoft", "Se connecter à Microsoft";
+    SignOut: "Sign out", "Se déconnecter";
+    OutlookHint: "Your meetings in the calendar panel, read-only. The password stays with Microsoft, in your browser.",
+        "Vos réunions dans le calendrier, en lecture seule. Le mot de passe reste chez Microsoft, dans votre navigateur.";
+    OutlookAsking: "Finish in the browser. If Microsoft asks for the approval of an administrator, yours has to allow Œdess first.",
+        "Terminez dans le navigateur. Si Microsoft demande l’accord d’un administrateur, le vôtre doit d’abord autoriser Œdess.";
+    OutlookOn: "Signed in. Read again every 15 minutes.", "Connecté. Relu toutes les 15 minutes.";
+    OutlookApproval: "Your company does not allow Œdess yet. Ask its administrator to approve it, then sign in again.",
+        "Votre entreprise n’autorise pas encore Œdess. Demandez l’accord de son administrateur, puis reconnectez-vous.";
+    OutlookAgain: "Microsoft wants you to sign in again", "Microsoft demande de se reconnecter";
+    OutlookRefused: "Sign-in not completed. If Microsoft asked for an administrator, yours has to allow Œdess first.",
+        "Connexion non terminée. Si Microsoft demandait un administrateur, le vôtre doit d’abord autoriser Œdess.";
+    OutlookOffline: "Microsoft does not answer. Œdess will try again.", "Microsoft ne répond pas. Œdess réessaiera.";
+    BackToApp: "Back to Œdess: this page can be closed.", "Retour à Œdess : cette page peut être fermée.";
     NewEvent: "New event", "Nouvel événement";
     NoEvent: "Nothing planned", "Rien de prévu";
     AllDay: "all day", "journée";

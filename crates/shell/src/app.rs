@@ -22,6 +22,7 @@ use oedess_core::config::{
 use oedess_core::field::{Field, Go};
 use oedess_core::geom::Rect;
 use oedess_core::ics;
+use oedess_core::outlook::Trouble;
 use oedess_core::recent;
 use oedess_core::search;
 use oedess_core::style::{BarShape, System, Theme};
@@ -60,8 +61,8 @@ use crate::sys::tray::Tray;
 use crate::sys::weather::{self, Forecast};
 use crate::sys::winkey::{self, PHANTOM, WinKey};
 use crate::sys::{
-    about, agenda, caption, clipboard, commands, config_dir, heat, helper, look, menus, net, pads, phone, pictures, prism, stats, suite,
-    taskbar, thermometer, wallpaper,
+    about, agenda, caption, clipboard, commands, config_dir, heat, helper, look, menus, net, outlook, pads, phone, pictures, prism, stats,
+    suite, taskbar, thermometer, wallpaper,
 };
 use crate::ui::{Id, Input, Node, Role, Ui};
 use crate::views::bar::BarView;
@@ -263,6 +264,11 @@ pub struct App {
     agenda_at: Option<Instant>,
     agenda: Option<Receiver<Option<Vec<ics::Event>>>>,
     events: Vec<ics::Event>,
+    /// The same for the one of Microsoft. Nothing is asked before somebody has signed in.
+    outlook: Option<outlook::Job>,
+    outlook_at: Option<Instant>,
+    outlook_read: Option<Instant>,
+    meetings: Vec<ics::Event>,
     /// The day whose events are listed, if not today.
     day: Option<Date>,
     zones: Vec<look::Zone>,
@@ -484,6 +490,10 @@ impl App {
             agenda_at: None,
             agenda: None,
             events: Vec::new(),
+            outlook: None,
+            outlook_at: outlook::known().then_some(now),
+            outlook_read: None,
+            meetings: Vec::new(),
             day: None,
             zones: Vec::new(),
             traffic_seen: None,
@@ -519,6 +529,7 @@ impl App {
             trim_at: Some(now + Duration::from_secs(3)),
             quit: false,
         };
+        me.model.outlook = Outlook { offered: outlook::offered(), on: outlook::known(), ..Default::default() };
         me.model.stats.cpu_name = stats::cpu_name();
         if !me.p.gfx.software {
             me.gpu = Gpu::open(me.p.gfx.luid, me.p.gfx.memory);
@@ -663,6 +674,7 @@ impl App {
             self.files_at,
             self.weather_at,
             self.agenda_at,
+            self.outlook_at,
             self.pulses().then_some(self.pulse_at),
             beat,
             self.shot_until,
@@ -711,6 +723,12 @@ impl App {
             self.agenda_at = None;
             if !self.agenda_address.is_empty() {
                 self.agenda = Some(agenda::ask(self.agenda_address.clone(), look::today(), self.ctl, WM_AGENDA));
+            }
+        }
+        if due(self.outlook_at) {
+            self.outlook_at = None;
+            if self.outlook.is_none() {
+                self.outlook = Some(outlook::ask(look::today(), self.ctl, WM_AGENDA));
             }
         }
         if self.pulses() {
@@ -1318,9 +1336,10 @@ impl App {
     fn read_calendar(&mut self) {
         let c = &mut self.model.calendar;
         *c = look::calendar(&self.cfg.language, self.month, self.day);
-        if !self.events.is_empty() {
-            c.busy = c.shown.page(c.first).filter(|d| self.events.iter().any(|e| e.on(*d))).collect();
-            c.list = ics::on(&self.events, c.picked).into_iter().cloned().collect();
+        let all = || self.events.iter().chain(&self.meetings);
+        if all().next().is_some() {
+            c.busy = c.shown.page(c.first).filter(|d| all().any(|e| e.on(*d))).collect();
+            c.list = ics::on(all(), c.picked).into_iter().cloned().collect();
         }
     }
 
@@ -1571,6 +1590,51 @@ impl App {
         if let Some(events) = answer {
             self.events = events;
         }
+        self.agenda_changed()
+    }
+
+    /// Signs in to Microsoft in the browser, or forgets that it was ever done.
+    fn sign_in(&mut self, on: bool) -> Result<()> {
+        // Given up first: nothing may be written after it has been forgotten.
+        (self.outlook, self.outlook_at) = (None, None);
+        if on {
+            self.outlook = outlook::connect(self.lang, look::today(), self.ctl, WM_AGENDA);
+            let failed = self.outlook.is_none().then_some(Trouble::Failed);
+            (self.model.outlook.asking, self.model.outlook.trouble) = (self.outlook.is_some(), failed);
+        } else {
+            outlook::forget();
+            (self.meetings, self.outlook_read) = (Vec::new(), None);
+            self.model.outlook = Outlook { offered: self.model.outlook.offered, ..Default::default() };
+        }
+        self.agenda_changed()
+    }
+
+    fn outlook_came(&mut self) -> Result<()> {
+        let Some(answer) = self.outlook.as_ref().and_then(outlook::Job::answer) else { return Ok(()) };
+        self.outlook = None;
+        let trouble = answer.as_ref().err().copied();
+        match answer {
+            Ok(meetings) => (self.meetings, self.outlook_read) = (meetings, Some(Instant::now())),
+            Err(Trouble::Again) => {
+                outlook::forget();
+                self.meetings = Vec::new();
+            }
+            // What was known an hour ago still stands.
+            Err(_) => {}
+        }
+        let on = outlook::known();
+        let wait = match trouble {
+            None => 15,
+            Some(Trouble::Offline) => 5,
+            Some(_) => 60,
+        };
+        self.outlook_at = on.then(|| Instant::now() + Duration::from_secs(wait * 60));
+        let o = &mut self.model.outlook;
+        (o.asking, o.on, o.trouble) = (false, on, trouble);
+        self.agenda_changed()
+    }
+
+    fn agenda_changed(&mut self) -> Result<()> {
         self.read_calendar();
         self.screens.iter_mut().for_each(Screen::redraw_widgets);
         self.redraw_settings();

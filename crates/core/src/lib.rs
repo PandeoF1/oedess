@@ -14,6 +14,7 @@ pub mod ics;
 pub mod json;
 pub mod listing;
 pub mod motion;
+pub mod outlook;
 pub mod pads;
 pub mod path;
 pub mod phone;
