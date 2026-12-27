@@ -141,3 +141,4 @@ git tag v0.1.0 && git push origin v0.1.0
 
 Le même parcours est refait, et la version n'est publiée que s'il réussit. L'onglet Actions permet aussi de lancer
 `release` à la main : le tag est alors créé tout seul. Un tag qui ne correspond pas à `Cargo.toml` est refusé.
+Ne pas taguer un commit marqué `[skip ci]` : GitHub ignorerait aussi le tag.
