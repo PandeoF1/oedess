@@ -12,12 +12,21 @@ Lighter panels, music in its own colours, and your work calendar by itself.
 
 - **Control centre** in separate pieces of glass, with what is playing in the corner.
 - **Memory** on the desktop, as a liquid that rises when it fills up. Choose it in Settings, Desktop.
-- **Music opens out of its drop** at the top of the screen, as soon as the pointer stays on it. Black, glass, or its cover: choose in Settings, Glass.
+- **Selecting on the desktop** pulls out a sheet of liquid glass, even when there are no icons, on every monitor.
+- **Music opens out of its drop** at the top of the screen, as soon as the pointer stays on it. Black, glass, or its cover, in the bar and once open: choose in Settings, Music.
+- **Glass, place by place**: dock, bar, panels, windows, music and desktop each follow the rest or have their own. New: edge, shine, colors, tint color, ready-made kinds, and round corners.
 - **Outlook and Teams in the calendar**: sign in to Microsoft from the settings, in your browser. Meetings are read every 15 minutes, and a click joins the one in Teams.
 
 ### Better
 
 - What is playing is written on its cover, out of focus: in the control centre, in its panel and on the desktop.
+- The glass is clearer and bends more by default: less grey over dark windows, and light gathers in the corners.
+- A window of ours that is moved quickly no longer flashes in the colours of the wallpaper.
+- Widgets show through the glass above them.
+- The Windows key opens the launcher even when a game is running that blocks it.
+- The launcher no longer has a title for favorites when there are none.
+- The music pill no longer shows the wallpaper when a maximized window makes the bar plain, and the glass of Îlots is clearer.
+- The charge of a mouse is always shown the same way, whatever picture its program uses.
 
 ## 0.2.0 - 2026-12-27
 

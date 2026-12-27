@@ -82,6 +82,32 @@ public static class Win {
         while (IsWindowVisible(bar) && c.ElapsedMilliseconds < 3000) System.Threading.Thread.Sleep(1);
         return c.Elapsed.TotalMilliseconds;
     }
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+    public static IntPtr Settings() {
+        IntPtr h = IntPtr.Zero;
+        while ((h = FindWindowEx(IntPtr.Zero, h, "oedess", null)) != IntPtr.Zero) {
+            var s = new StringBuilder(80); GetWindowText(h, s, 80);
+            if (IsWindowVisible(h) && (s.ToString().EndsWith("Settings") || s.ToString().EndsWith("glages"))) return h;
+        }
+        return IntPtr.Zero;
+    }
+    [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr h);
+    [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr h, IntPtr dc);
+    [DllImport("gdi32.dll")] static extern uint GetPixel(IntPtr dc, int x, int y);
+    public static void Put(IntPtr h, int x, int y) { SetWindowPos(h, IntPtr.Zero, x, y, 0, 0, 0x15); }
+    // Moves a window down as fast as a hand does, and says how blue it was at worst, that far from its corner.
+    public static int Drop(IntPtr h, int x, int y, int by, int dx, int dy) {
+        IntPtr dc = GetDC(IntPtr.Zero); int worst = -255, step = 0;
+        var c = System.Diagnostics.Stopwatch.StartNew();
+        while (c.ElapsedMilliseconds < 900) {
+            if (step < 5) { step++; Put(h, x, y + by * step / 5); }
+            uint p = GetPixel(dc, x + dx, y + by * step / 5 + dy);
+            worst = Math.Max(worst, (int)(p >> 16 & 255) - (int)(p & 255));
+            System.Threading.Thread.Sleep(8);
+        }
+        ReleaseDC(IntPtr.Zero, dc);
+        return worst;
+    }
     public static string WorkArea() { var r = new RECT(); SystemParametersInfo(0x30, 0, ref r, 0); return r.L + "," + r.T + "," + r.R + "," + r.B; }
 }
 '@
@@ -411,6 +437,28 @@ if (Want 'edges') {
     for ($i = 0; $i -lt 12 -and [Win]::WorkArea() -ne $area; $i++) { Start-Sleep -Milliseconds 500 }
     Check 'and gives it back' ([Win]::WorkArea() -eq $area)
     Weigh 'widgets'
+
+    # The window of the test machine cannot be minimised: this is beside it.
+    # With no icons at all the desktop is ours, and a rectangle of glass can be pulled out of it.
+    Edit-Config '(?m)^icons = "windows"' 'icons = "none"'
+    (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 2
+    function Patch { $b = New-Object System.Drawing.Bitmap 420, 320; $g = [System.Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(1200, 450, 0, 0, $b.Size); $g.Dispose(); $b }
+    function Apart($a, $b) { $sum = 0; for ($i = 0; $i -lt 420; $i += 6) { for ($j = 0; $j -lt 320; $j += 6) { $p1 = $a.GetPixel($i, $j); $p2 = $b.GetPixel($i, $j); if ([math]::Abs($p1.R - $p2.R) + [math]::Abs($p1.G - $p2.G) + [math]::Abs($p1.B - $p2.B) -gt 12) { $sum++ } } }; $sum }
+    [void][Win]::SetCursorPos(1210, 460); Start-Sleep -Milliseconds 400
+    $empty = Patch
+    [Win]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
+    foreach ($n in 1..10) { [void][Win]::SetCursorPos(1210 + 38 * $n, 460 + 29 * $n); Start-Sleep -Milliseconds 40 }
+    Start-Sleep 1
+    $during = Patch; Shot '18-selection'
+    [Win]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+    Start-Sleep 2
+    $again = Patch
+    $shown = Apart $empty $during; $traces = Apart $empty $again
+    Write-Host "        points the selection changes: $shown while it is pulled, $traces afterwards"
+    Check 'a rectangle of glass follows the pointer on an empty desktop' ($shown -gt 300)
+    Check 'and leaves nothing behind' ($traces -lt 40)
+    (New-Object -ComObject Shell.Application).UndoMinimizeALL(); Start-Sleep 1
+    Edit-Config '(?m)^icons = "none"' 'icons = "windows"'
     $notepad = Start-Process notepad -PassThru
     Start-Sleep 2
 }
@@ -423,6 +471,31 @@ if (Want 'windows') {
     Check 'the Windows key opens the launcher' ((Surfaces '^(Launcher|Lanceur)$').Count -eq 1)
     [Win]::Tap(0x5B); Start-Sleep -Milliseconds 1200
     Check 'and closes it' ((Surfaces '^(Launcher|Lanceur)$').Count -eq 0)
+
+    # Some games make that key disappear, with a hook they set after ours.
+    $game = @'
+Add-Type -ReferencedAssemblies System.Windows.Forms -TypeDefinition 'using System; using System.Runtime.InteropServices; using System.Windows.Forms;
+public class Game : Form {
+    delegate IntPtr Proc(int c, IntPtr w, IntPtr l);
+    [DllImport("user32.dll")] static extern IntPtr SetWindowsHookEx(int id, Proc p, IntPtr m, uint t);
+    [DllImport("user32.dll")] static extern IntPtr CallNextHookEx(IntPtr h, int c, IntPtr w, IntPtr l);
+    [DllImport("kernel32.dll")] static extern IntPtr GetModuleHandle(string n);
+    static Proc keep = (c, w, l) => Marshal.ReadInt32(l) == 0x5B ? (IntPtr)1 : CallNextHookEx(IntPtr.Zero, c, w, l);
+    public Game() { Text = "Game"; TopMost = true; SetWindowsHookEx(13, keep, GetModuleHandle(null), 0); Shown += (s, e) => Activate(); }
+}'
+[System.Windows.Forms.Application]::Run((New-Object Game))
+'@
+    $played = Start-Process powershell.exe -PassThru -WindowStyle Minimized -ArgumentList '-NoProfile', '-EncodedCommand', ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($game)))
+    for ($i = 0; $i -lt 15 -and [Win]::Named('Game') -eq [IntPtr]::Zero; $i++) { Start-Sleep 1 }
+    [void][Win]::SetForegroundWindow([Win]::Named('Game'))
+    Start-Sleep 2
+    [Win]::Tap(0x5B); Start-Sleep -Milliseconds 1500
+    Shot '20-windows-key-over-a-game'
+    Check 'the Windows key works even if a game swallows it' ([Win]::Named('Game') -ne [IntPtr]::Zero -and (Surfaces '^(Launcher|Lanceur)$').Count -eq 1)
+    [Win]::Tap(0x5B); Start-Sleep -Milliseconds 1200
+    Check 'and closes the launcher again' ((Surfaces '^(Launcher|Lanceur)$').Count -eq 0)
+    $played | Stop-Process -Force
+    Start-Sleep 2
 
     # A maximised window gets the place of the dock, which comes back at the edge
     [void][Win]::SetCursorPos(960, 500)
@@ -541,6 +614,53 @@ if (Want 'live') {
     Check 'it rests for good' ($cpu -lt 1)
     Get-Process SnippingTool, ScreenClippingHost -ErrorAction SilentlyContinue | Stop-Process -Force
     [void][Win]::ShowWindow($notepad.MainWindowHandle, 9)
+    # Our own windows look at those behind them one by one. When another one comes into view, they must not show the bare wallpaper
+    # until its picture is there.
+    $blue = "$Out\blue.png"
+    $b = New-Object System.Drawing.Bitmap 64, 36
+    $g = [System.Drawing.Graphics]::FromImage($b); $g.Clear([System.Drawing.Color]::Blue); $g.Dispose(); $b.Save($blue); $b.Dispose()
+    [void][Win]::SystemParametersInfo(20, 0, $blue, 3)
+    [void][Win]::ShowWindow($notepad.MainWindowHandle, 6)
+    $grey = Start-Process powershell -PassThru -WindowStyle Hidden -ArgumentList '-NoProfile', '-Command', @"
+Add-Type -AssemblyName System.Windows.Forms
+foreach (`$r in @(200, 0, 1400, 850), @(200, 850, 1400, 230)) {
+    `$f = New-Object Windows.Forms.Form -Property @{ FormBorderStyle = 'None'; StartPosition = 'Manual'; Text = 'Grey'; BackColor = [Drawing.Color]::FromArgb(60, 60, 60) }
+    `$f.Bounds = New-Object Drawing.Rectangle `$r; `$f.Show()
+}
+[Windows.Forms.Application]::Run()
+"@
+    [void](Until 10 { [Win]::Named('Grey') -ne [IntPtr]::Zero }); Start-Sleep 2
+    Start-Process $Exe -Wait
+    [void](Until 5 { [Win]::Settings() -ne [IntPtr]::Zero }); Start-Sleep 2
+    $h = [Win]::Settings()
+    [Win]::Put($h, 500, -30); Start-Sleep 1
+    $rest = [Win]::Drop($h, 500, -30, 0, 90, 640)
+    $worst = 0
+    foreach ($n in 1..5) { [Win]::Put($h, 500, -30); Start-Sleep -Milliseconds 900; $worst = [math]::Max($worst, [Win]::Drop($h, 500, -30, 270, 90, 640)) }
+    Shot '27-dropped'
+    Write-Host "        blue at rest: $rest, while it moves: $worst"
+    Check 'a window that moves fast never shows the bare wallpaper' ($h -ne [IntPtr]::Zero -and $rest -lt 40 -and $worst -lt 40)
+    Stop-Process -Id $grey.Id -Force
+
+    # The widgets are part of what is behind it.
+    Edit-Config '(\[widgets\]\s*enabled = )false' '${1}true'
+    Start-Sleep 2
+    # One that no window covers.
+    $card = (Find '^(Desktop|Bureau)$' 'New York').Current.BoundingRectangle
+    # Next to the title there is nothing but glass.
+    $x = [int]($card.X + $card.Width / 2); $y = [int]($card.Y + $card.Height / 2)
+    [Win]::Put($h, $x - 32 - 460, $y - 32 - 35); Start-Sleep 2
+    function Strip { $b = New-Object System.Drawing.Bitmap 160, 40; $g = [System.Drawing.Graphics]::FromImage($b); $g.CopyFromScreen($x - 80, $y - 20, 0, 0, $b.Size); $g.Dispose(); $b }
+    $with = Strip; Shot '28-widgets-behind'
+    Edit-Config '(\[widgets\]\s*enabled = )true' '${1}false'
+    Start-Sleep 3
+    $without = Strip; $sum = 0
+    for ($i = 0; $i -lt 160; $i += 4) { for ($j = 0; $j -lt 40; $j += 4) { $p1 = $with.GetPixel($i, $j); $p2 = $without.GetPixel($i, $j); $sum += [math]::Abs($p1.R - $p2.R) + [math]::Abs($p1.G - $p2.G) + [math]::Abs($p1.B - $p2.B) } }
+    Write-Host "        difference the widgets make behind the glass: $([int]($sum / 400))"
+    Check 'widgets show through the windows above them' ($sum / 400 -gt 6)
+    Send '{ESC}'
+    [void][Win]::SystemParametersInfo(20, 0, "$Out\preview-wallpaper.png", 3)
+    [void][Win]::ShowWindow($notepad.MainWindowHandle, 9); Start-Sleep 1
     # Without anything to say, there is no log at all.
     $log = "$env:LOCALAPPDATA\oedess\oedess.log"
     Check 'glass was never unavailable' (-not (Test-Path $log) -or -not (Select-String -Path $log -Pattern 'live glass unavailable' -Quiet))

@@ -98,8 +98,6 @@ pub struct Draw<'a> {
     pub offset: (f32, f32),
     /// The light the pointer carries: where, and how strong. For glass that has an eye for it.
     pub lamp: [f32; 3],
-    /// See `Optics::frost`.
-    pub frost: f32,
     pub accent: Color,
 }
 
@@ -116,7 +114,6 @@ impl<'a> Draw<'a> {
             opacity: 1.0,
             offset: (0.0, 0.0),
             lamp: [0.0; 3],
-            frost: 0.5,
             accent: Color::WHITE,
         }
     }
@@ -216,7 +213,8 @@ impl<'a> Draw<'a> {
             c0: o.tint.array(),
             // Which light, then how far the gleam is.
             c1: [g.picture, g.calm, g.opacity * self.opacity, o.light as u8 as f32 + o.sweep.clamp(0.0, 1.0) * 0.96],
-            p: [g.radius * s, o.bezel * s, o.refraction, o.dispersion],
+            // How frosted in steps of 0.5 %, then the dispersion.
+            p: [g.radius * s, o.bezel * s, o.refraction, (o.frost * 200.0).round() + o.dispersion.clamp(0.0, 1.0) * 0.96],
             q: [o.rim, o.saturation, g.reach * s, GLASS],
         };
         self.push(Pass::Glass, i);
@@ -336,7 +334,7 @@ impl<'a> Draw<'a> {
         let of = |t: fn(&Backdrop) -> &Texture| backdrop.map(|b| t(b).srv.clone());
         let views = [of(|b| &b.sharp), of(|b| &b.soft), Some(self.atlas.srv()), self.icons.srv(), of(|b| &b.mid)];
         let ([x, y, strength], a) = (self.lamp, self.accent);
-        let light = [x * self.scale, y * self.scale, strength, self.frost, a.r, a.g, a.b, 0.0];
+        let light = [x * self.scale, y * self.scale, strength, 0.0, a.r, a.g, a.b, 0.0];
         self.gfx.submit(target, light, &self.insts, &self.runs, views)
     }
 }

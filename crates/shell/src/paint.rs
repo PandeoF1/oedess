@@ -58,7 +58,7 @@ impl Painter {
         for attempt in 0..2 {
             let generation = self.atlas.generation;
             let mut draw = Draw::new(&self.gfx, &mut self.atlas, &self.icons, target.scale);
-            (draw.lamp, draw.accent, draw.frost) = (lamp, theme.accent, theme.dock.frost);
+            (draw.lamp, draw.accent) = (lamp, theme.accent);
             let picture = if backdrop.is_some() { picture } else { 0.0 };
             let mut ui = Ui { d: draw, t: theme, lang, input, fades, nodes: Vec::new(), dt, still, moving: false, picture };
             view(&mut ui);

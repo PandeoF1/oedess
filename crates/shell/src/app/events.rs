@@ -425,7 +425,7 @@ impl App {
             return Ok(());
         }
         if let Gesture::Band { .. } = gesture {
-            self.screens.iter_mut().for_each(|s| s.desk.band = None);
+            // It goes by itself: see `DeskView::advance`.
             self.redraw_desk();
             return Ok(());
         }
@@ -776,7 +776,7 @@ impl App {
                         // An entry of the launcher: it keeps the generic picture.
                         Done::Missing { .. } => {}
                         Done::Wallpaper { image, screens } => {
-                            let b = Rc::new(Backdrop::from_image(&self.p.gfx, &image, self.theme.dock.frost)?);
+                            let b = Rc::new(Backdrop::from_image(&self.p.gfx, &image, self.theme.frost)?);
                             for s in self.screens.iter_mut().filter(|s| screens.contains(&s.at.monitor)) {
                                 s.wallpaper = Some(b.clone());
                             }
@@ -830,7 +830,7 @@ impl App {
                 }
                 if let Some(b) = &s.live_picture {
                     for a in &s.live_areas {
-                        b.blur(&self.p.gfx, self.theme.dock.frost, s.share(a))?;
+                        b.blur(&self.p.gfx, self.theme.frost, s.share(a))?;
                     }
                 }
                 if s.live.as_ref().is_some_and(crate::live::Live::served) && s.live_seen != s.live_areas {
@@ -900,6 +900,8 @@ impl App {
                             self.screens.iter().for_each(Screen::to_front);
                         }
                         self.keep_dark();
+                        // A game sets its hook as it starts, or as it comes to the front: let it finish.
+                        self.winkey_at = Some(Instant::now() + Duration::from_millis(900));
                         self.refresh_at = Some(Instant::now());
                     }
                     EVENT_OBJECT_LOCATIONCHANGE if lp != self.front => return Ok(()),
@@ -922,8 +924,8 @@ impl App {
                 }
             }
             WM_HOTKEY if wp == HOTKEY_SWITCH || wp == HOTKEY_SWITCH + 1 => self.finish_switch()?,
-            WM_HOTKEY if wp == HOTKEY_WINDOWS && winkey::folders() => suite::open(suite::Kind::Files, ""),
-            WM_HOTKEY if wp == HOTKEY_LAUNCHER || wp == HOTKEY_WINDOWS => {
+            WM_HOTKEY if matches!(wp, HOTKEY_WINDOWS | HOTKEY_TITLE) && winkey::folders() => suite::open(suite::Kind::Files, ""),
+            WM_HOTKEY if matches!(wp, HOTKEY_LAUNCHER | HOTKEY_WINDOWS) || wp == HOTKEY_TITLE && winkey::tapped() => {
                 // Where the user is looking, not where the last window happens to be.
                 self.at = self.under_pointer();
                 if self.panel() != Some(PanelKind::Launcher) {

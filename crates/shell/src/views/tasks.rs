@@ -47,7 +47,7 @@ impl TasksView {
 
     pub fn draw(&mut self, ui: &mut Ui, m: &Model) {
         let pane = Rect::new(MARGIN, MARGIN, WIDTH, HEIGHT);
-        self.reveal.pane(ui, pane);
+        self.reveal.window(ui, pane);
         let (t, l) = (ui.t, ui.lang);
         let a = pane.inset(PAD);
         let title = ui.tr(S::TaskManager);

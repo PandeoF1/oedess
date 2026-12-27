@@ -532,6 +532,11 @@ pub struct Surface {
     bare: bool,
     /// See `Level::Window`.
     ordinary: bool,
+    /// See `Level::Desktop`.
+    desk: bool,
+    /// What it shows, for the glass above to look at: only while there is some. See `hold`.
+    pub kept: Option<Texture>,
+    keep: bool,
     /// What was drawn first, and that over the backdrop: only while something is drawn on top. See `paint_over`.
     under: Option<(Texture, Backdrop)>,
     /// The glass of an ordinary window, drawn once and copied from then on. See `paint_app`.
@@ -577,6 +582,10 @@ impl Surface {
             if ordinary {
                 let _ = SetPropW(hwnd, crate::behind::WINDOW, Some(HANDLE(1 as _)));
             }
+            let desk = level == Level::Desktop;
+            if desk {
+                let _ = SetPropW(hwnd, crate::behind::DESKTOP, Some(HANDLE(1 as _)));
+            }
             let swap = if bare { swap_chain(gfx, 1, 1)? } else { swap_chain(gfx, w as u32, h as u32)? };
             let compositor = comp.compositor.clone();
             let target = compositor.cast::<ICompositorDesktopInterop>()?.CreateDesktopWindowTarget(hwnd, false)?;
@@ -610,6 +619,9 @@ impl Surface {
                 shown: false,
                 bare,
                 ordinary,
+                desk,
+                kept: None,
+                keep: false,
                 under: None,
                 ground: None,
                 stale: true,
@@ -644,6 +656,18 @@ impl Surface {
             self.content.SetBrush(&brush)?;
             self.content.SetSize(Vector2 { X: self.px.0 as f32, Y: self.px.1 as f32 })
         }
+    }
+
+    /// See `Level::Bare`: gives one something to draw on for a while, then takes it back.
+    pub fn wake(&mut self, gfx: &Gfx, on: bool) -> Result<()> {
+        if self.bare != on {
+            return Ok(());
+        }
+        let (w, h) = if on { self.px } else { (1, 1) };
+        let swap = swap_chain(gfx, w, h)?;
+        (self.rtv, self.under, self.kept) = (None, None, None);
+        (self.swap, self.bare, self.dirty, self.moving) = (swap, !on, on, false);
+        self.bind()
     }
 
     /// Moves and resizes, in pixels. Does nothing when already there.
@@ -776,7 +800,8 @@ impl Surface {
     /// Leaves the window out of screenshots and recordings, and out of our own.
     pub fn exclude_from_capture(&self, on: bool) {
         // One that people move around and share is always there. See `app/panes.rs`.
-        if self.ordinary {
+        // What lies on the desktop never looks at the live picture: it can be in it.
+        if self.ordinary || self.desk {
             return;
         }
         let _ = unsafe { SetWindowDisplayAffinity(self.hwnd, if on { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE }) };
@@ -886,6 +911,16 @@ impl Surface {
             f.moving |= more.moving;
         }
         self.moving = f.moving || fading;
+        if self.keep {
+            if self.kept.is_none() {
+                self.kept = Some(p.gfx.texture(self.px.0, self.px.1, None, false)?);
+            }
+            // Before it is presented: afterwards the buffer is that of an older frame.
+            unsafe {
+                let back: ID3D11Texture2D = self.swap.GetBuffer(0)?;
+                p.gfx.ctx.CopyResource(&self.kept.as_ref().unwrap().tex, &back);
+            }
+        }
         self.blur_behind(f.panes)?;
         unsafe { self.swap.Present(0, DXGI_PRESENT(0)).ok()? };
         if self.nodes.len() != f.nodes.len() || !self.moving {
@@ -893,6 +928,14 @@ impl Surface {
         }
         self.nodes = f.nodes;
         Ok(())
+    }
+
+    /// Whether to keep a copy of what it shows, from the next frame on.
+    pub fn hold(&mut self, on: bool) {
+        if self.keep != on {
+            (self.keep, self.kept) = (on, None);
+            self.dirty |= on;
+        }
     }
 
     /// Draws an ordinary window. `ground`, its glass, is worth twenty reads of a picture per pixel, on a window that may fill the

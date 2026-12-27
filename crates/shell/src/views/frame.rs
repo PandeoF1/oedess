@@ -61,7 +61,7 @@ pub struct Frame<'a> {
 pub fn ground(ui: &mut Ui, size: (f32, f32), zoomed: bool, veil: f32) {
     let t = ui.t;
     let r = Rect::new(0.0, 0.0, size.0, size.1);
-    let tint = t.panel.tint;
+    let tint = t.window.tint;
     // One veil in the glass, rather than another layer over its rim.
     let a = 1.0 - (1.0 - tint.a) * (1.0 - veil);
     ui.d.glass(GlassSpec {
@@ -70,7 +70,7 @@ pub fn ground(ui: &mut Ui, size: (f32, f32), zoomed: bool, veil: f32) {
         // As the system cuts the corners.
         radius: if zoomed { 0.0 } else { 8.0 },
         reach: 0.0,
-        optics: Optics { tint: tint.alpha(a), bezel: t.panel.bezel * 0.65, ..t.panel },
+        optics: Optics { tint: tint.alpha(a), bezel: t.window.bezel * 0.65, ..t.window },
         picture: ui.picture,
         calm: 1.0,
         shadow: 0.0,
@@ -163,7 +163,7 @@ pub fn strip(ui: &mut Ui, f: &Frame, width: f32) {
 pub fn sheet(ui: &mut Ui, r: Rect, radius: f32) {
     let t = ui.t;
     ui.d.shadow(r, None, radius, 18.0, 6.0, 0.0, oedess_core::color::Color::BLACK.alpha(t.shadow));
-    ui.d.fill(r, radius, t.panel.tint.alpha(1.0).mix(t.text.alpha(1.0), 0.05));
+    ui.d.fill(r, radius, t.window.tint.alpha(1.0).mix(t.text.alpha(1.0), 0.05));
     ui.d.stroke(r, radius, 1.0, t.hairline);
 }
 

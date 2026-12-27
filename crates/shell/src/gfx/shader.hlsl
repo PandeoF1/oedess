@@ -8,7 +8,7 @@ cbuffer Frame : register(b0)
 {
     float4 g_view;      // xy: 2 / size of the target, z: seconds, w: device pixels per DIP
     float4 g_backdrop;  // uv = pixel * zw + xy
-    float4 g_lamp;      // the pointer: xy = pixel, z = strength. w: how frosted the glass is, 0.5 = enough to read on it
+    float4 g_lamp;      // the pointer: xy = pixel, z = strength
     float4 g_accent;
 };
 
@@ -90,6 +90,19 @@ float body(float2 px, float4 rect, float radius, out float2 n)
     }
     n = q.x > q.y ? float2(s.x, 0) : float2(0, s.y);
     return max(q.x, q.y) - r;
+}
+
+// The same with corners that are arcs of circles: seen from inside, the others have a crease along the diagonal.
+float plain(float2 px, float4 rect, float radius, out float2 n)
+{
+    float2 h = rect.zw * 0.5;
+    float2 p = px - rect.xy - h;
+    float2 s = float2(p.x < 0 ? -1 : 1, p.y < 0 ? -1 : 1);
+    float r = min(min(h.x, h.y), radius);
+    float2 q = abs(p) - h + r;
+    float l = length(max(q, 0));
+    n = q.x > 0 && q.y > 0 ? q / max(l, 0.001) * s : q.x > q.y ? float2(s.x, 0) : float2(0, s.y);
+    return l + min(max(q.x, q.y), 0) - r;
 }
 
 // One or two bodies melted together: `reach` is how close they must be before a neck forms.
@@ -241,7 +254,7 @@ float3 shine(float3 c, float3 hue, float k, bool night) { return night ? c + hue
 
 float bell(float x) { return exp(-x * x); }
 
-// p: radius, bezel, refraction, dispersion
+// p: radius, bezel, refraction, how frosted (steps of 0.5 %, 0.5 = enough to read on it) + dispersion
 // q: rim, saturation, reach of the neck, kind. c0: tint. c1: how much of the picture to draw, calm, opacity, which light + how far the gleam is
 float4 ps_glass(Varying i) : SV_Target
 {
@@ -253,6 +266,8 @@ float4 ps_glass(Varying i) : SV_Target
 
     float kind = floor(i.c1.w);
     float sweep = saturate(frac(i.c1.w) / 0.96);
+    float frost = floor(i.p.w) / 200;
+    float fringe = saturate(frac(i.p.w) / 0.96);
     bool night = luma(i.c0.rgb) < 0.5;
     // In DIPs, so that nothing changes with the density of the monitor.
     float2 at = (i.px - i.rect.xy) / g_view.w;
@@ -268,7 +283,7 @@ float4 ps_glass(Varying i) : SV_Target
     float2 m = n;
     float e = d;
     if (bezel > i.p.x)
-        e = bodies(i.px, i.rect, i.aux, bezel, i.q.z, m);
+        e = i.aux.z > 0 ? bodies(i.px, i.rect, i.aux, bezel, i.q.z, m) : plain(i.px, i.rect, bezel * 1.15, m);
     float t = saturate(1 + e / bezel);
     float bend = lerp(1 - sqrt(saturate(1 - t * t)), t * t * t, 0.3);
     // Past 1 the edge, already wider, bends little more.
@@ -288,16 +303,17 @@ float4 ps_glass(Varying i) : SV_Target
         const float WIDE = 10 * g_view.w;
         // Never quite sharp: letters bent this much would show the pixels they are made of, and their coloured edges.
         // Clear glass is hardly frosted, unless there is something to read on it.
-        float haze = g_lamp.w * 2;
+        float haze = frost * 2;
         float clear = haze < 1 ? lerp(0.08, 0.45, haze) : lerp(0.45, 2, haze - 1);
         float body = lerp(0.08, 2, saturate(haze));
         if (kind == LIGHT_CLEAR)
             body = lerp(clear, body, saturate(i.c1.y * 2 - 1));
-        float radius = lerp(body * WIDE, min(3.2 * g_view.w, body * WIDE), smoothstep(0.02, 0.60, bend));
+        float radius = lerp(body * WIDE, min(2.4 * g_view.w, body * WIDE), smoothstep(0.02, 0.60, bend));
         // Past what a few samples can cover, the picture blurred beforehand takes over.
         float far = saturate(radius / WIDE - 1);
         // Colours part slowly at first: a little of it is already a lot.
-        float part = 0.16 * i.p.w * (1 + 2 * i.p.w);
+        // Mostly where the glass curves: on the letters in the middle it would only look like a bad print.
+        float part = 0.16 * fringe * (1 + 2 * fringe) * lerp(0.15, 1, smoothstep(0, 0.12, bend));
         float3 spread = 1 + float3(-1, 0, 1) * part;
         if (far < 1)
         {
@@ -346,7 +362,7 @@ float4 ps_glass(Varying i) : SV_Target
         c = night ? c * (y / max(x, 0.001)) : 1 - (1 - c) * (y / max(x, 0.001));
         c = lerp(c, i.c0.rgb, i.c0.a);
         // Glass scatters a little light of its own: over black, it would be a hole with an outline.
-        c = lerp(c, 1, 0.12 * (1 - bright) * (1 - i.c0.a));
+        c = lerp(c, 1, 0.055 * (1 - bright) * (1 - i.c0.a));
         // A slab lit from above: a breath lighter at the top, darker at the foot.
         float v = saturate((i.px.y - i.rect.y) / i.rect.w);
         c = saturate(c + lerp(0.018, -0.016, v) * i.q.x);
@@ -373,7 +389,7 @@ float4 ps_glass(Varying i) : SV_Target
     if (kind == LIGHT_CLEAR)
     {
         // It shines all around, thickest where the light enters and where it leaves.
-        lit = 0.46 + 0.70 * pow(saturate(facing), 1.5) + 0.50 * pow(saturate(-facing), 1.5);
+        lit = 0.26 + 0.98 * pow(saturate(facing), 2.2) + 0.66 * pow(saturate(-facing), 2.2);
         light = (hairline * lerp(0.50, 0.80, smoothstep(0.02, 0.60, bright)) + edge * edge * 0.13) * lit * i.q.x;
     }
     float near = kind == LIGHT_AURORA ? bell(away / 150) * g_lamp.z : 0;

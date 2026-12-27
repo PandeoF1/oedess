@@ -44,7 +44,7 @@ impl ProbeView {
     pub fn draw(&mut self, ui: &mut Ui) {
         let (w, h) = self.size();
         let pane = Rect::new(MARGIN, MARGIN, w - 2.0 * MARGIN, h - 2.0 * MARGIN);
-        self.reveal.pane(ui, pane);
+        self.reveal.window(ui, pane);
         let t = ui.t;
         let a = pane.inset(PAD);
         let title = ui.tr(S::Probe);

@@ -1,6 +1,7 @@
 //! The desktop under our care: choosing, naming, moving and throwing away what lies on it.
 
 use super::*;
+use crate::views::desk::Band;
 
 impl App {
     pub(super) fn is_desk(&self, h: isize) -> bool {
@@ -90,7 +91,7 @@ impl App {
                 let kept = kept.clone();
                 let d = &mut self.screens[i].desk;
                 if let Some(b) = &mut d.band {
-                    b.1 = at;
+                    b.pull(at);
                 }
                 let new = d.banded().into_iter().filter(|p| !kept.contains(p)).collect::<Vec<_>>();
                 self.model.picked = [kept, new].concat();
@@ -108,8 +109,14 @@ impl App {
         if d.hit(from).is_some() {
             d.grab(from, at, &self.model.picked);
             self.gesture = Gesture::Carry { surface: h };
-        } else if self.cfg.desktop.icons == DeskIcons::Own {
-            d.band = Some((from, at));
+        } else if self.owns_desk() {
+            // With no icons there is nothing to select: it is there for the pleasure of it.
+            self.screens[i].desk.band = Some(Band::new(from, at));
+            if let Some(w) = &mut self.screens[i].widgets
+                && let Err(e) = w.wake(&self.p.gfx, true)
+            {
+                crate::log(&format!("selecting on the desktop: {e}"));
+            }
             self.gesture = Gesture::Band { surface: h, kept: self.model.picked.clone() };
         }
     }

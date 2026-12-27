@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 
 use oedess_core::calendar::Date;
 use oedess_core::config::{
-    self, Appearance, City, Config, DeskIcons, Edge, GlassMode, Island, Module, Motion, Screens, Visibility, Widget,
+    self, Appearance, City, Config, DeskIcons, Edge, Glass, GlassMode, Island, Knob, Module, Motion, Screens, Spot, Visibility, Widget,
 };
 use oedess_core::field::{Field, Go};
 use oedess_core::geom::Rect;
@@ -215,6 +215,8 @@ pub struct App {
     echo: bool,
     loader: Loader,
     winkey: Option<WinKey>,
+    /// When to go back before the hooks of others.
+    winkey_at: Option<Instant>,
     title_hook: Option<TitleHook>,
     /// When to look for a way to read the temperature of the processor again.
     heat_at: Instant,
@@ -458,6 +460,7 @@ impl App {
             echo: false,
             loader: Loader::new(ctl, WM_LOADED),
             winkey: None,
+            winkey_at: None,
             title_hook: None,
             heat_at: Instant::now(),
             dressed: HashSet::new(),
@@ -683,6 +686,7 @@ impl App {
             self.icons_at,
             self.pass_at,
             self.trim_at,
+            self.winkey_at,
             self.strips_at,
             self.switching.as_ref().and_then(Switching::next),
             self.probed.as_ref().map(|p| p.at),
@@ -867,6 +871,10 @@ impl App {
                 }
             }
         }
+        if due(self.winkey_at) {
+            self.winkey_at = None;
+            self.winkey.iter().for_each(WinKey::renew);
+        }
         if due(self.trim_at) {
             self.trim_at = None;
             // Not when it closes: it still has to fade away with its pictures on.
@@ -880,11 +888,33 @@ impl App {
         Ok(())
     }
 
+    /// Widgets are only copied for glass to look at while there is some above.
+    fn hold_desktops(&mut self) {
+        let windows = self.settings.iter().map(|s| &s.0).chain(self.tasks.iter().map(|t| &t.0)).chain(self.probe.iter().map(|t| &t.0));
+        let mut over: Vec<usize> = windows.map(|s| home(&self.screens, &s.screen_rect())).collect();
+        over.extend(self.popup.iter().chain(&self.closing).map(|p| p.screen));
+        for (i, s) in self.screens.iter_mut().enumerate() {
+            let covered = s.widgets_covered;
+            let wanted = s.widgets.as_ref().is_some_and(Surface::shown) && !covered && over.contains(&i);
+            if let Some(w) = &mut s.widgets {
+                w.hold(wanted);
+            }
+            if !wanted && s.scene.take().is_some() {
+                self.panes.iter_mut().for_each(panes::Pane::again);
+            }
+        }
+    }
+
     /// Draws whatever changed. Returns true while something is moving.
     fn frame(&mut self) -> Result<bool> {
         let now = Instant::now();
         let real = now - self.last_frame;
         self.last_frame = now;
+        self.hold_desktops();
+        if let (Some(i), Some(p)) = (&mut self.model.bar.island, &self.popup) {
+            let solid = self.screens.get(p.screen).map_or(0.0, |s| s.bar_solid.target);
+            i.plain = (solid, self.theme.bar_height + self.theme.bar_margin * 0.5);
+        }
         // The diagnostics do not count themselves, or they would never see anything else.
         let probe = self.probe.as_ref().map(|p| p.0.hwnd);
         let drawn = self.surfaces().any(|s| Some(s.hwnd) != probe && s.shown() && (s.dirty || s.moving));
@@ -905,6 +935,9 @@ impl App {
         let (cfg, model) = (&self.cfg, &self.model);
         let open = self.popup.as_ref().map(|p| (p.screen, &p.source));
 
+        // Monitors whose desktop has changed under some glass.
+        let mut fresh = Vec::new();
+        let banding = if let Gesture::Band { surface, .. } = self.gesture { surface } else { 0 };
         for (i, s) in self.screens.iter_mut().enumerate() {
             // Glass with a window behind it looks at the captured screen instead of the wallpaper.
             let (wallpaper, live) = (s.wallpaper.as_deref(), s.live_picture.as_ref());
@@ -947,43 +980,74 @@ impl App {
                 s.clip_all(&view.catch_area(size, cfg.dock.visibility, s.moving));
             }
             let covered = s.widgets_covered;
-            let view = &s.desk;
+            let held = s.widgets.as_ref().is_some_and(|w| w.hwnd.0 as isize == banding);
+            let (had, pulled) = (s.desk.band.is_some(), s.desk.advance(dt, still, held));
+            // The other monitors only have something to draw on as long as it is there.
+            if had
+                && s.desk.band.is_none()
+                && !s.at.primary
+                && let Some(w) = &mut s.widgets
+            {
+                w.wake(&self.p.gfx, false)?;
+            }
+            let (view, scene) = (&s.desk, &mut s.scene);
             if let Some(s) = s.widgets.as_mut().filter(|s| !covered && (s.dirty || s.moving)) {
                 let e = env(theme, lang, pace, wallpaper);
                 let mut held = |ui: &mut Ui| view.draw(ui, model, Layer::Held);
-                match view.held_card() {
+                match view.floating().filter(|_| wallpaper.is_some()) {
                     Some(r) => s.paint_over(&mut self.p, screen, e, |ui| view.draw(ui, model, Layer::Lying), Some((r, &mut held)))?,
                     None => s.paint(&mut self.p, screen, e, |ui| {
                         view.draw(ui, model, Layer::Lying);
                         held(ui)
                     })?,
                 }
+                s.moving |= pulled;
                 moving |= s.moving;
                 if view.carry.is_some() || cfg.desktop.icons != DeskIcons::Windows {
                     s.clip_all(&[Rect::new(0.0, 0.0, s.size().0, s.size().1)]);
                 } else {
                     s.clip_all(&view.region());
                 }
+                if let (Some(kept), Some(below)) = (&s.kept, wallpaper) {
+                    if scene.is_none() {
+                        *scene = Some(Backdrop::like(&self.p.gfx, below)?);
+                    }
+                    if let Some(b) = scene {
+                        b.compose(&self.p.gfx, below, kept, theme.frost, Rect::new(0.0, 0.0, 1.0, 1.0))?;
+                    }
+                    fresh.push(i);
+                }
+            }
+        }
+        if !fresh.is_empty() {
+            self.panes.iter_mut().for_each(panes::Pane::again);
+            for s in
+                [self.settings.as_mut().map(|s| &mut s.0), self.tasks.as_mut().map(|t| &mut t.0), self.probe.as_mut().map(|t| &mut t.0)]
+            {
+                s.into_iter().for_each(|s| s.dirty = true);
+            }
+            for p in self.popup.iter_mut().chain(&mut self.closing).filter(|p| !p.surface.live && fresh.contains(&p.screen)) {
+                p.surface.dirty = true;
             }
         }
 
         if let Some((s, view)) = self.settings.as_mut().filter(|(s, _)| s.dirty || s.moving) {
             let on = &self.screens[home(&self.screens, &s.screen_rect())];
-            let (part, picture) = panes::Pane::picture(&mut self.panes, s, on, &self.p.gfx, theme.dock.frost)?;
+            let (part, picture) = panes::Pane::picture(&mut self.panes, s, on, &self.p.gfx, theme.frost)?;
             s.paint(&mut self.p, part, env(theme, lang, pace, picture), |ui| view.draw(ui, cfg, model))?;
             moving |= s.moving;
         }
 
         if let Some((s, view)) = self.tasks.as_mut().filter(|(s, _)| s.dirty || s.moving) {
             let on = &self.screens[home(&self.screens, &s.screen_rect())];
-            let (part, picture) = panes::Pane::picture(&mut self.panes, s, on, &self.p.gfx, theme.dock.frost)?;
+            let (part, picture) = panes::Pane::picture(&mut self.panes, s, on, &self.p.gfx, theme.frost)?;
             s.paint(&mut self.p, part, env(theme, lang, pace, picture), |ui| view.draw(ui, model))?;
             moving |= s.moving;
         }
 
         if let Some((s, view)) = self.probe.as_mut().filter(|(s, _)| s.dirty || s.moving) {
             let on = &self.screens[home(&self.screens, &s.screen_rect())];
-            let (part, picture) = panes::Pane::picture(&mut self.panes, s, on, &self.p.gfx, theme.dock.frost)?;
+            let (part, picture) = panes::Pane::picture(&mut self.panes, s, on, &self.p.gfx, theme.frost)?;
             s.paint(&mut self.p, part, env(theme, lang, pace, picture), |ui| view.draw(ui))?;
             moving |= s.moving;
         }
@@ -992,10 +1056,9 @@ impl App {
             let size = p.surface.size();
             let (reveal, content) = (&mut p.reveal, &p.content);
             let on = &self.screens[p.screen];
-            let picture = on.live_picture.as_ref().filter(|_| p.surface.live).or(on.wallpaper.as_deref());
+            let picture = on.live_picture.as_ref().filter(|_| p.surface.live).or(on.desktop());
             // Black, or the cover: white is written on both.
-            let dark =
-                matches!(content, Content::Panel(PanelKind::Media)) && matches!(model.bar.island, Some(Island::Black | Island::Cover));
+            let dark = matches!(content, Content::Panel(PanelKind::Media)) && model.bar.island.is_some_and(|i| i.open != Island::Glass);
             let theme = if dark { &self.night } else { theme };
             p.surface.paint(&mut self.p, on.at.rect, env(theme, lang, pace, picture), |ui| match content {
                 Content::Menu { entries, armed } => menu::draw(ui, reveal, size, entries, *armed),
@@ -1108,7 +1171,7 @@ impl App {
     fn configure(&mut self, wallpaper: bool) -> Result<()> {
         self.theme = Theme::resolve(&self.cfg, &self.sys);
         self.night = Theme::resolve(&Config { appearance: Appearance::Dark, ..self.cfg.clone() }, &self.sys);
-        self.model.bar.island = self.cfg.bar.center.contains(&Module::Media).then_some(self.cfg.bar.island);
+        self.model.bar.island = self.cfg.bar.center.contains(&Module::Media).then(|| Isle::of(&self.cfg.bar));
         self.lang = Lang::pick(&self.cfg.language, &look::language());
         if suite::language() != self.lang {
             suite::speak(self.lang);
@@ -1127,12 +1190,12 @@ impl App {
         } else {
             for s in &self.screens {
                 if let Some(b) = &s.wallpaper {
-                    b.blur(&self.p.gfx, self.theme.dock.frost, Rect::new(0.0, 0.0, 1.0, 1.0))?;
+                    b.blur(&self.p.gfx, self.theme.frost, Rect::new(0.0, 0.0, 1.0, 1.0))?;
                 }
                 // Behind it, maybe nothing moves: no new picture would come to show the difference.
                 if let Some(b) = &s.live_picture {
                     for a in &s.live_areas {
-                        b.blur(&self.p.gfx, self.theme.dock.frost, s.share(a))?;
+                        b.blur(&self.p.gfx, self.theme.frost, s.share(a))?;
                     }
                 }
             }
@@ -1649,6 +1712,7 @@ impl App {
         let b = &self.cfg.bar;
         b.enabled
             && b.center.contains(&Module::Media)
+            && b.island_sound
             && self.cfg.motion.mode != Motion::Reduced
             && !(self.cfg.motion.mode == Motion::Auto && self.model.motionless)
             && !self.saver
@@ -2172,7 +2236,7 @@ impl App {
             {
                 // Glass on the move: what it comes to has been copied with the rest, but not blurred.
                 for a in &areas {
-                    let _ = b.blur(&self.p.gfx, self.theme.dock.frost, s.share(a));
+                    let _ = b.blur(&self.p.gfx, self.theme.frost, s.share(a));
                 }
             }
             s.live_areas = areas;
@@ -2454,7 +2518,8 @@ impl App {
                 if t.tip != i.tip {
                     t.tip.clone_from(&i.tip);
                 }
-                let level = oedess_core::icon::percentage(&t.tip).filter(|_| i.battery);
+                // A mouse has nothing else to count, whatever its program shows: a battery at times, its own logo at others.
+                let level = oedess_core::icon::percentage(&t.tip).filter(|_| i.battery || oedess_core::icon::is_mouse(&t.program, &t.tip));
                 changed |= t.level != level;
                 t.level = level;
                 // Those of Windows are about things the bar already shows, or that need no looking after.

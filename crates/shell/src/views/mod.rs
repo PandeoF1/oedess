@@ -104,16 +104,27 @@ impl Reveal {
 
     /// Draws the pane, whose content moves with it.
     pub fn pane(&mut self, ui: &mut Ui, r: Rect) {
+        let glass = ui.t.panel;
+        self.slab(ui, r, glass);
+    }
+
+    /// The same for a window that stays.
+    pub fn window(&mut self, ui: &mut Ui, r: Rect) {
+        let glass = ui.t.window;
+        self.slab(ui, r, glass);
+    }
+
+    fn slab(&mut self, ui: &mut Ui, r: Rect, glass: oedess_core::style::Optics) {
         let sweep = self.come(ui);
         let t = ui.t;
         // The curved edge of a large pane would leave nothing flat to read on in a small one.
-        let bezel = t.panel.bezel.min(r.w.min(r.h) * 0.14);
+        let bezel = glass.bezel.min(r.w.min(r.h) * 0.14);
         ui.d.glass(GlassSpec {
             rect: r,
             second: None,
             radius: t.panel_radius,
             reach: 0.0,
-            optics: oedess_core::style::Optics { sweep, bezel, ..t.panel },
+            optics: oedess_core::style::Optics { sweep, bezel, ..glass },
             picture: ui.picture,
             calm: 1.0,
             shadow: t.shadow,
@@ -129,12 +140,7 @@ impl Reveal {
 fn tray_icon(ui: &mut Ui, t: &TrayIcon, r: Rect, ink: Color, opacity: f32) {
     // Drawn again, with the pixels they never had.
     if t.level.is_some() {
-        let about = format!("{} {}", t.program, t.tip).to_lowercase();
-        let glyph = if ["mouse", "souris", "g502", "g pro", "viper", "deathadder"].iter().any(|w| about.contains(w)) {
-            Glyph::Mouse
-        } else {
-            Glyph::Bolt
-        };
+        let glyph = if oedess_core::icon::is_mouse(&t.program, &t.tip) { Glyph::Mouse } else { Glyph::Bolt };
         return ui.d.glyph(glyph, r.inset(-1.0), ink.fade(opacity));
     }
     let Some(id) = t.icon else { return ui.d.glyph(Glyph::App, r, ink.alpha(ink.a * opacity * 0.7)) };

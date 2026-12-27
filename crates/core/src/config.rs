@@ -41,11 +41,28 @@ choice!(
 choice!(
     /// What the drop with the music is made of, in the middle of the bar.
     Island {
-        /// Black, and glass towards the bottom once it is open.
+        /// Black. Once open, it clears up towards the bottom.
         Black = "black",
         Glass = "glass",
         /// The cover of the track, out of focus.
         Cover = "cover",
+    }
+);
+choice!(
+    /// Where the glass is.
+    Spot { All = "all", Dock = "dock", Bar = "bar", Panels = "panels", Windows = "windows", Music = "music", Desktop = "desktop" }
+);
+choice!(
+    /// What can be set about the glass.
+    Knob {
+        Refraction = "refraction",
+        Blur = "blur",
+        Tint = "tint",
+        TintColor = "tint_color",
+        Dispersion = "dispersion",
+        Edge = "edge",
+        Shine = "shine",
+        Vivid = "vivid",
     }
 );
 choice!(IconLook { Tile = "tile", Natural = "natural", Mono = "mono", Tinted = "tinted" });
@@ -169,6 +186,8 @@ pub struct Config {
     pub appearance: Appearance,
     /// `"auto"` follows the Windows accent colour, otherwise `"#rrggbb"`.
     pub accent: String,
+    /// How round the corners of panels are: 0.5 is what the style wants.
+    pub roundness: Option<f32>,
     /// `"auto"`, `"fr"` or `"en"`.
     pub language: String,
     pub font: String,
@@ -192,12 +211,77 @@ pub struct Config {
 #[serde(default)]
 pub struct Glass {
     pub mode: GlassMode,
+    /// Come out of hiding while a screenshot is taken.
+    pub screenshots: bool,
+    /// Everywhere, unless one of the following has its own say.
+    #[serde(flatten)]
+    pub all: Lens,
+    pub dock: Lens,
+    pub bar: Lens,
+    pub panels: Lens,
+    /// Settings, tasks, terminals and folders.
+    pub windows: Lens,
+    pub music: Lens,
+    pub desktop: Lens,
+}
+
+/// The glass of one place. `None`: as everywhere, or else as the style wants. All go from 0 to 1.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Lens {
     pub refraction: Option<f32>,
     pub blur: Option<f32>,
     pub tint: Option<f32>,
+    /// `#rrggbb`, or `auto` for the grey of the theme.
+    pub tint_color: Option<String>,
     pub dispersion: Option<f32>,
-    /// Come out of hiding while a screenshot is taken.
-    pub screenshots: bool,
+    /// How wide the curved edge is. As for the next two, 0.5 is what the style wants.
+    pub edge: Option<f32>,
+    pub shine: Option<f32>,
+    /// How strong the colours behind are.
+    pub vivid: Option<f32>,
+}
+
+impl Glass {
+    pub fn at(&self, spot: Spot) -> &Lens {
+        match spot {
+            Spot::All => &self.all,
+            Spot::Dock => &self.dock,
+            Spot::Bar => &self.bar,
+            Spot::Panels => &self.panels,
+            Spot::Windows => &self.windows,
+            Spot::Music => &self.music,
+            Spot::Desktop => &self.desktop,
+        }
+    }
+
+    /// Where a setting is in the file.
+    pub fn path(spot: Spot, knob: Knob) -> String {
+        if spot == Spot::All { format!("glass.{}", knob.key()) } else { format!("glass.{}.{}", spot.key(), knob.key()) }
+    }
+}
+
+impl Lens {
+    pub fn number(&self, knob: Knob) -> Option<f32> {
+        match knob {
+            Knob::Refraction => self.refraction,
+            Knob::Blur => self.blur,
+            Knob::Tint => self.tint,
+            Knob::Dispersion => self.dispersion,
+            Knob::Edge => self.edge,
+            Knob::Shine => self.shine,
+            Knob::Vivid => self.vivid,
+            Knob::TintColor => None,
+        }
+    }
+
+    fn tidy(&mut self) {
+        for v in
+            [&mut self.refraction, &mut self.blur, &mut self.tint, &mut self.dispersion, &mut self.edge, &mut self.shine, &mut self.vivid]
+        {
+            clamp(v, 0.0, 1.0);
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -239,7 +323,14 @@ pub struct Bar {
     pub solid: bool,
     /// Take the title bar of maximised windows away: the bar right above shows the same name, and gets their buttons.
     pub merge_titles: bool,
+    /// The drop with the music, and what it opens into.
     pub island: Island,
+    pub island_open: Island,
+    pub island_title: bool,
+    /// Bars that follow the sound. Without them, nothing is drawn while music plays.
+    pub island_sound: bool,
+    /// The players that are not on display.
+    pub island_others: bool,
     /// It opens as soon as the pointer stays on it, without a click.
     pub island_hover: bool,
     /// Windows date pattern, for example `ddd d MMM`. Empty hides the date.
@@ -396,6 +487,7 @@ impl Default for Config {
             style: Style::default(),
             appearance: Appearance::default(),
             accent: "auto".into(),
+            roundness: None,
             language: "auto".into(),
             font: "Segoe UI Variable Text".into(),
             glass: Glass::default(),
@@ -418,7 +510,18 @@ impl Default for Config {
 
 impl Default for Glass {
     fn default() -> Self {
-        Self { mode: GlassMode::Live, refraction: None, blur: None, tint: None, dispersion: None, screenshots: true }
+        let own = Lens::default;
+        Self {
+            mode: GlassMode::Live,
+            screenshots: true,
+            all: own(),
+            dock: own(),
+            bar: own(),
+            panels: own(),
+            windows: own(),
+            music: own(),
+            desktop: own(),
+        }
     }
 }
 
@@ -459,6 +562,10 @@ impl Default for Bar {
             solid: true,
             merge_titles: false,
             island: Island::Black,
+            island_open: Island::Glass,
+            island_title: true,
+            island_sound: true,
+            island_others: true,
             island_hover: true,
             date: "ddd d MMM".into(),
             time: "HH:mm".into(),
@@ -497,10 +604,9 @@ impl Config {
     /// Reads a configuration; the error is meant to be shown to the user.
     pub fn parse(src: &str) -> Result<Self, String> {
         let mut c: Self = toml_edit::de::from_str(src).map_err(|e| e.to_string())?;
-        clamp(&mut c.glass.refraction, 0.0, 1.0);
-        clamp(&mut c.glass.blur, 0.0, 1.0);
-        clamp(&mut c.glass.tint, 0.0, 1.0);
-        clamp(&mut c.glass.dispersion, 0.0, 1.0);
+        let g = &mut c.glass;
+        [&mut g.all, &mut g.dock, &mut g.bar, &mut g.panels, &mut g.windows, &mut g.music, &mut g.desktop].into_iter().for_each(Lens::tidy);
+        clamp(&mut c.roundness, 0.0, 1.0);
         clamp(&mut c.dock.icon_size, 24.0, 96.0);
         clamp(&mut c.dock.magnification, 1.0, 2.2);
         clamp(&mut c.bar.height, 22.0, 48.0);
@@ -617,7 +723,24 @@ mod tests {
     #[test]
     fn numbers_are_clamped_and_unknown_keys_ignored() {
         let c = Config::parse("future = 1\n[dock]\nicon_size = 9000\n[glass]\nblur = -4\n[motion]\nspeed = nan").unwrap();
-        assert_eq!((c.dock.icon_size, c.glass.blur, c.motion.speed), (Some(96.0), Some(0.0), 1.0));
+        assert_eq!((c.dock.icon_size, c.glass.all.blur, c.motion.speed), (Some(96.0), Some(0.0), 1.0));
+    }
+
+    #[test]
+    fn each_place_has_its_own_glass() {
+        let mut src = "# mine\n[glass]\nblur = 1 # a fog\n".to_owned();
+        for spot in Spot::ALL {
+            for knob in Knob::ALL.iter().filter(|k| **k != Knob::TintColor) {
+                src = edit(&src, &Glass::path(*spot, *knob), Some(0.25.into())).unwrap();
+            }
+            src = edit(&src, &Glass::path(*spot, Knob::TintColor), Some("#102030".into())).unwrap();
+        }
+        let g = Config::parse(&src).unwrap().glass;
+        for spot in Spot::ALL {
+            assert!(Knob::ALL.iter().all(|k| *k == Knob::TintColor || g.at(*spot).number(*k) == Some(0.25)), "{spot:?}");
+            assert_eq!(g.at(*spot).tint_color.as_deref(), Some("#102030"));
+        }
+        assert!(src.contains("# a fog"));
     }
 
     #[test]
@@ -641,7 +764,7 @@ mod tests {
         let out = edit(src, "style", Some("ilots".into())).unwrap();
         assert!(out.contains("# mine") && out.contains("style = \"ilots\" # nice"), "{out}");
         let out = edit(&out, "glass.blur", Some(0.5.into())).unwrap();
-        assert_eq!(Config::parse(&out).unwrap().glass.blur, Some(0.5));
+        assert_eq!(Config::parse(&out).unwrap().glass.all.blur, Some(0.5));
         let out = edit(&out, "dock.icon_size", None).unwrap();
         assert_eq!(Config::parse(&out).unwrap().dock.icon_size, None);
     }

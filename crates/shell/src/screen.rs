@@ -105,6 +105,8 @@ pub struct Screen {
 
     /// Shared between monitors that show the same picture the same way.
     pub wallpaper: Option<Rc<Backdrop>>,
+    /// The same with the widgets on it, while there is glass above them.
+    pub scene: Option<Backdrop>,
     pub live: Option<Live>,
     pub live_picture: Option<Backdrop>,
     /// Capture target that has not received its first picture yet.
@@ -147,6 +149,7 @@ impl Screen {
             widgets_raised: false,
             wallpaper: None,
             live: None,
+            scene: None,
             live_picture: None,
             live_waiting: None,
             live_areas: Vec::new(),
@@ -288,6 +291,11 @@ impl Screen {
         let dock = |edge| self.dock_strip.as_ref().filter(|s| s.edge() == edge).map_or(0, |s| s.thickness);
         let (m, w) = (i.rcMonitor, i.rcWork);
         [w.top - m.top, m.bottom - w.bottom, w.left - m.left, m.right - w.right] == [bar, dock(ABE_BOTTOM), dock(ABE_LEFT), dock(ABE_RIGHT)]
+    }
+
+    /// What the desktop looks like, for the glass that floats over it.
+    pub fn desktop(&self) -> Option<&Backdrop> {
+        self.scene.as_ref().or(self.wallpaper.as_deref())
     }
 
     pub fn stop_live(&mut self) {

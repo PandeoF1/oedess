@@ -2,6 +2,9 @@
 //!
 //! Combinations such as Win+R stay what they are, save Win+E when folders are ours. The hook has a thread of its own: Windows waits for its answer at every key
 //! press, and a frame being drawn must never delay what the user types.
+//!
+//! Hooks are asked from the last one set to the first. Some games set one that makes the Windows key disappear, even while they
+//! are minimised: ours is set again after them, see `renew`, and what it hears then never reaches Windows.
 
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering::Relaxed};
 
@@ -36,6 +39,10 @@ static FOLDERS: AtomicBool = AtomicBool::new(false);
 static HELD: AtomicBool = AtomicBool::new(false);
 /// The next Win+phantom stands for Win+E.
 static WANTED: AtomicBool = AtomicBool::new(false);
+/// The next phantom stands for the Windows key alone, that somebody else has made disappear.
+static TAPPED: AtomicBool = AtomicBool::new(false);
+/// Sent to the thread of the hook: see `renew`.
+const RENEW: u32 = WM_APP + 1;
 static OWNER: AtomicIsize = AtomicIsize::new(0);
 /// Alt+Tab is ours, and is going on.
 static SWITCH: AtomicBool = AtomicBool::new(false);
@@ -78,6 +85,11 @@ pub fn folders() -> bool {
     WANTED.swap(false, Relaxed)
 }
 
+/// Whether the phantom key that has just come was the Windows key.
+pub fn tapped() -> bool {
+    TAPPED.swap(false, Relaxed)
+}
+
 /// The list has gone for another reason than the keyboard.
 pub fn turned() {
     TURNING.store(false, Relaxed);
@@ -100,13 +112,25 @@ impl WinKey {
         std::thread::spawn(move || unsafe {
             STATE.store(UP, Relaxed);
             let module = GetModuleHandleW(None).ok().map(Into::into);
-            let Ok(h) = SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook), module, 0) else { return };
+            let Ok(mut h) = SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook), module, 0) else { return };
             let _ = tx.send(GetCurrentThreadId());
             let mut m = MSG::default();
-            while GetMessageW(&mut m, None, 0, 0).0 > 0 {}
+            while GetMessageW(&mut m, None, 0, 0).0 > 0 {
+                // The new one first: nothing typed in between may get past us.
+                if m.message == RENEW
+                    && let Ok(new) = SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook), module, 0)
+                {
+                    let _ = UnhookWindowsHookEx(std::mem::replace(&mut h, new));
+                }
+            }
             let _ = UnhookWindowsHookEx(h);
         });
         rx.recv().ok().map(Self)
+    }
+
+    /// Goes back before the hooks that other programs have set since.
+    pub fn renew(&self) {
+        let _ = unsafe { PostThreadMessageW(self.0, RENEW, WPARAM(0), LPARAM(0)) };
     }
 }
 
@@ -196,7 +220,9 @@ unsafe extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 let held = |k: VIRTUAL_KEY| GetAsyncKeyState(k.0 as i32) < 0;
                 let modifiers = || held(VK_CONTROL) || held(VK_SHIFT) || held(VK_MENU);
                 let key = VIRTUAL_KEY(k.vkCode as u16);
-                let win = || held(VK_LWIN) || held(VK_RWIN);
+                let seen = || held(VK_LWIN) || held(VK_RWIN);
+                // Pressed, whether or not Windows has heard of it.
+                let win = || seen() || STATE.load(Relaxed) != UP;
                 if SWITCH.load(Relaxed) && switching(key, down, k.time, held) {
                     return LRESULT(1);
                 }
@@ -225,8 +251,14 @@ unsafe extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 STATE.store(state, Relaxed);
                 // The release goes out again after the phantom key. If that fails, the real one must pass: a Windows key that
                 // stays down would be far worse than a Start menu.
-                if tapped && TAP.load(Relaxed) && press(key) {
-                    return LRESULT(1);
+                if tapped && TAP.load(Relaxed) {
+                    if !held(key) {
+                        // Its press got lost on the way to Windows. No combination can be made with it.
+                        TAPPED.store(true, Relaxed);
+                        knock();
+                    } else if press(key) {
+                        return LRESULT(1);
+                    }
                 }
             }
         }
