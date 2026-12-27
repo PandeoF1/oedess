@@ -233,7 +233,9 @@ impl BarView<'_> {
         let island_here = matches!(what, What::Module(Module::Media)) && self.center.contains(&Module::Media);
         // Next to the pill, a drop for the player that is not on display.
         let (r, drop) = match super::player::rest(m).first() {
-            Some(o) if island_here => (Rect { w: r.w - DROP, ..r }, Some((Rect::new(r.right() - DROP + 4.0, r.y, r.h - 4.0, r.h), o))),
+            Some(o) if island_here => {
+                (Rect { w: r.w - DROP, ..r }, Some((Rect::new(r.right() - DROP + 4.0, r.y, r.h - 2.0 * ui.t.island_inset(), r.h), o)))
+            }
             _ => (r, None),
         };
         let touch = ui.node(Node {
@@ -383,7 +385,7 @@ fn token(ui: &mut Ui, r: Rect, radius: f32, p: &Playing) {
 
 /// Another player, in a drop of its own: a click exchanges them. Returns the place of its cover.
 fn other_player(ui: &mut Ui, r: Rect, p: &Playing, look: Island, solid: f32) -> Rect {
-    let d = r.w.min(r.h - 4.0);
+    let d = r.w.min(r.h - 2.0 * ui.t.island_inset());
     let (cx, cy) = r.center();
     let disc = Rect::new(cx - d * 0.5, cy - d * 0.5, d, d);
     let nid = id("other-player");
@@ -427,13 +429,15 @@ fn drop_of(ui: &mut Ui, r: Rect, look: Island, p: &Playing, solid: f32) -> Color
 
 /// What is playing, in the middle of the bar. Returns the place of its cover.
 fn island(ui: &mut Ui, r: Rect, p: &Playing, pulse: Option<[f32; 3]>, touch: Touch, k: f32, isle: Isle, solid: f32) -> Rect {
-    let (r, look) = (r.inset_xy(0.0, 2.0), isle.shut);
+    // What is on it stays as large whatever its height.
+    let inner = r.inset_xy(0.0, 2.0);
+    let (r, look) = (r.inset_xy(0.0, ui.t.island_inset()), isle.shut);
     let ink = drop_of(ui, r, look, p, solid);
     ui.wash(r, r.h * 0.5, touch, ink);
     let ink = ink.alpha(if p.track.playing { 1.0 } else { 0.62 });
-    let s = r.h - 8.0;
-    let c = Rect::new(r.x + 8.0, r.y + 4.0, s, s);
-    let bars = Rect::new(r.right() - 31.0, r.y + 6.0, 20.0, r.h - 12.0);
+    let s = inner.h - 8.0;
+    let c = Rect::new(r.x + 8.0, inner.y + 4.0, s, s);
+    let bars = Rect::new(r.right() - 31.0, inner.y + 6.0, 20.0, inner.h - 12.0);
     let end = if isle.sound { bars.x - 8.0 } else { r.right() - 12.0 };
     if isle.title {
         let line = Rect::new(c.right() + 8.0, r.y, end - c.right() - 8.0, r.h);

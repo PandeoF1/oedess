@@ -17,3 +17,10 @@ lto = "fat"
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# The same program for trying things out: a little larger, and ready in seconds.
+[profile.quick]
+inherits = "release"
+lto = "off"
+codegen-units = 16
+incremental = true

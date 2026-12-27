@@ -11,6 +11,7 @@ Des boutons qui marchent aussi à côté d'un jeu.
 ### Mieux
 
 - Capture, choix d'écran, réglages rapides de Windows, notifications et affichage du bureau ne dépendent plus de la touche Windows, que certains jeux bloquent.
+- La pastille de musique est aussi haute que les autres dans la barre d'Îlots et d'Aurore.
 
 ## 0.3.0 - 2026-12-27
 

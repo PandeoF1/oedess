@@ -282,7 +282,7 @@ fn draw(a: &Args) -> Result<()> {
         let s = panel::size(kind, &model);
         if let Some(pill) = nodes.iter().find(|n| kind == PanelKind::Media && n.action == Some(Action::Panel(kind))).map(|n| n.rect) {
             let r = Rect::new(pill.center().0 - s.0 * 0.5, theme.bar_margin + 2.0 - crate::views::MARGIN, s.0, s.1);
-            let from = (pill.w, theme.bar_height - 4.0);
+            let from = (pill.w, theme.bar_height - 2.0 * theme.island_inset());
             shot.settle(r, Input::default(), |ui| panel::draw(ui, &mut Reveal::held(from, a.opening.unwrap_or(1.0)), s, kind, &model))?;
             return Ok(x);
         }

@@ -655,7 +655,8 @@ foreach (`$r in @(200, 0, 1400, 850), @(200, 850, 1400, 230)) {
     Edit-Config '(\[widgets\]\s*enabled = )false' '${1}true'
     Start-Sleep 2
     # One that no window covers.
-    $card = (Find '^(Desktop|Bureau)$' 'New York').Current.BoundingRectangle
+    [void](Until 10 { $null -ne ($script:card = Find '^(Desktop|Bureau)$' 'New York') })
+    $card = $script:card.Current.BoundingRectangle
     # Next to the title there is nothing but glass.
     $x = [int]($card.X + $card.Width / 2); $y = [int]($card.Y + $card.Height / 2)
     [Win]::Put($h, $x - 32 - 460, $y - 32 - 35); Start-Sleep 2

@@ -11,6 +11,7 @@ Buttons that work beside a game too.
 ### Better
 
 - Screenshot, Displays, Windows Quick Settings, Notifications and Show Desktop no longer depend on the Windows key, which some games block.
+- The music pill is as tall as the others in the bar of Îlots and Aurore.
 
 ## 0.3.0 - 2026-12-27
 

@@ -1,0 +1,19 @@
+name: cargo
+description: What was compiled last time. The libraries hardly ever change, though the lock file does with each version.
+inputs:
+  name:
+    description: Which job it belongs to
+    required: true
+runs:
+  using: composite
+  steps:
+    - id: rust
+      shell: bash
+      run: echo "version=$(rustc --version | tr -c 'a-z0-9.\n' '-')" >> "$GITHUB_OUTPUT"
+    - uses: actions/cache@v4
+      with:
+        path: |
+          ~/.cargo/registry
+          target
+        key: ${{ inputs.name }}-${{ steps.rust.outputs.version }}-${{ hashFiles('Cargo.lock') }}
+        restore-keys: ${{ inputs.name }}-${{ steps.rust.outputs.version }}-

@@ -8,12 +8,15 @@ on:
 
 permissions:
   contents: read
+  actions: read
+  checks: read
 
 jobs:
   version:
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.read.outputs.tag }}
+      run: ${{ steps.tried.outputs.run }}
     steps:
       - uses: actions/checkout@v4
       - id: read
@@ -31,9 +34,24 @@ jobs:
             echo "::error::CHANGELOG.md says nothing about ${tag#v}"; exit 1
           fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      # On `main` everything has been tried already, or is being tried: its files are the ones to publish.
+      - id: tried
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --branch main --event push --commit "$GITHUB_SHA" --limit 1 \
+            --json databaseId --jq '.[0].databaseId // empty')
+          if [ -n "$run" ] && gh run watch "$run" --repo "$GITHUB_REPOSITORY" --interval 15 --exit-status >/dev/null &&
+            [ "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts" --jq '[.artifacts[] | select(.name == "oedess" and (.expired | not))] | length')" = 1 ]; then
+            echo "run=$run" >> "$GITHUB_OUTPUT"
+            echo "published from run $run"
+          else
+            echo "nothing to take from ${run:-main}: trying everything here"
+          fi
 
   build:
     needs: version
+    if: needs.version.outputs.run == ''
     permissions:
       contents: read
       actions: read
@@ -41,15 +59,19 @@ jobs:
 
   publish:
     needs: [version, build]
+    if: ${{ !cancelled() && needs.version.result == 'success' && (needs.version.outputs.run != '' || needs.build.result == 'success') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: read
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: oedess
           path: dist
+          run-id: ${{ needs.version.outputs.run || github.run_id }}
+          github-token: ${{ github.token }}
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
