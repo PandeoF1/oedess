@@ -7,9 +7,11 @@ use std::collections::HashMap;
 
 use oedess_core::smbios::{self, MemoryModule};
 use windows::Wdk::System::SystemInformation::*;
+use windows::Win32::Foundation::{CloseHandle, HANDLE};
 use windows::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW};
 use windows::Win32::System::SystemInformation::*;
-use windows::core::w;
+use windows::Win32::System::Threading::*;
+use windows::core::{BOOL, w};
 
 use super::from_wide;
 
@@ -37,6 +39,7 @@ pub struct Sampler {
 pub struct Row {
     pub pid: u32,
     pub name: String,
+    pub count: u32,
     pub cpu: f32,
     pub memory: u64,
 }
@@ -85,7 +88,8 @@ impl Sampler {
                 let delta = if first { 0 } else { busy - self.processes.get(&pid).copied().unwrap_or(busy) };
                 seen.insert(pid, busy);
                 let name = image_name(&buf, at).unwrap_or_else(|| "System".into());
-                let row = rows.entry(name.to_lowercase()).or_insert_with(|| Row { pid, name, cpu: 0.0, memory: 0 });
+                let row = rows.entry(name.to_lowercase()).or_insert_with(|| Row { pid, name, count: 0, cpu: 0.0, memory: 0 });
+                row.count += 1;
                 row.cpu += delta as f32 / elapsed;
                 row.memory += i64_at(at + 8).max(0) as u64;
             }
@@ -103,6 +107,44 @@ impl Sampler {
     pub fn rest(&mut self) {
         self.processes = HashMap::new();
     }
+}
+
+/// Ends every process of that name, as they are now. Returns false if one of them stays, and touches none when Windows
+/// itself would not survive it.
+pub fn end(name: &str) -> bool {
+    let Some(buf) = process_table() else { return false };
+    let mut all = Vec::new();
+    let mut at = 0usize;
+    while at + 0x100 <= buf.len() {
+        let next = u32::from_ne_bytes(buf[at..at + 4].try_into().unwrap()) as usize;
+        let pid = u32::from_ne_bytes(buf[at + 80..at + 84].try_into().unwrap());
+        if pid != 0 && image_name(&buf, at).is_some_and(|n| n.eq_ignore_ascii_case(name)) {
+            let access = PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION;
+            all.push(unsafe { OpenProcess(access, false, pid) }.ok());
+        }
+        if next == 0 {
+            break;
+        }
+        at += next;
+    }
+    let vital = |h: &HANDLE| {
+        let mut yes = BOOL(0);
+        unsafe { IsProcessCritical(*h, &mut yes) }.is_err() || yes.as_bool()
+    };
+    let safe = !all.iter().flatten().any(vital);
+    let mut done = safe && !all.is_empty();
+    for h in all {
+        match h {
+            Some(h) => unsafe {
+                if safe {
+                    done &= TerminateProcess(h, 1).is_ok();
+                }
+                let _ = CloseHandle(h);
+            },
+            None => done = false,
+        }
+    }
+    done
 }
 
 fn process_table() -> Option<Vec<u8>> {

@@ -353,17 +353,42 @@ impl App {
         }
     }
 
+    /// Where a window of this size goes when it opens, and the scale there.
+    fn middle(&self, (w, h): (f32, f32)) -> ([i32; 4], f32) {
+        let s = &self.screens[self.at.min(self.screens.len() - 1)];
+        let k = s.at.scale;
+        let (w, h) = ((w * k) as i32, (h * k) as i32);
+        let (sw, sh) = s.size_px();
+        ([s.at.rect.left + (sw - w) / 2, s.at.rect.top + ((sh - h) as f32 * 0.42) as i32, w, h], k)
+    }
+
+    pub(super) fn open_tasks(&mut self) -> Result<()> {
+        if let Some((s, v)) = &mut self.tasks {
+            v.reveal = Reveal::done();
+            let _ = unsafe { SetForegroundWindow(s.hwnd) };
+            return Ok(());
+        }
+        let (at, k) = self.middle(tasks::size());
+        let s = Surface::new(&self.p.gfx, &self.comp, S::TaskManager.get(self.lang), Level::Window, at, k)?;
+        s.exclude_from_capture(self.hidden);
+        self.tasks = Some((s, TasksView::default()));
+        // The first sample only gives a point to measure from.
+        self.sample();
+        self.sample_at = Instant::now() + Duration::from_millis(400);
+        self.covered();
+        self.frame()?;
+        if let Some((s, _)) = &mut self.tasks {
+            s.show(true);
+        }
+        Ok(())
+    }
+
     pub(super) fn open_settings(&mut self) -> Result<()> {
         if let Some((s, _)) = &self.settings {
             let _ = unsafe { SetForegroundWindow(s.hwnd) };
             return Ok(());
         }
-        let s = &self.screens[self.at.min(self.screens.len() - 1)];
-        let k = s.at.scale;
-        let (w, h) = settings::size();
-        let (w, h) = ((w * k) as i32, (h * k) as i32);
-        let (sw, sh) = s.size_px();
-        let at = [s.at.rect.left + (sw - w) / 2, s.at.rect.top + ((sh - h) as f32 * 0.42) as i32, w, h];
+        let (at, k) = self.middle(settings::size());
         let title = format!("Œdess — {}", S::Settings.get(self.lang));
         let s = Surface::new(&self.p.gfx, &self.comp, &title, Level::Window, at, k)?;
         s.exclude_from_capture(self.hidden);

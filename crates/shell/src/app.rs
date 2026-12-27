@@ -49,6 +49,7 @@ use crate::views::bar::BarView;
 use crate::views::dock::Drag;
 use crate::views::menu::{self, Entry, Space};
 use crate::views::settings::{self, SettingsView};
+use crate::views::tasks::{self, TasksView};
 use crate::views::{MARGIN, Reveal, launcher, panel};
 use crate::window::*;
 
@@ -142,6 +143,7 @@ pub struct App {
     popup: Option<Popup>,
     closing: Vec<Popup>,
     settings: Option<(Surface, SettingsView)>,
+    tasks: Option<(Surface, TasksView)>,
     gesture: Gesture,
 
     /// The Explorer whose taskbar we keep hidden, and the hook that notices it coming back.
@@ -325,6 +327,7 @@ impl App {
             popup: None,
             closing: Vec::new(),
             settings: None,
+            tasks: None,
             gesture: Gesture::None,
             explorer: Default::default(),
             strips_at: None,
@@ -742,6 +745,13 @@ impl App {
             moving |= s.moving;
         }
 
+        if let Some((s, view)) = self.tasks.as_mut().filter(|(s, _)| s.dirty || s.moving) {
+            let on = &self.screens[home(&self.screens, &s.screen_rect())];
+            let picture = on.live_picture.as_ref().filter(|_| s.live).or(on.wallpaper.as_deref());
+            s.paint(&mut self.p, on.at.rect, env(theme, lang, pace, picture), |ui| view.draw(ui, model))?;
+            moving |= s.moving;
+        }
+
         for p in self.popup.iter_mut().chain(&mut self.closing).filter(|p| p.surface.dirty || p.surface.moving) {
             let size = p.surface.size();
             let (reveal, content) = (&mut p.reveal, &p.content);
@@ -756,6 +766,11 @@ impl App {
         self.closing.retain(|p| !p.reveal.closed());
         if self.settings.as_ref().is_some_and(|(_, v)| v.reveal.closed()) {
             self.settings = None;
+        }
+        if self.tasks.as_ref().is_some_and(|(_, v)| v.reveal.closed()) {
+            self.tasks = None;
+            self.model.tasks = Vec::new();
+            self.forget_processes();
         }
 
         if moving {
@@ -808,7 +823,8 @@ impl App {
         if let Some(p) = self.popup.as_ref().filter(|p| is(&p.surface)) {
             return Some(p.screen);
         }
-        if let Some((s, _)) = self.settings.as_ref().filter(|(s, _)| is(s)) {
+        let windows = self.settings.iter().map(|s| &s.0).chain(self.tasks.iter().map(|t| &t.0));
+        if let Some(s) = windows.into_iter().find(|s| is(s)) {
             return Some(home(&self.screens, &s.screen_rect()));
         }
         self.screens.iter().position(|s| [&s.bar, &s.dock, &s.widgets].into_iter().flatten().any(is))
@@ -1019,6 +1035,7 @@ impl App {
             .iter_mut()
             .flat_map(Screen::fixtures)
             .chain(self.settings.iter_mut().map(|s| &mut s.0))
+            .chain(self.tasks.iter_mut().map(|t| &mut t.0))
             .chain(self.popup.iter_mut().chain(&mut self.closing).map(|p| &mut p.surface))
     }
 
@@ -1452,7 +1469,7 @@ impl App {
         }
         let names = &self.process_keys;
         let st = &mut self.model.stats;
-        for p in st.by_cpu.iter_mut().chain(&mut st.by_memory).filter(|p| names.get(&p.name) == Some(&key)) {
+        for p in st.by_cpu.iter_mut().chain(&mut st.by_memory).chain(&mut self.model.tasks).filter(|p| names.get(&p.name) == Some(&key)) {
             p.icon = Some(id);
         }
         if let Some(Some(old)) = self.icons.insert(key, Some(id)) {
@@ -1495,13 +1512,14 @@ impl App {
         let blur = !self.saver && !self.p.gfx.software;
         let up = self.wins.iter().map(|w| HWND(w.hwnd as _)).filter(|h| !unsafe { IsIconic(*h) }.as_bool());
         let rects: Vec<RECT> = if blur || self.cfg.widgets.enabled { up.map(visible_rect).collect() } else { Vec::new() };
-        let settings = self.settings.as_ref().map(|(s, _)| (s.hwnd, shrink(s.screen_rect(), MARGIN * s.scale)));
+        let windows = self.settings.iter().map(|s| &s.0).chain(self.tasks.iter().map(|t| &t.0));
+        let windows: Vec<_> = windows.map(|s| (s.hwnd, shrink(s.screen_rect(), MARGIN * s.scale))).collect();
         let may_live = self.may_live();
         // While a screenshot is taken the picture stands still, and new glass makes do with the blur of the system.
         let shot = self.shot_until.is_some();
         // The rectangle to watch, if a window is behind this glass and the live picture is worth having.
         let judge = |s: &mut Surface, r: RECT, ready: bool, reach: f32| {
-            let behind = rects.iter().any(|w| overlap(w, &r)) || settings.is_some_and(|(h, w)| h != s.hwnd && overlap(&w, &r));
+            let behind = rects.iter().any(|w| overlap(w, &r)) || windows.iter().any(|(h, w)| *h != s.hwnd && overlap(w, &r));
             let live = behind && ready && (!shot || s.live);
             let target = if blur && behind && !live { 0.0 } else { 1.0 };
             s.dirty |= s.live != live || s.picture.target != target;
@@ -1538,7 +1556,8 @@ impl App {
             }
             areas.push(mine);
         }
-        for s in self.settings.iter_mut().map(|s| &mut s.0).chain(self.popup.iter_mut().chain(&mut self.closing).map(|p| &mut p.surface)) {
+        let windows = self.settings.iter_mut().map(|s| &mut s.0).chain(self.tasks.iter_mut().map(|t| &mut t.0));
+        for s in windows.chain(self.popup.iter_mut().chain(&mut self.closing).map(|p| &mut p.surface)) {
             let on = home(&self.screens, &s.screen_rect());
             areas[on].extend(judge(s, inner(s), self.screens[on].live_picture.is_some(), 40.0));
         }
@@ -1647,12 +1666,14 @@ impl App {
         let detail = matches!(self.panel(), Some(PanelKind::Cpu | PanelKind::Memory | PanelKind::Gpu));
         let bar = shown(Module::Cpu) || shown(Module::Memory) || shown(Module::Gpu);
         let card = self.widget(Widget::System);
-        detail || self.screens.iter().any(|s| bar && s.bar.is_some() && !s.fullscreen || card && s.widgets.is_some() && !s.widgets_covered)
+        detail
+            || self.tasks.is_some()
+            || self.screens.iter().any(|s| bar && s.bar.is_some() && !s.fullscreen || card && s.widgets.is_some() && !s.widgets_covered)
     }
 
     fn sample(&mut self) {
         let detail = matches!(self.panel(), Some(PanelKind::Cpu | PanelKind::Memory | PanelKind::Gpu));
-        let every = if detail { 1.0 } else { self.cfg.monitor.interval };
+        let every = if detail || self.tasks.is_some() { 1.0 } else { self.cfg.monitor.interval };
         self.sample_at = Instant::now() + Duration::from_secs_f32(every);
         if !self.samples() {
             return;
@@ -1672,12 +1693,15 @@ impl App {
             s.gpu.push(c.load);
             s.heat.push(c.heat.unwrap_or(0.0) / 100.0);
         }
-        if detail {
-            if self.panel() != Some(PanelKind::Gpu) {
+        if detail || self.tasks.is_some() {
+            if self.tasks.is_some() || self.panel() != Some(PanelKind::Gpu) {
                 self.sample_processes();
             }
             if let Some(p) = &mut self.popup {
                 p.surface.dirty = true;
+            }
+            if let Some((s, _)) = &mut self.tasks {
+                s.dirty = true;
             }
         }
         self.redraw_bar();
@@ -1697,9 +1721,10 @@ impl App {
     fn sample_processes(&mut self) {
         let mut rows = self.sampler.processes();
         let mut jobs = Vec::new();
-        let mut pick = |me: &mut Self, rows: &[stats::Row]| -> Vec<Process> {
+        let mut pick = |me: &mut Self, rows: &[stats::Row], seen: std::ops::Range<usize>| -> Vec<Process> {
             rows.iter()
-                .take(panel::TOP)
+                .take(seen.end)
+                .skip(seen.start)
                 .map(|r| {
                     let key = me
                         .process_keys
@@ -1713,20 +1738,66 @@ impl App {
                             None
                         })
                     };
-                    Process { name: r.name.clone(), icon, cpu: r.cpu, memory: r.memory }
+                    Process { name: r.name.clone(), pid: r.pid, count: r.count, icon, cpu: r.cpu, memory: r.memory }
                 })
                 .collect()
         };
         rows.sort_by(|a, b| b.cpu.total_cmp(&a.cpu).then(b.memory.cmp(&a.memory)));
-        let by_cpu = pick(self, &rows);
+        let by_cpu = pick(self, &rows, 0..panel::TOP);
         rows.sort_by_key(|r| std::cmp::Reverse(r.memory));
-        let by_memory = pick(self, &rows);
+        let by_memory = pick(self, &rows, 0..panel::TOP);
+        let mut tasks = Vec::new();
+        if let Some((_, v)) = &mut self.tasks {
+            v.scroll(0, rows.len());
+            if v.picked.as_ref().is_some_and(|p| !rows.iter().any(|r| r.name == *p)) {
+                (v.picked, v.armed) = (None, false);
+            }
+            let (by_memory, first) = (v.by_memory, v.first);
+            if !by_memory {
+                rows.sort_by(|a, b| b.cpu.total_cmp(&a.cpu).then(b.memory.cmp(&a.memory)));
+            }
+            let plain =
+                |r: &stats::Row| Process { name: r.name.clone(), pid: r.pid, count: r.count, icon: None, cpu: r.cpu, memory: r.memory };
+            tasks = rows.iter().map(plain).collect();
+            // Only those in sight are worth a picture.
+            let seen = first..(first + tasks::ROWS).min(rows.len());
+            let shown = pick(self, &rows, seen.clone());
+            tasks.splice(seen, shown);
+        }
+        self.model.tasks = tasks;
         (self.model.stats.by_cpu, self.model.stats.by_memory) = (by_cpu, by_memory);
+        self.load(jobs);
+    }
+
+    /// The list of tasks in another order, or further down, without waiting for the next sample.
+    fn arrange_tasks(&mut self) {
+        let Some((s, v)) = &mut self.tasks else { return };
+        s.dirty = true;
+        let list = &mut self.model.tasks;
+        if v.by_memory {
+            list.sort_by_key(|p| std::cmp::Reverse(p.memory));
+        } else {
+            list.sort_by(|a, b| b.cpu.total_cmp(&a.cpu).then(b.memory.cmp(&a.memory)));
+        }
+        let mut jobs = Vec::new();
+        for p in list.iter_mut().skip(v.first).take(tasks::ROWS).filter(|p| p.icon.is_none()) {
+            let of = || apps::exe_of(p.pid).map(|p| apps::key_of(&p)).unwrap_or_default();
+            let key = self.process_keys.entry(p.name.clone()).or_insert_with(of).clone();
+            if !key.is_empty() {
+                p.icon = *self.icons.entry(key.clone()).or_insert_with(|| {
+                    jobs.push(Job::Icon { key: key.clone(), target: key });
+                    None
+                });
+            }
+        }
         self.load(jobs);
     }
 
     /// Lets go of everything that only an open panel needs.
     fn forget_processes(&mut self) {
+        if self.tasks.is_some() {
+            return;
+        }
         self.sampler.rest();
         self.model.stats.by_cpu.clear();
         self.model.stats.by_memory.clear();

@@ -99,7 +99,7 @@ fn hero(ui: &mut Ui, a: Rect, h: Hero, samples: impl Iterator<Item = f32>) -> f3
 }
 
 /// One bar per sample.
-fn graph(ui: &mut Ui, g: Rect, samples: impl Iterator<Item = f32>) {
+pub(super) fn graph(ui: &mut Ui, g: Rect, samples: impl Iterator<Item = f32>) {
     let t = ui.t;
     let step = g.w / SAMPLES as f32;
     for (i, v) in samples.enumerate() {

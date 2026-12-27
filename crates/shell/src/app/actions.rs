@@ -264,6 +264,36 @@ impl App {
                 }
                 return Ok(());
             }
+            Action::TaskPick(name) => {
+                if let Some((s, v)) = &mut self.tasks {
+                    (v.picked, v.armed, v.refused, s.dirty) = (Some(name), false, false, true);
+                }
+                return Ok(());
+            }
+            Action::TaskSort(by_memory) => {
+                if let Some((_, v)) = &mut self.tasks {
+                    (v.by_memory, v.first) = (by_memory, 0);
+                }
+                self.arrange_tasks();
+                return Ok(());
+            }
+            Action::TaskEnd => {
+                let Some((s, v)) = &mut self.tasks else { return Ok(()) };
+                s.dirty = true;
+                if !std::mem::replace(&mut v.armed, true) {
+                    return Ok(());
+                }
+                v.armed = false;
+                let Some(name) = v.picked.clone() else { return Ok(()) };
+                if name.eq_ignore_ascii_case("oedess") {
+                    // There is a proper way.
+                    self.quit = true;
+                } else {
+                    v.refused = !stats::end(&name);
+                    self.sample_at = Instant::now() + Duration::from_millis(200);
+                }
+                return Ok(());
+            }
             Action::Autostart(on) => {
                 look::set_autostart(on);
                 self.model.autostart = look::autostart();
@@ -307,6 +337,7 @@ impl App {
             Action::Layout(h) => look::set_layout(self.front, h),
             Action::Keys(k) => commands::press(k),
             Action::Window(op) => commands::window(op, self.front),
+            Action::System(SystemOp::TaskManager) if self.cfg.apps.task_manager => self.open_tasks()?,
             Action::System(op) => commands::system(op),
             Action::TrayClick(key, right) => {
                 self.tray_click = Some(Instant::now());
@@ -325,6 +356,12 @@ impl App {
             Action::OpenSettings => self.open_settings()?,
             Action::CloseSettings => {
                 if let Some((s, v)) = &mut self.settings {
+                    v.reveal.close();
+                    s.dirty = true;
+                }
+            }
+            Action::CloseTasks => {
+                if let Some((s, v)) = &mut self.tasks {
                     v.reveal.close();
                     s.dirty = true;
                 }

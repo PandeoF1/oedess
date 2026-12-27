@@ -12,6 +12,7 @@ pub mod network;
 pub mod panel;
 pub mod player;
 pub mod settings;
+pub mod tasks;
 pub mod widgets;
 
 use oedess_core::geom::Rect;

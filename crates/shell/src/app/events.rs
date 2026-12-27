@@ -9,8 +9,15 @@ impl App {
             .iter_mut()
             .flat_map(Screen::fixtures)
             .chain(self.settings.iter_mut().map(|s| &mut s.0))
+            .chain(self.tasks.iter_mut().map(|t| &mut t.0))
             .chain(self.popup.iter_mut().map(|p| &mut p.surface))
             .find(|s| s.hwnd.0 as isize == h)
+    }
+
+    /// One of our windows, as opposed to what hangs from the edges.
+    fn window(&mut self, h: isize) -> Option<&mut Surface> {
+        let all = self.settings.iter_mut().map(|s| &mut s.0).chain(self.tasks.iter_mut().map(|t| &mut t.0));
+        all.into_iter().find(|s| s.hwnd.0 as isize == h)
     }
 
     /// The screen whose dock this is.
@@ -55,6 +62,15 @@ impl App {
                     self.act(if self.panel() == Some(PanelKind::Launcher) { Action::Page(by) } else { Action::Month(by) })?;
                 }
             }
+            Event::Wheel(h, d) if self.tasks.as_ref().is_some_and(|(s, _)| s.hwnd.0 as isize == h) => {
+                self.wheel += d * 3.0;
+                let by = self.wheel.trunc();
+                self.wheel -= by;
+                if let Some((_, v)) = &mut self.tasks {
+                    v.scroll(-by as i32, self.model.tasks.len());
+                }
+                self.arrange_tasks();
+            }
             Event::Wheel(h, d) => {
                 let over = self.surface(h).and_then(|s| {
                     let (x, y) = s.input.pointer?;
@@ -97,7 +113,8 @@ impl App {
         if let Gesture::Move { from, origin } = self.gesture {
             let mut p = POINT::default();
             let _ = unsafe { GetCursorPos(&mut p) };
-            if let Some((s, _)) = &mut self.settings {
+            let windows = self.settings.iter_mut().map(|s| &mut s.0).chain(self.tasks.iter_mut().map(|t| &mut t.0));
+            if let Some(s) = windows.into_iter().find(|s| s.hwnd.0 as isize == h) {
                 let (w, hh) = s.px;
                 // Repainted at every step: the glass bends what it passes over.
                 s.place([origin.0 + p.x - from.x, origin.1 + p.y - from.y, w as i32, hh as i32])?;
@@ -246,7 +263,7 @@ impl App {
                     self.close_popup(true);
                 }
             }
-            None if self.settings.as_ref().is_some_and(|(s, _)| s.hwnd.0 as isize == h) => {
+            None if self.window(h).is_some() => {
                 if at.1 < MARGIN + settings::GRIP {
                     let mut from = POINT::default();
                     let _ = unsafe { GetCursorPos(&mut from) };
@@ -490,6 +507,8 @@ impl App {
                     self.close_popup(true);
                 } else if self.settings.as_ref().is_some_and(|(s, _)| s.hwnd.0 as isize == h) {
                     self.act(Action::CloseSettings)?;
+                } else if self.tasks.as_ref().is_some_and(|(s, _)| s.hwnd.0 as isize == h) {
+                    self.act(Action::CloseTasks)?;
                 } else {
                     apps::focus(self.front);
                 }
@@ -749,11 +768,11 @@ impl App {
                 self.gesture = Gesture::None;
                 self.find_screens();
                 self.screens.iter_mut().for_each(Screen::stop_live);
-                if let Some((s, _)) = &mut self.settings {
+                let windows = self.settings.iter_mut().map(|s| (&mut s.0, settings::size()));
+                for (s, (w, h)) in windows.chain(self.tasks.iter_mut().map(|t| (&mut t.0, tasks::size()))) {
                     // Its monitor may be gone.
                     let on = &self.screens[home(&self.screens, &s.screen_rect())];
                     let k = on.at.scale;
-                    let (w, h) = settings::size();
                     let (w, h) = ((w * k) as i32, (h * k) as i32);
                     let r = on.at.rect;
                     let x = s.pos.0.clamp(r.left, (r.right - w).max(r.left));

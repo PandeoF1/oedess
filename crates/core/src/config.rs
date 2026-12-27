@@ -97,6 +97,7 @@ pub struct Config {
     pub widgets: Widgets,
     pub weather: Weather,
     pub monitor: Monitor,
+    pub apps: Apps,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -199,6 +200,19 @@ pub struct Monitor {
     pub temperatures: bool,
 }
 
+/// Programs of ours that stand in for those of Windows.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Apps {
+    pub task_manager: bool,
+}
+
+impl Default for Apps {
+    fn default() -> Self {
+        Self { task_manager: true }
+    }
+}
+
 impl Default for Config {
     fn default() -> Self {
         Self {
@@ -216,6 +230,7 @@ impl Default for Config {
             widgets: Widgets::default(),
             weather: Weather::default(),
             monitor: Monitor::default(),
+            apps: Apps::default(),
         }
     }
 }

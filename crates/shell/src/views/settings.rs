@@ -549,7 +549,9 @@ fn piece(k: Module) -> (Glyph, S) {
 }
 
 fn general(ui: &mut Ui, p: &mut Page, c: &Config, m: &Model) {
-    let g = p.group(ui, 3);
+    let g = p.group(ui, 4);
+    let own = c.apps.task_manager;
+    p.switch(ui, g, 3, S::OwnTaskManager, own, Action::Set("apps.task_manager", Setting::Flag(!own)));
     p.switch(ui, g, 0, S::StartWithWindows, m.autostart, Action::Autostart(!m.autostart));
     let k = c.launcher.windows_key;
     p.switch(ui, g, 1, S::WindowsKey, k, Action::Set("launcher.windows_key", Setting::Flag(!k)));

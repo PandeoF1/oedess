@@ -74,3 +74,6 @@ items = ["clock", "weather", "music", "system", "calendar"]
 [monitor]
 interval = 3.0              # seconds between samples while no panel is open
 temperatures = true         # of the graphics card, in the bar
+
+[apps]
+task_manager = true         # false: the menus open the one of Windows

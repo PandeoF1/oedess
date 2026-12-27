@@ -202,6 +202,12 @@ strings! {
         "Glisser un élément à droite de la barre pour le déplacer. Lâcher une application sur les flèches la masque.";
     PullOut: "Release to remove", "Relâcher pour retirer";
     Processes: "Processes", "Processus";
+    EndTask: "End task", "Terminer";
+    EndForSure: "End it? Unsaved work is lost", "Terminer ? Le travail non enregistré sera perdu";
+    EndRefused: "Windows does not let it be ended.", "Windows refuse de le terminer.";
+    WindowsTaskManager: "Open the one of Windows", "Ouvrir celui de Windows";
+    OwnTaskManager: "Task manager made of glass", "Gestionnaire des tâches en verre";
+    Name: "Name", "Nom";
     Cores: "Cores", "Cœurs";
     Appearance: "Appearance", "Apparence";
     Glass: "Glass", "Verre";

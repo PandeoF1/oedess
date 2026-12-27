@@ -74,6 +74,11 @@ pub enum Action {
     OpenConfig,
     OpenSettings,
     CloseSettings,
+    TaskPick(String),
+    /// By memory rather than by processor.
+    TaskSort(bool),
+    TaskEnd,
+    CloseTasks,
     Quit,
 }
 
@@ -154,6 +159,7 @@ pub enum WindowOp {
 pub enum SystemOp {
     Settings,
     TaskManager,
+    WindowsTaskManager,
     QuickSettings,
     Notifications,
     Screenshot,
@@ -292,6 +298,9 @@ pub enum Charge {
 #[derive(Clone, Debug)]
 pub struct Process {
     pub name: String,
+    pub pid: u32,
+    /// How many of them run under that name.
+    pub count: u32,
     pub icon: Option<IconId>,
     /// Share of the whole processor, 0..=1.
     pub cpu: f32,
@@ -457,6 +466,8 @@ pub struct Model {
     pub calendar: Calendar,
     pub launcher: Launcher,
     pub about: About,
+    /// Everything that runs, while the task manager is open.
+    pub tasks: Vec<Process>,
     pub playing: Option<Playing>,
     pub weather: Option<Weather>,
     pub weather_failed: bool,

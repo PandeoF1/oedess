@@ -31,6 +31,7 @@ use crate::views::desk::DeskView;
 use crate::views::dock::DockView;
 use crate::views::menu::Space;
 use crate::views::settings::SettingsView;
+use crate::views::tasks::{self, TasksView};
 use crate::views::{Reveal, menu, panel, settings};
 
 /// Scenes that open one panel under its place in the menu bar.
@@ -242,6 +243,12 @@ fn draw(a: &Args) -> Result<()> {
             let input = Input { pointer: Some((90.0, 150.0)), ..Default::default() };
             shot.settle(r, input, |ui| menu::draw(ui, &mut Reveal::done(), s, &entries, None))?;
         }
+        "tasks" => {
+            let s = tasks::size();
+            let mut v = TasksView { reveal: Reveal::done(), picked: Some("Studio".into()), armed: true, ..Default::default() };
+            let r = Rect::new((a.size.0 - s.0) * 0.5, (a.size.1 - s.1) * 0.42, s.0, s.1);
+            shot.settle(r, Input::default(), |ui| v.draw(ui, &model))?;
+        }
         "settings" => {
             let s = settings::size();
             let mut v = SettingsView { reveal: Reveal::done(), tab: a.tab, ..Default::default() };
@@ -399,7 +406,14 @@ fn demo(p: &mut Painter) -> Result<Model> {
         dock.push(DockItem { key: name.into(), name: name.into(), icon: Some(icon), kind: ItemKind::App, pinned, running, active: i == 2 });
     }
     let icon = |i: usize| dock[i].icon;
-    let process = |i: usize, name: &str, cpu: f32, mb: u64| Process { name: name.into(), icon: icon(i), cpu, memory: mb << 20 };
+    let process = |i: usize, name: &str, cpu: f32, mb: u64| Process {
+        name: name.into(),
+        pid: 0,
+        count: 1 + i as u32 % 4,
+        icon: icon(i),
+        cpu,
+        memory: mb << 20,
+    };
     let mut stats = Stats {
         cpu_name: "Ryzen 7 9800X3D".into(),
         cores: (0..16).map(|i| 0.10 + 0.35 * (i as f32 * 2.3).sin().abs() + if i == 14 { 0.45 } else { 0.0 }).collect(),
@@ -507,6 +521,7 @@ fn demo(p: &mut Painter) -> Result<Model> {
             tray: tray.to_vec(),
             tray_room: 12,
         },
+        tasks: stats.by_memory.clone(),
         stats,
         control: Control {
             wifi: Some(true),

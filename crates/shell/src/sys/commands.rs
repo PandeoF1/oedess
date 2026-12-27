@@ -123,7 +123,7 @@ pub fn system(op: SystemOp) {
         // The list of networks, with its password prompt.
         SystemOp::WifiSettings => apps::open("ms-availablenetworks:"),
         SystemOp::PowerSettings => apps::open("ms-settings:powersleep"),
-        SystemOp::TaskManager => apps::open("taskmgr.exe"),
+        SystemOp::TaskManager | SystemOp::WindowsTaskManager => apps::open("taskmgr.exe"),
         SystemOp::QuickSettings => win(b'A' as u16),
         SystemOp::Notifications => win(b'N' as u16),
         SystemOp::Displays => win(b'P' as u16),

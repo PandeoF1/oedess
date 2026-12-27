@@ -19,8 +19,8 @@ sans service en arrière-plan.
 
 - **Dock** : agrandissement continu au survol, épinglage, réorganisation à la souris, fenêtres ouvertes, corbeille. En
   bas, à gauche ou à droite. Icônes en tuiles, d'origine, en verre monochrome ou teintées.
-- **Barre de menus** : application active et ses menus, mémoire, processeur, volume, réseau, batterie, clavier, horloge.
-  L'ordre et la liste se choisissent dans le fichier de configuration.
+- **Barre de menus** : application active et ses menus, mémoire, processeur, carte graphique et sa température, manettes, volume, réseau, batterie, clavier, horloge.
+  Les éléments se déplacent à la souris et se cachent dans Réglages → Barre des menus.
 - **Icônes des applications** dans la barre (Discord, Steam…) : clic, double-clic et clic droit vont à l'application, qui
   ouvre son propre menu. Celles de Windows attendent derrière les flèches. Le choix se fait dans Réglages → Barre des menus.
 - **Menus des applications** : les vrais, avec leurs cases cochées et leurs entrées grisées, quand l'application a une
@@ -29,7 +29,11 @@ sans service en arrière-plan.
 - **[Centre de contrôle](docs/control.jpg)** : Wi-Fi, Bluetooth, mode sombre, capture, volume, luminosité, lecture en cours.
 - **Panneaux** : calendrier, réseau (débits et réseaux à portée), batterie, processeur, mémoire, volume, langue de saisie,
   description du PC.
-- **Widgets** sur le bureau : horloge, calendrier, système. Désactivés par défaut.
+- **Bureau**, désactivé par défaut : les fichiers du bureau et des widgets (horloges, météo, musique, système, calendrier),
+  placés où l'on veut sur l'écran principal. Le reste du fond d'écran est toujours le bureau de Windows, avec son menu.
+- **Musique** : ce que joue Spotify, un navigateur ou un autre lecteur, d'après Windows, donc sans compte à relier.
+- **Météo** : [open-meteo.com](https://open-meteo.com) reçoit le nom de la ville choisie. Sans ville, rien n'est envoyé.
+- **Gestionnaire des tâches** en verre, ouvert depuis les menus. `apps.task_manager = false` rend celui de Windows.
 - **Trois styles** : `onde` (le sien), `cupertino` (proche de macOS), `ilots` (barres flottantes façon Linux).
 - [**Réglages**](docs/settings.jpg) dans une fenêtre, ou dans un fichier TOML appliqué dès l'enregistrement, commentaires conservés.
 
@@ -127,6 +131,8 @@ suivies depuis Windows, contraste du texte testé sur fond clair et sombre.
 - Quand une fenêtre lancée en administrateur a le focus, Windows cache les touches aux autres programmes : la touche
   Windows ouvre alors le menu Démarrer.
 - Les notifications restent celles de Windows.
+- La température du processeur n'est pas affichée : Windows ne la donne qu'à un pilote.
+- Les icônes du bureau d'oedess ne se glissent pas vers une autre fenêtre, et ne se renomment pas sur place.
 - Essayé en CI avec deux écrans simulés, mais pas encore avec deux vrais. Wi-Fi, Bluetooth, luminosité, batterie et
   lecture en cours n'existent pas sur ces machines : ce code n'a pas encore rencontré de matériel.
 - Le flou système derrière les fenêtres et le rendu du verre en direct n'ont pas encore été vus sur une machine avec GPU : la
