@@ -9,7 +9,7 @@ use crate::json::Json;
 
 /// Of the application declared at Microsoft, on entra.microsoft.com. Public by nature. While it is empty, the settings do not
 /// offer to sign in.
-pub const CLIENT_ID: &str = "";
+pub const CLIENT_ID: &str = "8193715e-211d-4966-bce2-b88a724d8b94";
 
 /// To read the calendar, and to go on without asking again.
 const SCOPE: &str = "offline_access https://graph.microsoft.com/Calendars.Read";
