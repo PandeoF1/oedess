@@ -457,7 +457,13 @@ impl App {
             Action::Window(WindowOp::OnTop) => return self.act(Action::OnTop(self.front)),
             Action::Window(op) => commands::window(op, self.front),
             Action::System(SystemOp::TaskManager) if self.cfg.apps.task_manager => self.open_tasks()?,
-            Action::System(op) => commands::system(op),
+            Action::System(op) => {
+                // No key tells us about this one.
+                if op == SystemOp::Screenshot && self.may_live() && self.cfg.glass.screenshots {
+                    self.photograph();
+                }
+                commands::system(op)
+            }
             Action::TrayClick(key, right) => {
                 self.tray_click = Some(Instant::now());
                 let bar = self.screens.get(self.at).and_then(|s| s.bar.as_ref());

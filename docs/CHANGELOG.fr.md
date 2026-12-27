@@ -4,6 +4,14 @@ Ce qui change pour ceux qui utilisent oedess, version par version. [In English](
 
 Les dates sont celles du travail. Ce qui peut être téléchargé se trouve sur la [page des versions](https://github.com/PandeoF1/oedess/releases).
 
+## 0.3.1 - 2026-12-27
+
+Des boutons qui marchent aussi à côté d'un jeu.
+
+### Mieux
+
+- Capture, choix d'écran, réglages rapides de Windows, notifications et affichage du bureau ne dépendent plus de la touche Windows, que certains jeux bloquent.
+
 ## 0.3.0 - 2026-12-27
 
 Des panneaux plus légers, la musique dans ses propres couleurs, et votre calendrier du travail tout seul.

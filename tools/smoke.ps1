@@ -494,6 +494,15 @@ public class Game : Form {
     Check 'the Windows key works even if a game swallows it' ([Win]::Named('Game') -ne [IntPtr]::Zero -and (Surfaces '^(Launcher|Lanceur)$').Count -eq 1)
     [Win]::Tap(0x5B); Start-Sleep -Milliseconds 1200
     Check 'and closes the launcher again' ((Surfaces '^(Launcher|Lanceur)$').Count -eq 0)
+    # Nor may the buttons of the control centre depend on it.
+    $e = Find 'Menu Bar|Barre des menus' 'Control Center|Centre de contr'
+    if ($e) { $x, $y = Middle $e; Click $x $y; Start-Sleep 1 }
+    $e = Find '^(Control Center|Centre de contr.le)$' '^(Screenshot|Capture)'
+    if ($e) { $x, $y = Middle $e; Click $x $y }
+    Check 'the screenshot button works even then' ($null -ne $e -and (Until 8 { $null -ne (Get-Process SnippingTool, ScreenClippingHost -ErrorAction SilentlyContinue) }))
+    Shot '20-screenshot-over-a-game'
+    Send '{ESC}'
+    Get-Process SnippingTool, ScreenClippingHost -ErrorAction SilentlyContinue | Stop-Process -Force
     $played | Stop-Process -Force
     Start-Sleep 2
 
