@@ -36,7 +36,9 @@ node tools/site.mjs                     puts the site together in target/site
 node tools/logo.mjs                     draws the icon again from assets/logo.svg
 ```
 
-The site is `docs/index.html`, with `CHANGELOG.md` and `docs/CHANGELOG.fr.md` written into it. `.github/workflows/site.yml` publishes it from `main`, once the repository is public and GitHub Pages is set to *GitHub Actions*.
+The site is `docs/index.html`, with `CHANGELOG.md` and `docs/CHANGELOG.fr.md` written into it. `docs/Dockerfile` serves it with nginx, on port 80.
+
+With Coolify: this repository, branch `main`, build pack *Dockerfile*, base directory `/`, Dockerfile location `/docs/Dockerfile`, exposed port `80`. The build variable `SITE_URL` holds the public address. Watch paths `docs/**`, `CHANGELOG.md`, `assets/**` and `tools/site.mjs` keep the rest from building it again.
 
 ## Publishing a version
 

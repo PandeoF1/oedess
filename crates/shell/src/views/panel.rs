@@ -7,7 +7,7 @@ use super::bar::speaker;
 use super::{MARGIN, Reveal, about, calendar, control, displays, launcher, network, player};
 use crate::gfx::draw::{Align, IconDraw};
 use crate::gfx::glyphs::Glyph;
-use crate::model::{Action, Charge, Model, Pad, PanelKind, Process, SAMPLES, SystemOp};
+use crate::model::{Action, Charge, Model, Pad, PanelKind, Phone, Process, SAMPLES, SystemOp};
 use crate::ui::{BODY, BODY_MEDIUM, CAPTION, CAPTION_BOLD, DISPLAY, Node, Range, Role, STRONG, Ui, id};
 
 const W: f32 = 312.0;
@@ -60,6 +60,10 @@ pub fn size(kind: PanelKind, m: &Model) -> (f32, f32) {
             let rows = if m.bar.pads.is_empty() { 32.0 } else { m.bar.pads.iter().map(pad_row).sum() };
             (290.0, HEAD + rows + 2.0 * LINK)
         }
+        PanelKind::Phone => {
+            let rows = if m.bar.phones.is_empty() { 32.0 } else { m.bar.phones.iter().map(phone_row).sum() };
+            (W, HEAD + rows + if m.bar.phone_link { 2.0 } else { 1.0 } * LINK)
+        }
         PanelKind::Volume => (W, 96.0),
         PanelKind::Tray => {
             let rows = m.bar.tray_split(m.bar.tray_room).1.len().max(1) as f32;
@@ -85,6 +89,7 @@ pub fn draw(ui: &mut Ui, reveal: &mut Reveal, size: (f32, f32), kind: PanelKind,
         PanelKind::Memory => memory(ui, area, m),
         PanelKind::Gpu => gpu(ui, area, m),
         PanelKind::Pads => pads(ui, area, m),
+        PanelKind::Phone => phones(ui, area, m),
         PanelKind::Media => player::draw(ui, area, m),
         PanelKind::Volume => volume(ui, area, m),
         PanelKind::Tray => tray(ui, area, m),
@@ -384,6 +389,83 @@ fn pads(ui: &mut Ui, a: Rect, m: &Model) {
     let foot = a.bottom() - 2.0 * LINK;
     link(ui, Rect::new(a.x - 6.0, foot, a.w + 12.0, LINK), S::PadSettings, Action::System(SystemOp::PadSettings));
     link(ui, Rect::new(a.x - 6.0, foot + LINK, a.w + 12.0, LINK), S::BluetoothSettings, Action::System(SystemOp::BluetoothSettings));
+}
+
+/// Under this much a battery is shown in red.
+pub(super) const LOW: u8 = 20;
+
+fn phone_row(p: &Phone) -> f32 {
+    46.0 + if p.room.is_some() { 66.0 } else { 24.0 } + 6.0
+}
+
+/// In words: `Pixel 9, 80 %`.
+pub(super) fn phone_said(p: &Phone, l: Lang) -> String {
+    let name = if p.name.is_empty() { S::Phone.get(l) } else { &p.name };
+    p.battery.map_or(name.to_owned(), |b| format!("{name}, {}", whole(b, l)))
+}
+
+fn whole(v: u8, l: Lang) -> String {
+    if l == Lang::Fr { format!("{v} %") } else { format!("{v}%") }
+}
+
+fn phones(ui: &mut Ui, a: Rect, m: &Model) {
+    let (t, l) = (ui.t, ui.lang);
+    let title = ui.tr(if m.bar.phones.len() > 1 { S::Phones } else { S::Phone });
+    ui.d.text(title, STRONG, Rect::new(a.x + 2.0, a.y, a.w, 20.0), Align::Left, t.text);
+    let mut y = a.y + HEAD;
+    if m.bar.phones.is_empty() {
+        let s = ui.tr(S::NoPhone);
+        let r = Rect::new(a.x + 2.0, y, a.w, 22.0);
+        ui.d.text(s, BODY, r, Align::Left, t.text_dim);
+        ui.label(id("no-phone"), r, s.into());
+    }
+    for (i, p) in m.bar.phones.iter().enumerate() {
+        let r = Rect::new(a.x, y, a.w, phone_row(p) - 6.0);
+        y += phone_row(p);
+        plate(ui, r);
+        ui.d.glyph(Glyph::Phone, Rect::new(r.x + 9.0, r.y + 11.0, 24.0, 24.0), t.text);
+        let name = if p.name.is_empty() { ui.tr(S::Phone) } else { &p.name };
+        ui.label(id(("phone", i)), Rect { h: 40.0, ..r }, phone_said(p, l));
+        let right = r.right() - 12.0;
+        let end = if p.battery.is_some() { 52.0 } else { 0.0 };
+        ui.d.text(name, BODY_MEDIUM, Rect::new(r.x + 42.0, r.y + 7.0, right - r.x - 42.0 - end, 18.0), Align::Left, t.text);
+        if let Some(b) = p.battery {
+            ui.d.text(&whole(b, l), BODY, Rect::new(right - 50.0, r.y + 7.0, 50.0, 18.0), Align::Right, t.text);
+            let c = Color::hex(if b <= LOW { 0xff5147 } else { 0x35c759 });
+            gauge(ui, Rect::new(r.x + 42.0, r.y + 31.0, right - r.x - 42.0, 5.0), b as f32 / 100.0, c);
+        }
+        let Some((used, whole)) = p.room else {
+            // Android asks what the cable is for, an iPhone whether it trusts this PC.
+            let s = ui.tr(if p.name.contains("iPhone") { S::PhoneLocked } else { S::PhoneCharging });
+            let line = Rect::new(r.x + 12.0, r.y + 45.0, r.w - 24.0, 16.0);
+            ui.d.text(s, CAPTION, line, Align::Left, t.text_dim);
+            ui.label(id(("phone-locked", i)), line, s.into());
+            continue;
+        };
+        let free = ui.tr(S::FreeOf).replace("{}", &bytes(whole.saturating_sub(used), l)).replace("{all}", &bytes(whole, l));
+        let line = Rect::new(r.x + 12.0, r.y + 46.0, r.w - 24.0, 16.0);
+        ui.d.text(&free, CAPTION, line, Align::Left, t.text_dim);
+        ui.label(id(("phone-room", i)), line, free);
+        gauge(ui, Rect::new(line.x, r.y + 65.0, line.w, 4.0), used as f32 / whole as f32, t.accent);
+        let mut x = r.x + 10.0;
+        for (s, photos) in [(S::PhoneFiles, false), (S::PhonePhotos, true)] {
+            let s = ui.tr(s);
+            let b = Rect::new(x, r.y + 78.0, ui.d.measure(s, CAPTION, 200.0).ceil() + 26.0, 26.0);
+            let nid = id((s, i));
+            let touch = ui.button(nid, b, s, Action::PhoneOpen(i, photos));
+            ui.d.fill(b, 13.0, t.track);
+            ui.wash(b, 13.0, touch, t.text);
+            ui.d.text(s, CAPTION, b, Align::Center, t.text);
+            ui.focus_ring(nid, b, 13.0);
+            x = b.right() + 7.0;
+        }
+    }
+    let mut foot = Rect::new(a.x - 6.0, a.bottom() - LINK, a.w + 12.0, LINK);
+    link(ui, foot, S::PhoneSettings, Action::System(SystemOp::PhoneSettings));
+    if m.bar.phone_link {
+        foot.y -= LINK;
+        link(ui, foot, S::PhoneLink, Action::System(SystemOp::PhoneLink));
+    }
 }
 
 fn volume(ui: &mut Ui, a: Rect, m: &Model) {

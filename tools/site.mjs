@@ -1,10 +1,13 @@
 // Puts the site together: docs/, with the changelogs written into the page.
 //   node tools/site.mjs [folder]      target/site by default
+// SITE_URL, if it is set, is the address it will have.
 import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = new URL('../', import.meta.url);
 const read = f => readFileSync(new URL(f, root), 'utf8').replace(/\r\n/g, '\n');
-const out = new URL((process.argv[2] ?? 'target/site').replace(/\/?$/, '/'), root);
+const out = pathToFileURL(resolve(fileURLToPath(root), process.argv[2] ?? 'target/site') + '/');
 
 const escape = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const inline = s => escape(s).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/`(.+?)`/g, '<code>$1</code>');
@@ -29,7 +32,8 @@ function history(file, lang) {
   }).join('\n');
 }
 
-let page = read('docs/index.html');
+const site = (process.env.SITE_URL ?? '').replace(/\/*$/, '/').replace(/^\/$/, '');
+let page = read('docs/index.html').replace('{{site}}', () => escape(site));
 for (const [mark, text] of [
   ['<!-- history:en -->', history('CHANGELOG.md', 'en-GB')],
   ['<!-- history:fr -->', history('docs/CHANGELOG.fr.md', 'fr-FR')],

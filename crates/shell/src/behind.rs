@@ -23,13 +23,15 @@ use windows::Win32::System::WinRT::Direct3D11::{CreateDirect3D11DeviceFromDXGIDe
 use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemInterop;
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{Interface, Result, factory};
+use windows::core::{Interface, PCWSTR, Result, factory, w};
 
 use crate::gfx::{Backdrop, Gfx, Texture};
 use crate::screen::overlap;
 
 /// Something may have changed behind a window: which one. `lp` is 1 when the windows there have to be listed again.
 pub const WM_BEHIND: u32 = WM_APP + 33;
+/// Set on those of our windows that are windows like any other.
+pub const WINDOW: PCWSTR = w!("oedess.window");
 /// Past so many windows, whatever is still to be seen is left out.
 const DEEP: usize = 4;
 const FORMAT: DirectXPixelFormat = DirectXPixelFormat::B8G8R8A8UIntNormalized;
@@ -94,8 +96,8 @@ fn holds(a: &RECT, b: &RECT) -> bool {
 
 #[derive(PartialEq)]
 enum What {
-    /// Something one sees.
-    Window(RECT),
+    /// Something one sees, and whether it hides what is below: a panel of ours has a shadow around it, and corners.
+    Window(RECT, bool),
     /// From here on there is only the wallpaper.
     Desktop,
     Nothing,
@@ -106,12 +108,15 @@ fn what(h: HWND) -> What {
         if !IsWindowVisible(h).as_bool() || IsIconic(h).as_bool() {
             return What::Nothing;
         }
+        let mut whole = true;
         let mut class = [0u16; 24];
         let n = GetClassNameW(h, &mut class).max(0) as usize;
         match String::from_utf16_lossy(&class[..n]).as_str() {
             "Progman" | "WorkerW" => return What::Desktop,
-            // The dock and its kind: glass does not look at other glass.
-            "oedess" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" => return What::Nothing,
+            "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" => return What::Nothing,
+            // Not the dock and its kind, which hide from captures as they please: only what is a window like any other.
+            "oedess" if GetPropW(h, WINDOW).is_invalid() => return What::Nothing,
+            "oedess" => whole = false,
             _ => {}
         }
         // Overlays of recorders and graphics drivers cover everything and show nothing.
@@ -126,7 +131,7 @@ fn what(h: HWND) -> What {
         if cloaked != 0 || hides != 0 {
             return What::Nothing;
         }
-        bounds(h).map_or(What::Nothing, What::Window)
+        bounds(h).map_or(What::Nothing, |r| What::Window(r, whole))
     }
 }
 
@@ -153,7 +158,7 @@ impl Behind {
         unsafe {
             let mut above = GetWindow(me, GW_HWNDPREV).ok();
             while let Some(h) = above {
-                if let What::Window(r) = what(h)
+                if let What::Window(r, true) = what(h)
                     && holds(&r, &own)
                 {
                     self.resting = true;
@@ -168,9 +173,9 @@ impl Behind {
             while let Some(h) = below {
                 match what(h) {
                     What::Desktop => break,
-                    What::Window(r) if overlap(&r, &area) => {
+                    What::Window(r, whole) if overlap(&r, &area) => {
                         found.push((h, r));
-                        if holds(&r, &area) {
+                        if whole && holds(&r, &area) {
                             self.open = false;
                             break;
                         }

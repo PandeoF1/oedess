@@ -145,7 +145,7 @@ choice!(Motion { Auto = "auto", Full = "full", Reduced = "reduced" });
 choice!(
     /// Pieces of the menu bar.
     Module {
-        Logo = "logo", App = "app", Menus = "menus", Media = "music", Tray = "tray", Cpu = "cpu", Memory = "memory", Gpu = "gpu", Pads = "gamepads", Volume = "volume",
+        Logo = "logo", App = "app", Menus = "menus", Media = "music", Tray = "tray", Cpu = "cpu", Memory = "memory", Gpu = "gpu", Pads = "gamepads", Phone = "phone", Volume = "volume",
         Network = "network", Battery = "battery", Input = "input", Search = "search", Control = "control", Clock = "clock",
     }
 );
@@ -153,6 +153,8 @@ choice!(
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct Config {
+    /// Of the file. What came with a version and is missing from a file that names it was taken out on purpose.
+    pub version: u32,
     pub style: Style,
     pub appearance: Appearance,
     /// `"auto"` follows the Windows accent colour, otherwise `"#rrggbb"`.
@@ -373,6 +375,7 @@ impl Default for Apps {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            version: VERSION,
             style: Style::default(),
             appearance: Appearance::default(),
             accent: "auto".into(),
@@ -442,7 +445,7 @@ impl Default for Bar {
             time: "HH:mm".into(),
             left: vec![Logo, App, Menus],
             center: vec![Media],
-            right: vec![Tray, Memory, Cpu, Gpu, Pads, Volume, Network, Battery, Input, Search, Control, Clock],
+            right: vec![Tray, Memory, Cpu, Gpu, Pads, Phone, Volume, Network, Battery, Input, Search, Control, Clock],
             order: vec![],
             apps: BTreeMap::new(),
         }
@@ -492,6 +495,9 @@ impl Config {
     }
 }
 
+/// Raised when something is added that files have to hear of.
+pub const VERSION: u32 = 2;
+
 /// Early versions wrote every default in the file, for lack of anything better: what those files say was never a choice. Later
 /// ones added a key each time a default changed, which tells them apart. Returns the file to write, if it needs one.
 pub fn upgrade(src: &str) -> Option<String> {
@@ -527,6 +533,17 @@ pub fn upgrade(src: &str) -> Option<String> {
         }
         let all: toml_edit::Array = Bar::default().right.iter().map(|m| m.key()).collect();
         set("bar.right", all.into())?;
+    }
+    // The phone is newer still, and bars are arranged by now: beside the controllers, unless the file has already heard of it.
+    let mut right = old.bar.right.clone();
+    if !doc.contains_key("version")
+        && ![first.as_slice(), &second, &third].contains(&right.as_slice())
+        && ![&old.bar.left, &old.bar.center, &right].iter().any(|l| l.contains(&Phone))
+        && let Some(i) = right.iter().position(|m| *m == Pads)
+    {
+        right.insert(i + 1, Phone);
+        set("bar.right", right.iter().map(|m| m.key()).collect::<toml_edit::Array>().into())?;
+        set("version", (VERSION as i64).into())?;
     }
     // Editing puts the ends of lines in order: that alone is no reason to write the file again.
     (new != src.replace("\r\n", "\n") && new != src).then_some(new)
@@ -636,6 +653,16 @@ mod tests {
         let new = upgrade(old).unwrap();
         assert_eq!(Config::parse(&new).unwrap().bar.right, Bar::default().right);
         assert!(upgrade(&new).is_none() && upgrade("[bar]\nright = [\"clock\"]\n").is_none());
+    }
+
+    #[test]
+    fn an_arranged_bar_hears_of_the_phone_once() {
+        let old = "[bar]\nright = [\"cpu\", \"gamepads\", \"clock\"]\n";
+        let new = upgrade(old).unwrap();
+        assert_eq!(Config::parse(&new).unwrap().bar.right, [Module::Cpu, Module::Pads, Module::Phone, Module::Clock]);
+        // Taken out since: it stays out.
+        let without = new.replace("\"phone\", ", "");
+        assert!(without != new && upgrade(&new).is_none() && upgrade(&without).is_none());
     }
 
     #[test]

@@ -16,6 +16,7 @@ use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{BOOL, Interface, PCWSTR, PWSTR, w};
 
+use super::phone;
 use super::{from_wide, prism, suite, wide};
 use crate::model::Program;
 
@@ -454,6 +455,9 @@ pub fn open_aside(target: &str, folder: &str) {
 pub fn run(target: &str, folder: &str) -> windows::core::Result<()> {
     unsafe {
         let _ = AllowSetForegroundWindow(ASFW_ANY);
+        if let Some(id) = target.strip_prefix(phone::SCHEME) {
+            return phone::open(id, folder == phone::PHOTOS);
+        }
         let (file, dir) = (wide(target), wide(folder));
         let mut i = SHELLEXECUTEINFOW {
             cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,

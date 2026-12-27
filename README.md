@@ -5,8 +5,7 @@
   <a href="https://github.com/PandeoF1/oedess/releases">Download</a> ·
   <a href="CHANGELOG.md">Release history</a> ·
   <a href="config.example.toml">All the settings</a> ·
-  <a href="CONTRIBUTING.md">Building it</a> ·
-  <a href="README.fr.md">Français</a>
+  <a href="CONTRIBUTING.md">Building it</a>
 </p>
 
 ![The desktop in the Cristal style, with its widgets](docs/img/en/cristal.jpg)
@@ -22,7 +21,8 @@
 ## What is inside
 
 - **Dock** at the bottom, on the left or on the right: continuous magnification, pinning, reordering, open windows, recycle bin.
-- **Menu bar**: the menus of the active application, music, memory, processor, graphics card, temperatures, controllers, volume, network, battery and clock. Everything can be moved with the mouse or hidden. The icons of applications live there too.
+- **Menu bar**: the menus of the active application, music, memory, processor, graphics card, temperatures, controllers, phone, volume, network, battery and clock. Everything can be moved with the mouse or hidden. The icons of applications live there too.
+- **Phone**: plugged in with a cable, its battery, its free space, its files and its photos. Phone Link is one click away when it is installed.
 - **Launcher** for all installed programs, filtered as you type (`vsc` finds Visual Studio Code).
 - **Alt+Tab** with live pictures, in the order windows were last used. The cross on a card, or `Delete`, closes the window.
 - **Terminal**: tabs, PowerShell, command prompt, Git Bash and WSL.

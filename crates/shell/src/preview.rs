@@ -41,10 +41,12 @@ use crate::views::terminal::{self, TerminalView};
 use crate::views::{Reveal, menu, panel, settings};
 
 /// Scenes that open one panel under its place in the menu bar.
-const PANELS: [(&str, PanelKind); 9] = [
+const PANELS: [(&str, PanelKind); 11] = [
     ("volume", PanelKind::Volume),
     ("gpu", PanelKind::Gpu),
     ("pads", PanelKind::Pads),
+    ("phone", PanelKind::Phone),
+    ("locked", PanelKind::Phone),
     ("music", PanelKind::Media),
     ("control", PanelKind::Control),
     ("calendar", PanelKind::Calendar),
@@ -177,6 +179,10 @@ fn draw(a: &Args) -> Result<()> {
         solid: a.config.glass.mode == GlassMode::Solid,
     };
 
+    if a.scene == "locked" {
+        model.bar.phones.iter_mut().for_each(|p| (p.room, p.battery) = (None, Some(12)));
+        model.bar.phone_link = false;
+    }
     if a.scene == "cold" {
         // Nobody reads the temperature yet.
         (model.stats.cpu_heat, model.stats.cpu_own) = (None, Some(false));
@@ -761,6 +767,8 @@ fn demo(p: &mut Painter, lang: Lang) -> Result<Model> {
                 Pad { name: "Xbox Series X|S".into(), seat: Some(1), charge: Charge::Level(3), radio: Some(1) },
                 Pad { name: "DualSense".into(), seat: None, charge: Charge::Unknown, radio: None },
             ],
+            phones: vec![Phone { id: "phone".into(), name: "Pixel 9".into(), battery: Some(64), room: Some((143 << 30, 238 << 30)) }],
+            phone_link: true,
             tray: tray.to_vec(),
             tray_room: 12,
         },

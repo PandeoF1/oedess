@@ -206,6 +206,8 @@ impl BarView<'_> {
             Module::Media => m.playing.as_ref().map_or(vec![], |p| one(18.0 + 7.0 + ui.d.measure(&p.track.title, BODY, 150.0).ceil())),
             Module::Pads if m.bar.pads.is_empty() => vec![],
             Module::Pads => one(GLYPH + 2.0 + if m.bar.pads.len() > 1 { 10.0 } else { 0.0 }),
+            Module::Phone if m.bar.phones.is_empty() => vec![],
+            Module::Phone => one(PHONE + if lowest(m).is_some() { 4.0 + LEVEL_W } else { 0.0 }),
             Module::Volume if m.bar.sound.is_none() => vec![],
             Module::Volume | Module::Network | Module::Search | Module::Control => one(GLYPH),
             Module::Battery if m.bar.battery.is_none() => vec![],
@@ -327,6 +329,7 @@ impl BarView<'_> {
                         ui.d.fill(Rect::new(square.right() - 2.0, square.y - 1.0, 5.0, 5.0), 2.5, Color::hex(0xff6a4d));
                     }
                 }
+                Module::Phone => phone(ui, inner, m, ink),
                 Module::Volume => ui.d.glyph(speaker(m), square, ink),
                 Module::Network => ui.d.glyph(link(m.bar.link), square, ink),
                 Module::Battery => battery(ui, inner, m, ink),
@@ -438,6 +441,7 @@ fn act(k: Module) -> Action {
         Module::Memory => Action::Panel(PanelKind::Memory),
         Module::Gpu => Action::Panel(PanelKind::Gpu),
         Module::Pads => Action::Panel(PanelKind::Pads),
+        Module::Phone => Action::Panel(PanelKind::Phone),
         Module::Media => Action::Panel(PanelKind::Media),
         Module::Volume => Action::Panel(PanelKind::Volume),
         Module::Network => Action::Panel(PanelKind::Network),
@@ -467,6 +471,7 @@ fn describe(ui: &Ui, k: Module, m: &Model) -> String {
         }
         Module::Media => m.playing.as_ref().map_or(String::new(), |p| format!("{}, {}", p.track.title, p.track.artist)),
         Module::Pads => format!("{} {}", S::Gamepads.get(l), m.bar.pads.len()),
+        Module::Phone => m.bar.phones.iter().map(|p| super::panel::phone_said(p, l)).collect::<Vec<_>>().join(", "),
         Module::Volume => match m.bar.sound {
             Some(s) if s.muted => format!("{}, {}", S::Volume.get(l), S::Muted.get(l)),
             Some(s) => format!("{} {}", S::Volume.get(l), percent(s.level, l)),
@@ -510,6 +515,7 @@ pub fn link(l: Link) -> Glyph {
 }
 
 const LEVEL_W: f32 = 4.0;
+const PHONE: f32 = 11.0;
 
 /// A glyph and how full it is, as a level in a tube: sharp at any value, and read at a glance.
 fn gauge(ui: &mut Ui, r: Rect, g: Glyph, level: f32, ink: Color) {
@@ -523,6 +529,22 @@ fn tube(ui: &mut Ui, r: Rect, level: f32, ink: Color, full: Color) {
     ui.d.fill(tube, LEVEL_W * 0.5, ink.alpha(0.26));
     let h = (tube.h * level.clamp(0.0, 1.0)).max(LEVEL_W);
     ui.d.fill(ui.d.snap(Rect::new(tube.x, tube.bottom() - h, LEVEL_W, h)), LEVEL_W * 0.5, full);
+}
+
+/// A phone, and its battery beside it.
+fn phone(ui: &mut Ui, r: Rect, m: &Model, ink: Color) {
+    // Much narrower than its square.
+    let c = Rect::new(r.x + (PHONE - GLYPH) * 0.5, r.y + (r.h - GLYPH) * 0.5, GLYPH, GLYPH);
+    ui.d.glyph(Glyph::Phone, c, ink);
+    if let Some(level) = lowest(m) {
+        let full = if level <= super::panel::LOW { Color::hex(0xff5147) } else { ink };
+        tube(ui, Rect { w: PHONE - 1.0, x: r.x, ..c }, level as f32 / 100.0, ink, full);
+    }
+}
+
+/// The battery that will be empty first.
+fn lowest(m: &Model) -> Option<u8> {
+    m.bar.phones.iter().filter_map(|p| p.battery).min()
 }
 
 fn battery(ui: &mut Ui, r: Rect, m: &Model, ink: Color) {

@@ -1,0 +1,6 @@
+# Only what the site is made of: see docs/Dockerfile.
+*
+!CHANGELOG.md
+!assets
+!docs
+!tools/site.mjs

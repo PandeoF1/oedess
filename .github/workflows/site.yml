@@ -1,37 +1,27 @@
-# Publishes the site. Settings > Pages must say "GitHub Actions".
+# Builds the site as it is served, and looks at it.
 name: site
 
 on:
   push:
-    branches: [main]
-    paths: ['docs/**', 'CHANGELOG.md', 'assets/**', 'tools/site.mjs', '.github/workflows/site.yml']
+    paths: ['docs/**', 'CHANGELOG.md', 'assets/**', 'tools/site.mjs', '.dockerignore', '.github/workflows/site.yml']
   workflow_dispatch:
 
 permissions:
   contents: read
 
-concurrency:
-  group: site
-  cancel-in-progress: true
-
 jobs:
-  publish:
-    # A private repository has no site to show.
-    if: ${{ !github.event.repository.private }}
+  serve:
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.pages.outputs.page_url }}
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      - run: node tools/site.mjs target/site
-      - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: target/site
-      - id: pages
-        uses: actions/deploy-pages@v4
+      - run: docker build -f docs/Dockerfile --build-arg SITE_URL=https://example.com -t site .
+      - run: |
+          docker run -d --name site -p 8080:80 site
+          for i in $(seq 20); do curl -fs -o /dev/null localhost:8080 && break; sleep 0.5; done
+          curl -fs localhost:8080 > page.html
+          grep -q 'content="https://example.com/img/en/cristal.jpg"' page.html
+          version=$(sed -n 's/^## \([0-9.]*\) - .*/\1/p' CHANGELOG.md | head -1)
+          test "$(grep -c "data-version=\"$version\"" page.html)" = 2
+          for f in logo.svg favicon.ico img/en/cristal.jpg img/fr/terminal.jpg; do curl -fs -o /dev/null "localhost:8080/$f"; done
+          test "$(curl -s -o /dev/null -w '%{http_code}' localhost:8080/nothing)" = 404

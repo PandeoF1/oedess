@@ -72,6 +72,8 @@ pub enum Action {
     /// The controllers of the list: make one vibrate, or disconnect it.
     PadShake(usize),
     PadOff(usize),
+    /// Shows what is on a phone of the list: all of it, or its photos.
+    PhoneOpen(usize, bool),
     /// Calendar pages forward or back; 0 returns to today.
     Month(i32),
     /// Join a network Windows has a password for.
@@ -178,6 +180,7 @@ pub enum PanelKind {
     Memory,
     Gpu,
     Pads,
+    Phone,
     Media,
     Volume,
     Tray,
@@ -227,6 +230,8 @@ pub enum SystemOp {
     SoundSettings,
     BluetoothSettings,
     PadSettings,
+    PhoneLink,
+    PhoneSettings,
     WallpaperSettings,
     LockPicture,
     DisplaySettings,
@@ -382,6 +387,9 @@ pub struct Bar {
     pub sound: Option<Sound>,
     pub input: String,
     pub pads: Vec<Pad>,
+    pub phones: Vec<Phone>,
+    /// Phone Link is installed.
+    pub phone_link: bool,
     pub tray: Vec<TrayIcon>,
     /// How many of them fit in the bar whose arrows were clicked.
     pub tray_room: usize,
@@ -396,6 +404,18 @@ impl Bar {
             t.shown && n <= room
         })
     }
+}
+
+/// A phone at the end of a cable.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Phone {
+    /// As Windows calls it.
+    pub id: String,
+    pub name: String,
+    /// Out of a hundred.
+    pub battery: Option<u8>,
+    /// Used and whole. `None`: it is locked, or only charging.
+    pub room: Option<(u64, u64)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

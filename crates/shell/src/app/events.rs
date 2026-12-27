@@ -777,6 +777,7 @@ impl App {
                             for s in self.screens.iter_mut().filter(|s| screens.contains(&s.at.monitor)) {
                                 s.wallpaper = Some(b.clone());
                             }
+                            self.panes_again();
                             self.surfaces().for_each(|s| s.dirty = true);
                         }
                         Done::Programs(list) => {
@@ -835,10 +836,12 @@ impl App {
                 }
                 self.surfaces().filter(|s| s.live).for_each(|s| s.dirty = true);
             }
+            crate::behind::WM_BEHIND => self.behind_changed(wp, lp != 0),
             WM_SHOT => self.photograph(),
             WM_PLAYER => self.track_came()?,
             WM_WEATHER => self.weather_came(),
             WM_AGENDA => self.agenda_came()?,
+            WM_PHONE => self.phones_came()?,
             WM_LAYOUT => {
                 self.read_layout();
                 self.layout_at = Some(Instant::now() + Duration::from_millis(250));
@@ -941,7 +944,11 @@ impl App {
             WM_HOTKEY if wp == HOTKEY_ON_TOP => self.act(Action::OnTop(self.front))?,
             WM_HOTKEY => self.focus_fixture(wp == HOTKEY_DOCK),
             WM_POWERBROADCAST => self.read_power(),
-            WM_DEVICECHANGE => self.pads_at = Some(Instant::now() + Duration::from_millis(700)),
+            WM_DEVICECHANGE => {
+                self.pads_at = Some(Instant::now() + Duration::from_millis(700));
+                // Its driver comes a little later.
+                self.phone_at = Some(Instant::now() + Duration::from_millis(1500));
+            }
             WM_SETTINGCHANGE | WM_DWMCOLORIZATIONCOLORCHANGED => {
                 let wallpaper = m == WM_SETTINGCHANGE && wp as u32 == SPI_SETDESKWALLPAPER.0;
                 if m == WM_SETTINGCHANGE && wp as u32 == SPI_SETWORKAREA.0 {

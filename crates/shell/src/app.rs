@@ -4,6 +4,7 @@ mod actions;
 mod desk;
 mod displays;
 mod events;
+mod panes;
 mod popups;
 mod probe;
 mod switch;
@@ -56,8 +57,8 @@ use crate::sys::tray::Tray;
 use crate::sys::weather::{self, Forecast};
 use crate::sys::winkey::{self, PHANTOM, WinKey};
 use crate::sys::{
-    about, agenda, caption, clipboard, commands, config_dir, heat, helper, look, menus, net, pads, pictures, prism, stats, suite, taskbar,
-    thermometer, wallpaper,
+    about, agenda, caption, clipboard, commands, config_dir, heat, helper, look, menus, net, pads, phone, pictures, prism, stats, suite,
+    taskbar, thermometer, wallpaper,
 };
 use crate::ui::{Id, Input, Node, Role, Ui};
 use crate::views::bar::BarView;
@@ -266,6 +267,13 @@ pub struct App {
     weather: Option<Receiver<Option<Forecast>>>,
     /// When to look for controllers: they come and go in several steps.
     pads_at: Option<Instant>,
+    phone_at: Option<Instant>,
+    /// What stands behind the windows we open.
+    panes: Vec<panes::Pane>,
+    /// The windows behind cannot be captured here.
+    blind: bool,
+    /// They have been asked, and take their time.
+    phones: Option<Receiver<Vec<Phone>>>,
     taskbar_state: Option<u32>,
     location_hook: HWINEVENTHOOK,
     folder: HANDLE,
@@ -467,6 +475,10 @@ impl App {
             weather_at: None,
             weather: None,
             pads_at: Some(now + Duration::from_secs(1)),
+            phone_at: Some(now + Duration::from_secs(2)),
+            phones: None,
+            panes: Vec::new(),
+            blind: false,
             taskbar_state: None,
             location_hook: HWINEVENTHOOK::default(),
             folder: folder.unwrap_or(INVALID_HANDLE_VALUE),
@@ -622,7 +634,9 @@ impl App {
             self.refresh_at,
             self.tray_at,
             self.layout_at,
+            self.panes.iter().filter_map(panes::Pane::next).min(),
             self.pads_at,
+            self.phone_at,
             self.files_at,
             self.weather_at,
             self.agenda_at,
@@ -729,6 +743,15 @@ impl App {
                 if self.panel() == Some(PanelKind::Pads) {
                     self.fit_popup()?;
                 }
+            }
+        }
+        self.pane_timers();
+        // One question at a time.
+        if due(self.phone_at) {
+            self.phone_at = None;
+            if self.phones.is_none() {
+                self.model.bar.phone_link = phone::has_link();
+                self.phones = Some(phone::ask(self.ctl, WM_PHONE));
             }
         }
         if due(self.layout_at) {
@@ -889,22 +912,22 @@ impl App {
 
         if let Some((s, view)) = self.settings.as_mut().filter(|(s, _)| s.dirty || s.moving) {
             let on = &self.screens[home(&self.screens, &s.screen_rect())];
-            let picture = on.live_picture.as_ref().filter(|_| s.live).or(on.wallpaper.as_deref());
-            s.paint(&mut self.p, on.at.rect, env(theme, lang, pace, picture), |ui| view.draw(ui, cfg, model))?;
+            let (part, picture) = panes::Pane::picture(&mut self.panes, s, on, &self.p.gfx, theme.dock.frost)?;
+            s.paint(&mut self.p, part, env(theme, lang, pace, picture), |ui| view.draw(ui, cfg, model))?;
             moving |= s.moving;
         }
 
         if let Some((s, view)) = self.tasks.as_mut().filter(|(s, _)| s.dirty || s.moving) {
             let on = &self.screens[home(&self.screens, &s.screen_rect())];
-            let picture = on.live_picture.as_ref().filter(|_| s.live).or(on.wallpaper.as_deref());
-            s.paint(&mut self.p, on.at.rect, env(theme, lang, pace, picture), |ui| view.draw(ui, model))?;
+            let (part, picture) = panes::Pane::picture(&mut self.panes, s, on, &self.p.gfx, theme.dock.frost)?;
+            s.paint(&mut self.p, part, env(theme, lang, pace, picture), |ui| view.draw(ui, model))?;
             moving |= s.moving;
         }
 
         if let Some((s, view)) = self.probe.as_mut().filter(|(s, _)| s.dirty || s.moving) {
             let on = &self.screens[home(&self.screens, &s.screen_rect())];
-            let picture = on.live_picture.as_ref().filter(|_| s.live).or(on.wallpaper.as_deref());
-            s.paint(&mut self.p, on.at.rect, env(theme, lang, pace, picture), |ui| view.draw(ui))?;
+            let (part, picture) = panes::Pane::picture(&mut self.panes, s, on, &self.p.gfx, theme.dock.frost)?;
+            s.paint(&mut self.p, part, env(theme, lang, pace, picture), |ui| view.draw(ui))?;
             moving |= s.moving;
         }
 
@@ -1209,6 +1232,8 @@ impl App {
         }
         self.read_tray();
 
+        self.blind = false;
+        self.panes_again();
         for s in &mut self.screens {
             s.live_failed = false;
         }
@@ -1470,6 +1495,23 @@ impl App {
             let language = if self.lang == Lang::Fr { "fr" } else { "en" };
             self.weather = Some(weather::ask(self.weather_city.clone(), language, self.ctl, WM_WEATHER));
         }
+    }
+
+    fn phones_came(&mut self) -> Result<()> {
+        let Some(phones) = self.phones.as_ref().and_then(|r| r.try_recv().ok()) else { return Ok(()) };
+        self.phones = None;
+        // Its battery. Without a phone there is nothing to ask until Windows says that something was plugged in.
+        if !phones.is_empty() && self.phone_at.is_none() {
+            self.phone_at = Some(Instant::now() + Duration::from_secs(5 * 60));
+        }
+        if phones != self.model.bar.phones {
+            self.model.bar.phones = phones;
+            self.redraw_bar();
+            if self.panel() == Some(PanelKind::Phone) {
+                self.fit_popup()?;
+            }
+        }
+        Ok(())
     }
 
     fn agenda_came(&mut self) -> Result<()> {
@@ -1966,19 +2008,17 @@ impl App {
             }
             areas.push(mine);
         }
-        let windows = self
-            .settings
-            .iter_mut()
-            .map(|s| &mut s.0)
-            .chain(self.tasks.iter_mut().map(|t| &mut t.0))
-            .chain(self.probe.iter_mut().map(|t| &mut t.0));
-        for s in windows.chain(self.popup.iter_mut().chain(&mut self.closing).map(|p| &mut p.surface)) {
+        for s in self.popup.iter_mut().chain(&mut self.closing).map(|p| &mut p.surface) {
             let on = home(&self.screens, &s.screen_rect());
             // As far as the blur reaches: beyond, an old picture would show through.
             let there = &self.screens[on];
             let held = if there.live_picture.is_some() { &there.live_seen[..] } else { &[] };
             areas[on].extend(judge(s, inner(s), (held, there.at.rect), 100.0));
         }
+        // Our own windows look for themselves.
+        let own = |h: &HWND, r: &RECT| rects.iter().any(|w| overlap(w, r)) || windows.iter().any(|(o, w)| o != h && overlap(w, r));
+        let over: Vec<isize> = windows.iter().filter(|(h, r)| own(h, r)).map(|(h, _)| h.0 as isize).collect();
+        self.glaze(&over, blur);
         if !may_live {
             self.screens.iter_mut().for_each(Screen::stop_live);
         } else if !shot {

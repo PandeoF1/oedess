@@ -17,6 +17,7 @@ A desktop of its own, windows made of glass, and glass that bends what is really
 - **Two styles**: `cristal`, clear glass with thick edges, and `aurore`, iridescent, with a light that follows the pointer.
 - **Music** in the menu bar. When several players run, a click exchanges them and the space bar plays or pauses.
 - **Graphics card, controllers and temperatures** in the menu bar. With an Intel processor and the PawnIO driver, oedess reads the temperature of the processor itself.
+- **Phone** in the menu bar while one is plugged in: its battery, its free space, its files and its photos.
 - **Calendar**: days open in Google Calendar, and a private iCal address brings events into the panel.
 - **Keep on top** from a right click on any title bar.
 - **Screens one can turn off**, in black or out of the desktop.
@@ -33,6 +34,7 @@ A desktop of its own, windows made of glass, and glass that bends what is really
 
 ### Fixed
 
+- A terminal or a folder shows the task manager and the settings behind it, and these show up in shared screens.
 - Panels no longer open black, and live glass survives the lock screen.
 - The taskbar of Windows no longer flashes when the style changes.
 - Applications that keep each version in its own folder, such as Discord, have a single icon.

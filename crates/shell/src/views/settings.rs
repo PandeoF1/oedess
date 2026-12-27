@@ -628,6 +628,7 @@ fn piece(k: Module) -> (Glyph, S) {
         Module::Memory => (Glyph::Memory, S::Memory),
         Module::Gpu => (Glyph::Graphics, S::Graphics),
         Module::Pads => (Glyph::Gamepad, S::Gamepads),
+        Module::Phone => (Glyph::Phone, S::Phone),
         Module::Media => (Glyph::Music, S::NowPlaying),
         Module::Volume => (Glyph::Speaker3, S::Volume),
         Module::Network => (Glyph::Wifi3, S::Network),

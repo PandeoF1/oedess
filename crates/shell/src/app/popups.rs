@@ -49,6 +49,7 @@ impl App {
                 PanelKind::Memory => S::Memory,
                 PanelKind::Gpu => S::Graphics,
                 PanelKind::Pads => S::Gamepads,
+                PanelKind::Phone => S::Phone,
                 PanelKind::Media => S::NowPlaying,
                 PanelKind::Volume => S::Volume,
                 PanelKind::Tray => S::HiddenIcons,

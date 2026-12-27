@@ -179,6 +179,15 @@ strings! {
     PadSettings: "Test and calibrate…", "Tester et calibrer…";
     PadShake: "Make it vibrate", "Faire vibrer";
     PadOff: "Disconnect", "Déconnecter";
+    Phone: "Phone", "Téléphone";
+    Phones: "Phones", "Téléphones";
+    NoPhone: "No phone connected", "Aucun téléphone branché";
+    PhoneFiles: "Files", "Fichiers";
+    PhonePhotos: "Photos", "Photos";
+    PhoneCharging: "Set its USB to “File transfer”", "Régler son USB sur «\u{a0}Transfert de fichiers\u{a0}»";
+    PhoneLocked: "Unlock it to see its files", "Le déverrouiller pour voir ses fichiers";
+    PhoneLink: "Phone Link…", "Mobile connecté…";
+    PhoneSettings: "Mobile devices…", "Appareils mobiles…";
     ToBar: "Show in the bar", "Afficher dans la barre";
     TrayHint: "Drag onto the bar, or click +", "Glisser sur la barre, ou cliquer sur +";
     ResetPlaces: "Tidy up the desktop", "Ranger le bureau";

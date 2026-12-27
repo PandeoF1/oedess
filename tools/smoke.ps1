@@ -516,6 +516,11 @@ if (Want 'live') {
     Check 'and keeps answering' ([Win]::Answers())
     [Win]::Tap(0x2C)
     Check 'a screenshot has the dock on it' (Until 2 { -not [Win]::Hidden($dock) })
+    # The capture tool of Windows covers everything until one is done with it, and the dock leaves meanwhile.
+    Start-Sleep 1; Send '{ESC}'
+    [void][Win]::SetCursorPos(960, 900); Start-Sleep 1
+    [void][Win]::SetCursorPos(960, 1079); Start-Sleep -Milliseconds 300
+    [void][Win]::SetCursorPos(962, 1079)
     Check 'then the glass is live again' (Until 8 { [Win]::Hidden($dock) })
     [void][Win]::SetCursorPos(960, 500)
     Check 'and rests once the dock has left' (Until 5 { -not [Win]::Hidden($dock) })

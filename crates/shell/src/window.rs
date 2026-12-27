@@ -60,6 +60,8 @@ pub const WM_DAWN: u32 = WM_APP + 16;
 pub const WM_TURNED: u32 = WM_APP + 17;
 /// Windows was asked whether we may read the temperature of the processor.
 pub const WM_HEAT: u32 = WM_APP + 18;
+/// The phones at the end of a cable have answered.
+pub const WM_PHONE: u32 = WM_APP + 19;
 /// A key of Alt+Tab. See `winkey::Turn`.
 pub const WM_SWITCH: u32 = WM_APP + 15;
 pub const WM_WINEVENT: u32 = WM_APP + 8;
@@ -523,6 +525,8 @@ pub struct Surface {
     shown: bool,
     /// See `Level::Bare`.
     bare: bool,
+    /// See `Level::Window`.
+    ordinary: bool,
     /// What was drawn first, and that over the backdrop: only while something is drawn on top. See `paint_over`.
     under: Option<(Texture, Backdrop)>,
     /// The glass of an ordinary window, drawn once and copied from then on. See `paint_app`.
@@ -564,6 +568,10 @@ impl Surface {
             access::attach(hwnd, title);
 
             let bare = level == Level::Bare;
+            let ordinary = level == Level::Window;
+            if ordinary {
+                let _ = SetPropW(hwnd, crate::behind::WINDOW, Some(HANDLE(1 as _)));
+            }
             let swap = if bare { swap_chain(gfx, 1, 1)? } else { swap_chain(gfx, w as u32, h as u32)? };
             let compositor = comp.compositor.clone();
             let target = compositor.cast::<ICompositorDesktopInterop>()?.CreateDesktopWindowTarget(hwnd, false)?;
@@ -596,6 +604,7 @@ impl Surface {
                 pieces: None,
                 shown: false,
                 bare,
+                ordinary,
                 under: None,
                 ground: None,
                 stale: true,
@@ -751,6 +760,10 @@ impl Surface {
 
     /// Leaves the window out of screenshots and recordings, and out of our own.
     pub fn exclude_from_capture(&self, on: bool) {
+        // One that people move around and share is always there. See `app/panes.rs`.
+        if self.ordinary {
+            return;
+        }
         let _ = unsafe { SetWindowDisplayAffinity(self.hwnd, if on { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE }) };
     }
 

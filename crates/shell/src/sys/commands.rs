@@ -123,6 +123,8 @@ pub fn system(op: SystemOp) {
         SystemOp::Settings => apps::open("ms-settings:"),
         SystemOp::SoundSettings => apps::open("ms-settings:sound"),
         SystemOp::BluetoothSettings => apps::open("ms-settings:bluetooth"),
+        SystemOp::PhoneLink => apps::open("ms-phone:"),
+        SystemOp::PhoneSettings => apps::open("ms-settings:mobile-devices"),
         SystemOp::PadSettings => drop(std::process::Command::new("control.exe").arg("joy.cpl").spawn()),
         SystemOp::WallpaperSettings => apps::open("ms-settings:personalization-background"),
         SystemOp::LockPicture => super::wallpaper::lock_picture(),

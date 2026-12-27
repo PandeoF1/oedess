@@ -20,6 +20,7 @@ pub mod menus;
 pub mod net;
 pub mod own;
 pub mod pads;
+pub mod phone;
 pub mod pictures;
 pub mod places;
 pub mod player;
