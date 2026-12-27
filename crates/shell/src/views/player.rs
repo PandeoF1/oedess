@@ -313,6 +313,14 @@ pub fn island(ui: &mut Ui, reveal: &mut Reveal, a: Rect, isle: Isle, p: &Playing
         shadow: t.shadow * open,
         opacity: 1.0,
     });
+    let (plain, tall) = isle.plain;
+    if isle.open == Island::Glass && plain > 0.0 {
+        // The picture behind has the wallpaper where the bar is, which hides it.
+        let c = t.bar.tint;
+        let top = Rect { h: r.h.min(tall + 26.0), ..r };
+        ui.d.gradient(top, radius.min(top.h * 0.5), c.alpha(plain), c.alpha(0.0));
+        ui.d.gradient(top, radius.min(top.h * 0.5), c.alpha(plain), c.alpha(0.0));
+    }
     match isle.open {
         Island::Glass => {}
         Island::Cover => ground(ui, r, radius, p),

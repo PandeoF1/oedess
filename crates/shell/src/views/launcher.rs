@@ -107,9 +107,12 @@ pub fn draw(ui: &mut Ui, a: Rect, m: &Model) {
         return;
     }
     if l.page == 0 && home(l) {
-        let mut y = title(ui, grid, grid.y, S::Favorites);
-        cells(ui, l, &l.favorites, Rect { y, ..grid });
-        y += l.favorites.len().div_ceil(COLS) as f32 * CELL.1 + 8.0;
+        let mut y = grid.y;
+        if !l.favorites.is_empty() {
+            y = title(ui, grid, y, S::Favorites);
+            cells(ui, l, &l.favorites, Rect { y, ..grid });
+            y += l.favorites.len().div_ceil(COLS) as f32 * CELL.1 + 8.0;
+        }
         if !l.recent.is_empty() {
             y = title(ui, grid, y, S::Recent);
             cells(ui, l, &l.recent, Rect { y, ..grid });

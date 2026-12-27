@@ -392,11 +392,20 @@ pub struct Isle {
     pub title: bool,
     pub sound: bool,
     pub others: bool,
+    /// How plain the bar is where it opens, and how tall: that is what its top is in front of.
+    pub plain: (f32, f32),
 }
 
 impl Isle {
     pub fn of(c: &oedess_core::config::Bar) -> Self {
-        Self { shut: c.island, open: c.island_open, title: c.island_title, sound: c.island_sound, others: c.island_others }
+        Self {
+            shut: c.island,
+            open: c.island_open,
+            title: c.island_title,
+            sound: c.island_sound,
+            others: c.island_others,
+            plain: (0.0, 0.0),
+        }
     }
 }
 

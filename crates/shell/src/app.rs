@@ -903,6 +903,10 @@ impl App {
         let real = now - self.last_frame;
         self.last_frame = now;
         self.hold_desktops();
+        if let (Some(i), Some(p)) = (&mut self.model.bar.island, &self.popup) {
+            let solid = self.screens.get(p.screen).map_or(0.0, |s| s.bar_solid.target);
+            i.plain = (solid, self.theme.bar_height + self.theme.bar_margin * 0.5);
+        }
         // The diagnostics do not count themselves, or they would never see anything else.
         let probe = self.probe.as_ref().map(|p| p.0.hwnd);
         let drawn = self.surfaces().any(|s| Some(s.hwnd) != probe && s.shown() && (s.dirty || s.moving));

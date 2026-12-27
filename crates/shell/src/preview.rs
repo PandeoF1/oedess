@@ -159,7 +159,10 @@ fn draw(a: &Args) -> Result<()> {
     let mut p = Painter::new(&a.config.font, 1.0)?;
     let mut model = demo(&mut p, a.lang)?;
     model.bar.merged = a.config.bar.merge_titles;
-    model.bar.island = Some(crate::model::Isle::of(&a.config.bar));
+    model.bar.island = Some(crate::model::Isle {
+        plain: (a.topped as u8 as f32, a.config.bar.height.unwrap_or(30.0)),
+        ..crate::model::Isle::of(&a.config.bar)
+    });
     if let Some(ms) = a.swapped {
         let at = std::time::Instant::now() - std::time::Duration::from_millis(ms);
         model.swap = Some(crate::model::Swap { at, from: Some(0), left: "Firefox".into() });

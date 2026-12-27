@@ -255,9 +255,9 @@ impl BarView<'_> {
             }
             let isle = m.bar.island.unwrap_or_default();
             let look = isle.shut;
-            let home = island(ui, r, p, m.pulse, touch, k, isle);
+            let home = island(ui, r, p, m.pulse, touch, k, isle, self.solid);
             if let Some((d, other)) = drop {
-                let there = other_player(ui, d, other, look);
+                let there = other_player(ui, d, other, look, self.solid);
                 let left = m.swap.as_ref().is_some_and(|s| s.left == other.track.source);
                 token(
                     ui,
@@ -382,21 +382,21 @@ fn token(ui: &mut Ui, r: Rect, radius: f32, p: &Playing) {
 }
 
 /// Another player, in a drop of its own: a click exchanges them. Returns the place of its cover.
-fn other_player(ui: &mut Ui, r: Rect, p: &Playing, look: Island) -> Rect {
+fn other_player(ui: &mut Ui, r: Rect, p: &Playing, look: Island, solid: f32) -> Rect {
     let d = r.w.min(r.h - 4.0);
     let (cx, cy) = r.center();
     let disc = Rect::new(cx - d * 0.5, cy - d * 0.5, d, d);
     let nid = id("other-player");
     let label = format!("{}, {}", p.track.title, p.track.artist);
     let touch = ui.button(nid, r, &label, Action::ShowPlayer(p.track.source.clone()));
-    let ink = drop_of(ui, disc, look, p);
+    let ink = drop_of(ui, disc, look, p, solid);
     ui.wash(disc, d * 0.5, touch, ink);
     ui.focus_ring(nid, disc, d * 0.5);
     disc.inset(if p.cover.is_some() { 4.0 } else { 6.0 })
 }
 
 /// The drop itself. Returns the colour of what is written on it.
-fn drop_of(ui: &mut Ui, r: Rect, look: Island, p: &Playing) -> Color {
+fn drop_of(ui: &mut Ui, r: Rect, look: Island, p: &Playing, solid: f32) -> Color {
     let t = ui.t;
     match (look, p.cover) {
         (Island::Glass, _) => {
@@ -409,8 +409,14 @@ fn drop_of(ui: &mut Ui, r: Rect, look: Island, p: &Playing) -> Color {
                 picture: ui.picture,
                 calm: 1.0,
                 shadow: t.shadow * 0.4,
-                opacity: 1.0,
+                opacity: 1.0 - solid.clamp(0.0, 1.0),
             });
+            if solid > 0.0 {
+                // The wallpaper is no longer behind it, but the plain colour of the bar: there is nothing to bend.
+                let k = solid.min(1.0);
+                ui.d.fill(r, r.h * 0.5, t.text.alpha(0.10 * k));
+                ui.d.stroke(r, r.h * 0.5, 1.0, t.text.alpha(0.16 * k));
+            }
             return t.text.alpha(1.0);
         }
         (Island::Cover, Some(id)) => ui.d.ground(id, r, r.h * 0.5, true),
@@ -420,9 +426,9 @@ fn drop_of(ui: &mut Ui, r: Rect, look: Island, p: &Playing) -> Color {
 }
 
 /// What is playing, in the middle of the bar. Returns the place of its cover.
-fn island(ui: &mut Ui, r: Rect, p: &Playing, pulse: Option<[f32; 3]>, touch: Touch, k: f32, isle: Isle) -> Rect {
+fn island(ui: &mut Ui, r: Rect, p: &Playing, pulse: Option<[f32; 3]>, touch: Touch, k: f32, isle: Isle, solid: f32) -> Rect {
     let (r, look) = (r.inset_xy(0.0, 2.0), isle.shut);
-    let ink = drop_of(ui, r, look, p);
+    let ink = drop_of(ui, r, look, p, solid);
     ui.wash(r, r.h * 0.5, touch, ink);
     let ink = ink.alpha(if p.track.playing { 1.0 } else { 0.62 });
     let s = r.h - 8.0;

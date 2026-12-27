@@ -120,7 +120,7 @@ impl Theme {
         let (bezel, refraction, dispersion, frost, tints, rim): (f32, f32, f32, f32, (f32, f32), f32) = match c.style {
             Style::Onde => (30.0, 1.2, 0.20, 0.20, (0.08, 0.14), 1.0),
             Style::Cupertino => (23.0, 1.0, 0.14, 0.42, (0.14, 0.20), 0.90),
-            Style::Ilots => (9.0, 0.35, 0.0, 0.66, (0.50, 0.62), 0.30),
+            Style::Ilots => (18.0, 0.9, 0.08, 0.26, (0.16, 0.22), 0.70),
             Style::Cristal => (32.0, 1.3, 0.22, 0.12, (0.03, 0.08), 1.1),
             Style::Aurore => (32.0, 1.2, 0.26, 0.20, (0.06, 0.13), 1.1),
         };

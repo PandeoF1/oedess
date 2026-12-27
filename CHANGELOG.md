@@ -22,6 +22,8 @@ Lighter panels, music in its own colours, and your work calendar by itself.
 - The glass is clearer and bends more by default: less grey over dark windows, and light gathers in the corners.
 - A window of ours that is moved quickly no longer flashes in the colours of the wallpaper.
 - Widgets show through the glass above them.
+- The launcher no longer has a title for favorites when there are none.
+- The music pill no longer shows the wallpaper when a maximized window makes the bar plain, and the glass of Îlots is clearer.
 - The charge of a mouse is always shown the same way, whatever picture its program uses.
 
 ## 0.2.0 - 2026-12-27
