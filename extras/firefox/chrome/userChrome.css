@@ -1,0 +1,145 @@
+/* Œdess glass for Firefox: the window, its menus and its panels.
+   Nothing applies without the blur of Windows, with a theme from the store, or in high contrast. */
+
+@import url("glass.css");
+
+@media (-moz-windows-mica) and (not (forced-colors)) and (not (prefers-contrast)) {
+  :root:not([lwtheme]) {
+    --toolbox-background-color: transparent !important;
+    --toolbox-background-color-inactive: transparent !important;
+    --toolbox-background-image: none !important;
+    --toolbox-text-color: var(--glass-text) !important;
+    --toolbox-text-color-inactive: var(--glass-text) !important;
+    --toolbar-background-color: transparent !important;
+    --toolbar-text-color: var(--glass-text) !important;
+    --text-color: var(--glass-text) !important;
+    --chrome-content-separator-color: transparent !important;
+    /* Windows already takes the blur away from a window that is not in front. */
+    --inactive-titlebar-opacity: 0.9 !important;
+
+    --toolbarbutton-icon-fill: var(--glass-text) !important;
+    --toolbarbutton-background-color-hover: var(--glass-hover) !important;
+    --toolbarbutton-background-color-active: var(--glass-press) !important;
+    --toolbarbutton-border-radius: var(--glass-radius-inner) !important;
+
+    --tab-border-radius: var(--glass-radius-inner) !important;
+    --tab-background-color: transparent !important;
+    --tab-background-color-hover: var(--glass-hover) !important;
+    --tab-background-color-selected: light-dark(rgb(255 255 255 / 0.62), rgb(255 255 255 / 0.16)) !important;
+    --tab-text-color: var(--glass-text-dim) !important;
+    --tab-text-color-hover: var(--glass-text) !important;
+    --tab-text-color-selected: var(--glass-text) !important;
+    --tab-border-color-selected-leading: transparent !important;
+    --tab-border-color-selected-trailing: transparent !important;
+
+    --toolbar-field-background-color: light-dark(rgb(255 255 255 / 0.5), rgb(0 0 0 / 0.22)) !important;
+    --toolbar-field-background-color-focus: light-dark(rgb(255 255 255 / 0.7), rgb(0 0 0 / 0.32)) !important;
+    --toolbar-field-border-color: transparent !important;
+    --toolbar-field-border-color-focus: var(--glass-accent) !important;
+    --toolbar-field-text-color: var(--glass-text) !important;
+    --toolbar-field-text-color-focus: var(--glass-text) !important;
+    --urlbar-border-radius: var(--glass-radius-inner) !important;
+    --urlbar-box-background-color: var(--glass-hover) !important;
+    --urlbar-box-background-color-hover: var(--glass-press) !important;
+    --urlbarview-background-color-hover: var(--glass-hover) !important;
+    --urlbarview-background-color-selected: var(--glass-press) !important;
+    --urlbarview-text-color-secondary: var(--glass-text-dim) !important;
+    --urlbarview-text-color-action: var(--glass-text-dim) !important;
+    --urlbarview-separator-color: var(--glass-hairline) !important;
+
+    --color-accent-primary: var(--glass-accent) !important;
+    --focus-outline-color: var(--glass-accent) !important;
+    --link-color: var(--glass-accent) !important;
+
+    background-color: var(--glass-tint) !important;
+  }
+
+  /* The bar is an island of its own, as in Œdess. */
+  :root:not([lwtheme]) #nav-bar {
+    margin: 0 var(--glass-gap) var(--glass-gap) !important;
+    border-radius: var(--glass-radius) !important;
+    background-color: var(--glass-card) !important;
+    box-shadow: var(--glass-rim) !important;
+  }
+
+  :root:not([lwtheme]) #PersonalToolbar {
+    margin: 0 var(--glass-gap) 4px !important;
+  }
+
+  :root:not([lwtheme]) .tab-background:is([selected], [multiselected]) {
+    box-shadow: var(--glass-rim) !important;
+  }
+
+  :root:not([lwtheme]) .urlbar:not([popover-open]) > .urlbar-background {
+    box-shadow: 0 0 0 0.5px var(--glass-hairline) !important;
+  }
+
+  /* So is the page. */
+  :root:not([lwtheme], [inDOMFullscreen], [inFullscreen], [mini-window]) #tabbrowser-tabbox {
+    margin: 0 var(--glass-gap) var(--glass-gap) !important;
+  }
+
+  :root:not([lwtheme], [inDOMFullscreen], [inFullscreen], [mini-window]) :is(#tabbrowser-tabpanels, .browserContainer) {
+    border-radius: var(--glass-radius) !important;
+    overflow: clip !important;
+  }
+
+  :root:not([lwtheme]) .browserContainer {
+    border-block-start: none !important;
+  }
+
+  :root:not([lwtheme], [inFullscreen]) #sidebar-box {
+    margin-block-end: var(--glass-gap) !important;
+    margin-inline-start: var(--glass-gap) !important;
+    border: none !important;
+    border-radius: var(--glass-radius) !important;
+    overflow: clip !important;
+  }
+
+  :root:not([lwtheme], [inFullscreen]) #sidebar-box[sidebar-positionend] {
+    margin-inline: 0 var(--glass-gap) !important;
+  }
+
+  /* Suggestions open over the page: Firefox can blur that by itself. */
+  :root:not([lwtheme]) .urlbar[popover-open] {
+    --urlbar-background-color: var(--glass-float) !important;
+    --urlbar-background-color-focus: var(--glass-float) !important;
+  }
+
+  :root:not([lwtheme]) .urlbar[popover-open] > .urlbar-background,
+  :root:not([lwtheme]) .urlbar .urlbarView-background {
+    backdrop-filter: blur(28px) saturate(1.8) !important;
+  }
+
+  /* Menus and panels: Windows draws the blur, the corners and the shadow. */
+  menupopup,
+  panel[type="arrow"] {
+    --panel-background-color: var(--glass-tint) !important;
+    --panel-text-color: var(--glass-text) !important;
+    --panel-separator-color: var(--glass-hairline) !important;
+    --panel-menuitem-border-radius: 6px !important;
+    --menuitem-border-radius: 6px !important;
+    --button-background-color-ghost-hover: var(--glass-hover) !important;
+    --button-background-color-ghost-active: var(--glass-press) !important;
+  }
+
+  panel[type="arrow"] {
+    appearance: auto !important;
+    -moz-default-appearance: menupopup !important;
+    --panel-border-color: transparent !important;
+    --panel-box-shadow: none !important;
+    --panel-box-shadow-margin: 0px !important;
+    --panel-border-radius: 0px !important;
+  }
+
+  /* With browser.tabs.allow_transparent_browser: only the new tab page lets the desktop through. */
+  @media -moz-pref("browser.tabs.allow_transparent_browser") {
+    :root:not([lwtheme]) #tabbrowser-tabbox {
+      --tabpanel-background-color: white !important;
+    }
+
+    :root:not([lwtheme]):has(.tabbrowser-tab[selected][image="chrome://branding/content/icon32.png"]) #tabbrowser-tabbox {
+      --tabpanel-background-color: transparent !important;
+    }
+  }
+}
