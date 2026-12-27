@@ -4,7 +4,7 @@ use oedess_core::style::Theme;
 use oedess_core::text::{Lang, S, bytes, gigabytes, percent};
 
 use super::bar::speaker;
-use super::{MARGIN, Reveal, about, calendar, control, launcher, network, player};
+use super::{MARGIN, Reveal, about, calendar, control, displays, launcher, network, player};
 use crate::gfx::draw::{Align, IconDraw};
 use crate::gfx::glyphs::Glyph;
 use crate::model::{Action, Charge, Model, Pad, PanelKind, Process, SAMPLES, SystemOp};
@@ -41,7 +41,12 @@ pub fn size(kind: PanelKind, m: &Model) -> (f32, f32) {
     let (w, h) = match kind {
         PanelKind::Cpu => {
             let rows = m.stats.cores.len().max(1).div_ceil(CORES_PER_ROW) as f32;
-            (W, hero + GAP + list(TOP) + GAP + HEAD + rows * (CORE_H + 8.0) + 4.0)
+            let heat = match (m.stats.cpu_heat, &m.stats.cpu_reader) {
+                (Some(_), _) => GAP + HEAT,
+                (_, Some(_)) => GAP + ADVICE,
+                _ => 0.0,
+            };
+            (W, hero + heat + GAP + list(TOP) + GAP + HEAD + rows * (CORE_H + 8.0) + 4.0)
         }
         PanelKind::Memory => (W, hero + GAP + list(TOP)),
         PanelKind::Gpu => {
@@ -64,6 +69,7 @@ pub fn size(kind: PanelKind, m: &Model) -> (f32, f32) {
         PanelKind::Battery => network::BATTERY,
         PanelKind::Launcher => launcher::size(m),
         PanelKind::About => about::SIZE,
+        PanelKind::Displays => displays::SIZE,
     };
     (w + 2.0 * MARGIN, h + 2.0 * PAD + 2.0 * MARGIN)
 }
@@ -86,6 +92,7 @@ pub fn draw(ui: &mut Ui, reveal: &mut Reveal, size: (f32, f32), kind: PanelKind,
         PanelKind::Battery => network::battery(ui, area, m),
         PanelKind::Launcher => launcher::draw(ui, area, m),
         PanelKind::About => about::draw(ui, area, m),
+        PanelKind::Displays => displays::draw(ui, area, m),
     }
 }
 
@@ -195,7 +202,23 @@ fn cpu(ui: &mut Ui, a: Rect, m: &Model) {
         value: format!("{:.0}", s.cpu.last() * 100.0),
         unit: if l == Lang::Fr { "% utilisé".into() } else { "% used".into() },
     };
-    let y = hero(ui, a, h, s.cpu.iter());
+    let mut y = hero(ui, a, h, s.cpu.iter());
+    if let Some(h) = s.cpu_heat {
+        y = heat(ui, a, y + GAP, h, s.cpu_heats.iter());
+    } else if let Some((who, path)) = &s.cpu_reader {
+        let title = ui.tr(S::Temperature);
+        let c = card(ui, a, y + GAP, ADVICE, title);
+        let why = ui.tr(S::HeatAdvice);
+        ui.d.text(why, CAPTION, Rect::new(c.x, c.y - 3.0, c.w, 16.0), Align::Left, ui.t.text_dim);
+        let label = format!("{} {who}", ui.tr(S::Launch));
+        let nid = id("reader");
+        let r = Rect::new(c.x - 8.0, c.y + 14.0, c.w + 16.0, LINK);
+        let touch = ui.button(nid, r, &label, Action::Open(path.clone()));
+        ui.wash(r, 9.0, touch, ui.t.text);
+        ui.d.text(&label, BODY_MEDIUM, r.inset_xy(8.0, 0.0), Align::Left, ui.t.text);
+        ui.focus_ring(nid, r, 9.0);
+        y += GAP + ADVICE;
+    }
     let y = processes(ui, a, y + GAP, &s.by_cpu, |p| percent(p.cpu, l));
 
     // One capsule per core. Sixteen of them fit where sixteen labelled rows would need a second screen.
@@ -229,6 +252,7 @@ fn memory(ui: &mut Ui, a: Rect, m: &Model) {
 }
 
 const HEAT: f32 = 84.0;
+const ADVICE: f32 = 76.0;
 const FACT: f32 = 40.0;
 
 /// Name, value, and share of what it could be.
@@ -248,6 +272,19 @@ pub fn degrees(v: f32, l: Lang) -> String {
     if l == Lang::Fr { format!("{v:.0} °C") } else { format!("{v:.0}°C") }
 }
 
+/// Degrees, now and lately. Returns the y coordinate below.
+fn heat(ui: &mut Ui, a: Rect, y: f32, now: f32, before: impl Iterator<Item = f32>) -> f32 {
+    let title = ui.tr(S::Temperature);
+    let c = card(ui, a, y, HEAT, title);
+    let v = degrees(now, ui.lang);
+    ui.d.text(&v, BODY_MEDIUM, Rect::new(c.x, y + 5.0, c.w, 20.0), Align::Right, ui.t.text);
+    ui.label(id("heat"), c, format!("{title} {v}"));
+    let tw = ui.d.measure(&v, BODY_MEDIUM, 100.0);
+    ui.d.glyph(Glyph::Heat, Rect::new(c.right() - tw - 20.0, y + 7.0, 15.0, 15.0), ui.t.text_dim);
+    graph(ui, Rect::new(c.x, c.y + 2.0, c.w, c.h - 6.0), before);
+    y + HEAT
+}
+
 fn gpu(ui: &mut Ui, a: Rect, m: &Model) {
     let (s, l) = (&m.stats, ui.lang);
     let title = ui.tr(S::Graphics);
@@ -259,16 +296,8 @@ fn gpu(ui: &mut Ui, a: Rect, m: &Model) {
         unit: if l == Lang::Fr { "% utilisé".into() } else { "% used".into() },
     };
     let mut y = hero(ui, a, h, s.gpu.iter());
-    if let Some(heat) = s.card.and_then(|c| c.heat) {
-        let title = ui.tr(S::Temperature);
-        let c = card(ui, a, y + GAP, HEAT, title);
-        let v = degrees(heat, l);
-        ui.d.text(&v, BODY_MEDIUM, Rect::new(c.x, y + GAP + 5.0, c.w, 20.0), Align::Right, ui.t.text);
-        ui.label(id("heat"), c, format!("{title} {v}"));
-        let tw = ui.d.measure(&v, BODY_MEDIUM, 100.0);
-        ui.d.glyph(Glyph::Heat, Rect::new(c.right() - tw - 20.0, y + GAP + 7.0, 15.0, 15.0), ui.t.text_dim);
-        graph(ui, Rect::new(c.x, c.y + 2.0, c.w, c.h - 6.0), s.heat.iter());
-        y += GAP + HEAT;
+    if let Some(h) = s.card.and_then(|c| c.heat) {
+        y = heat(ui, a, y + GAP, h, s.heat.iter());
     }
     let all = facts(m, l);
     let r = Rect::new(a.x, y + GAP, a.w, all.len() as f32 * FACT + 16.0);

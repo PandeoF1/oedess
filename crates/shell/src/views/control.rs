@@ -22,7 +22,7 @@ pub fn size(m: &Model) -> (f32, f32) {
             h += GAP + block;
         }
     }
-    (W, h + 8.0 + 2.0 * LINK)
+    (W, h + 8.0 + 3.0 * LINK)
 }
 
 fn playing(m: &Model) -> bool {
@@ -73,6 +73,7 @@ pub fn draw(ui: &mut Ui, a: Rect, m: &Model) {
         media(ui, r, m);
     }
     let row = |i: usize| Rect::new(a.x - 6.0, y + 8.0 + i as f32 * LINK, a.w + 12.0, LINK);
+    link(ui, row(2), S::TurnScreens, Action::Panel(PanelKind::Displays));
     link(ui, row(0), S::Displays, Action::System(SystemOp::Displays));
     link(ui, row(1), S::WindowsQuickSettings, Action::System(SystemOp::QuickSettings));
 }

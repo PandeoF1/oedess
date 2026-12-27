@@ -43,12 +43,13 @@ pub fn size() -> (f32, f32) {
     (WIDTH + 2.0 * MARGIN, HEIGHT + 2.0 * MARGIN)
 }
 
-const TABS: [(Tab, Glyph, S); 6] = [
+const TABS: [(Tab, Glyph, S); 7] = [
     (Tab::Appearance, Glyph::Palette, S::Appearance),
     (Tab::Glass, Glyph::Drop, S::Glass),
     (Tab::Dock, Glyph::DockShape, S::Dock),
     (Tab::Bar, Glyph::BarShape, S::MenuBar),
     (Tab::Widgets, Glyph::Grid, S::WidgetsLabel),
+    (Tab::Plugins, Glyph::Plug, S::Plugins),
     (Tab::General, Glyph::Gear, S::General),
 ];
 
@@ -122,7 +123,8 @@ impl SettingsView {
             Tab::Dock => dock(ui, &mut p, c),
             Tab::Bar => bar(ui, &mut p, c, m),
             Tab::Widgets => widgets(ui, &mut p, c, self.edit.as_ref()),
-            Tab::General => general(ui, &mut p, c, m, self.edit.as_ref()),
+            Tab::Plugins => plugins(ui, &mut p, c, m, self.edit.as_ref()),
+            Tab::General => general(ui, &mut p, c, m),
         }
     }
 }
@@ -564,6 +566,8 @@ fn bar(ui: &mut Ui, p: &mut Page, c: &Config, m: &Model) {
     let hint = ui.tr(S::DragHint);
     let h = ui.d.paragraph(hint, CAPTION, p.a.x + 14.0, p.y - 4.0, p.a.w - 28.0, ui.t.text_dim);
     ui.label(id("drag-hint"), Rect::new(p.a.x, p.y, p.a.w, h), hint.into());
+    p.y += h + 8.0;
+    p.link(ui, S::Notifications, Action::System(SystemOp::Notifications));
 }
 
 const PER_ROW: usize = 9;
@@ -615,16 +619,12 @@ fn piece(k: Module) -> (Glyph, S) {
     }
 }
 
-fn general(ui: &mut Ui, p: &mut Page, c: &Config, m: &Model, edit: Option<&(Written, Field)>) {
-    let g = p.group(ui, 4);
-    let own = c.apps.task_manager;
-    p.switch(ui, g, 3, S::OwnTaskManager, own, Action::Set("apps.task_manager", Setting::Flag(!own)));
-    p.switch(ui, g, 0, S::StartWithWindows, m.autostart, Action::Autostart(!m.autostart));
-    let k = c.launcher.windows_key;
-    p.switch(ui, g, 1, S::WindowsKey, k, Action::Set("launcher.windows_key", Setting::Flag(!k)));
-    let (r, _) = p.row(ui, g, 2, S::Language, 270.0);
-    let o = [("auto", "Auto"), ("fr", "Français"), ("en", "English")].map(|(k, s)| (s, c.language == k, text("language", k)));
-    ui.segmented("language", r.inset_xy(0.0, 8.0), &o, p.thumbs);
+/// What other programs and services bring.
+fn plugins(ui: &mut Ui, p: &mut Page, c: &Config, m: &Model, edit: Option<&(Written, Field)>) {
+    let on = c.plugins.prism;
+    let g = p.group(ui, 1);
+    p.switch(ui, g, 0, S::Prism, on, Action::Set("plugins.prism", Setting::Flag(!on)));
+    p.hint(ui, if m.prism { S::PrismHint } else { S::PrismMissing });
     let g = p.group(ui, 1);
     let writing = edit.filter(|e| e.0 == Written::Agenda).map(|e| &e.1);
     // Whoever reads it over a shoulder could read the calendar: only where it comes from.
@@ -635,6 +635,23 @@ fn general(ui: &mut Ui, p: &mut Page, c: &Config, m: &Model, edit: Option<&(Writ
     if m.agenda.failed {
         p.hint(ui, S::AgendaFailed);
     }
+    p.link(ui, S::OpenAgenda, Action::Open("https://calendar.google.com/calendar/r".into()));
+}
+
+fn general(ui: &mut Ui, p: &mut Page, c: &Config, m: &Model) {
+    let g = p.group(ui, 6);
+    let menu = c.apps.title_menu;
+    p.switch(ui, g, 5, S::TitleMenu, menu, Action::Set("apps.title_menu", Setting::Flag(!menu)));
+    let switcher = c.apps.switcher;
+    p.switch(ui, g, 4, S::OwnSwitcher, switcher, Action::Set("apps.switcher", Setting::Flag(!switcher)));
+    let own = c.apps.task_manager;
+    p.switch(ui, g, 3, S::OwnTaskManager, own, Action::Set("apps.task_manager", Setting::Flag(!own)));
+    p.switch(ui, g, 0, S::StartWithWindows, m.autostart, Action::Autostart(!m.autostart));
+    let k = c.launcher.windows_key;
+    p.switch(ui, g, 1, S::WindowsKey, k, Action::Set("launcher.windows_key", Setting::Flag(!k)));
+    let (r, _) = p.row(ui, g, 2, S::Language, 270.0);
+    let o = [("auto", "Auto"), ("fr", "Français"), ("en", "English")].map(|(k, s)| (s, c.language == k, text("language", k)));
+    ui.segmented("language", r.inset_xy(0.0, 8.0), &o, p.thumbs);
     if let Some(e) = &m.config_error {
         let title = ui.tr(S::ConfigError);
         ui.d.text(title, BODY_MEDIUM, Rect::new(p.a.x + 2.0, p.y, p.a.w, 22.0), Align::Left, Color::hex(0xff6a4d));
@@ -643,5 +660,6 @@ fn general(ui: &mut Ui, p: &mut Page, c: &Config, m: &Model, edit: Option<&(Writ
         p.y += 34.0 + h;
     }
     p.link(ui, S::OpenConfig, Action::OpenConfig);
+    p.link(ui, S::ProbeMenu, Action::OpenProbe);
     p.link(ui, S::Quit, Action::Quit);
 }

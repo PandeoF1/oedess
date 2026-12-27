@@ -2,10 +2,10 @@ use oedess_core::calendar::{Date, WEEKS};
 use oedess_core::geom::Rect;
 use oedess_core::text::S;
 
-use super::panel::{LINK, PAD, link};
+use super::panel::PAD;
 use crate::gfx::draw::Align;
 use crate::gfx::glyphs::Glyph;
-use crate::model::{Action, Model, SystemOp};
+use crate::model::{Action, Model};
 use crate::ui::{BODY, BODY_MEDIUM, CAPTION, CAPTION_BOLD, STRONG, Ui, id};
 
 const CELL: f32 = 38.0;
@@ -29,7 +29,7 @@ fn list_height(m: &Model) -> f32 {
 }
 
 pub fn size(m: &Model) -> (f32, f32) {
-    (PAGE.0 + 2.0 * PAD, 26.0 + PAGE.1 + 6.0 + list_height(m) + if m.agenda.linked { 2.0 } else { 3.0 } * LINK)
+    (PAGE.0 + 2.0 * PAD, 26.0 + PAGE.1 + list_height(m))
 }
 
 /// The page of a day in the calendar of the user, on the web.
@@ -91,19 +91,9 @@ pub fn draw(ui: &mut Ui, a: Rect, m: &Model) {
     ui.d.text(&capital(&c.long), STRONG, r.inset_xy(8.0, 0.0), Align::Left, ui.t.text);
     ui.focus_ring(nid, r, 9.0);
     page(ui, Rect::new(a.x, a.y + 26.0, PAGE.0, PAGE.1), m, true);
-    let mut y = a.y + 26.0 + PAGE.1 + 6.0;
     if m.agenda.linked {
-        events(ui, Rect::new(a.x, y, a.w, list_height(m)), m);
-        y += list_height(m);
+        events(ui, Rect::new(a.x, a.y + 26.0 + PAGE.1 + 4.0, a.w, list_height(m)), m);
     }
-    let r = Rect::new(a.x - 6.0, y, a.w + 12.0, LINK);
-    link(ui, r, S::OpenAgenda, web(c.picked));
-    let mut r = r.translate(0.0, LINK);
-    if !m.agenda.linked {
-        link(ui, r, S::LinkAgenda, Action::EditAgenda);
-        r = r.translate(0.0, LINK);
-    }
-    link(ui, r, S::Notifications, Action::System(SystemOp::Notifications));
 }
 
 /// One month. `turn`: with arrows to leaf through the others.

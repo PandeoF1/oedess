@@ -59,12 +59,15 @@ mod imp {
                              [--theme dark|light] [--icons tile|natural|mono|tinted] [--scale N]
   oedess --help";
 
+    pub fn log_file() -> Option<std::path::PathBuf> {
+        Some(std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("oedess").join("oedess.log"))
+    }
+
     /// Appends to `%LOCALAPPDATA%\\oedess\\oedess.log`. Used for problems only, so the file stays tiny.
     pub fn log(message: &str) {
-        let Some(dir) = std::env::var_os("LOCALAPPDATA") else { return };
-        let dir = std::path::PathBuf::from(dir).join("oedess");
-        let _ = std::fs::create_dir_all(&dir);
-        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("oedess.log")) {
+        let Some(file) = log_file() else { return };
+        let _ = file.parent().map(std::fs::create_dir_all);
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(file) {
             let _ = writeln!(f, "{message}");
         }
     }
@@ -98,6 +101,7 @@ mod imp {
             Some("--restore") => {
                 sys::taskbar::show(0);
                 sys::desktop::show_explorers();
+                sys::displays::give_back();
             }
             // The menu of a file: path, and where on the screen.
             Some("--menu") => {

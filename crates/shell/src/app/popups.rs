@@ -14,6 +14,7 @@ impl App {
                 menu::size(&mut d, entries, self.lang)
             }
             Content::Panel(kind) => panel::size(*kind, &self.model),
+            Content::Switch(list, _) => list.size,
         };
         let (sw, sh) = s.size();
         // Position of the pane; the surface around it is larger by the shadow margin.
@@ -33,6 +34,8 @@ impl App {
                 };
                 (x, y, Reveal::rising())
             }
+            // Whoever changes windows is in a hurry.
+            Anchor::Middle if matches!(content, Content::Switch(..)) => ((sw - w) * 0.5, (sh - h) * 0.5, Reveal::done()),
             Anchor::Middle => ((sw - w) * 0.5, (sh - h) * 0.42, Reveal::rising()),
             Anchor::Same(x, y) => (x, y, Reveal::done()),
         };
@@ -40,6 +43,7 @@ impl App {
         let at = [s.at.rect.left + s.px(x - MARGIN), s.at.rect.top + s.px(y - MARGIN), s.px(size.0), s.px(size.1)];
         let title = match &content {
             Content::Menu { .. } => "Menu",
+            Content::Switch(..) => S::Switcher.get(self.lang),
             Content::Panel(k) => match k {
                 PanelKind::Cpu => S::Processor,
                 PanelKind::Memory => S::Memory,
@@ -53,6 +57,7 @@ impl App {
                 PanelKind::Network => S::Network,
                 PanelKind::Battery => S::Battery,
                 PanelKind::Launcher => S::Launcher,
+                PanelKind::Displays => S::ScreensLabel,
                 PanelKind::About => S::ThisPc,
             }
             .get(self.lang),
@@ -81,6 +86,11 @@ impl App {
     pub(super) fn close_popup(&mut self, refocus: bool) {
         let Some(mut p) = self.popup.take() else { return };
         p.reveal.close();
+        if let Content::Switch(_, thumbs) = &mut p.content {
+            thumbs.clear();
+            self.switching = None;
+            winkey::turned();
+        }
         p.surface.dirty = true;
         p.surface.input = Input::default();
         if matches!(p.source, Action::DeskMenu(_) | Action::Menu(MenuKind::Desk | MenuKind::Card(_))) {
@@ -145,7 +155,15 @@ impl App {
         if open > 0 {
             v.push(Entry::rule());
         }
-        v.push(Entry::new(if open > 0 { S::NewWindow } else { S::OpenTrash }.get(l), "", Action::Launch(key.into())));
+        // A game runs once.
+        if open == 0 || prism::id_of(key).is_none() {
+            v.push(Entry::new(if open > 0 { S::NewWindow } else { S::OpenTrash }.get(l), "", Action::Launch(key.into())));
+        }
+        // The window that is in front, or the only one there is.
+        let mut own = self.wins.iter().filter(|w| w.key == key);
+        if let Some(w) = own.clone().find(|w| w.hwnd == self.front).or_else(|| own.next()) {
+            v.push(Entry::new(S::OnTop.get(l), "", Action::OnTop(w.hwnd)).checked(commands::is_on_top(w.hwnd)));
+        }
         if self.screens.len() > 1 && self.wins.iter().any(|w| w.key == key && w.hwnd == self.front) {
             v.push(Entry::new(S::NextScreen.get(l), "", Action::Window(WindowOp::NextScreen)));
         }
@@ -165,15 +183,15 @@ impl App {
     pub(super) fn anchor(&self, a: &Action) -> Anchor {
         let s = &self.screens[self.at.min(self.screens.len() - 1)];
         let find = |s: &Option<Surface>, f: &dyn Fn(&Node) -> bool| s.as_ref().and_then(|s| s.nodes.iter().find(|n| f(n)).map(|n| n.rect));
-        if matches!(a, Action::Panel(PanelKind::Launcher | PanelKind::About)) {
+        if matches!(a, Action::Panel(PanelKind::Launcher | PanelKind::About | PanelKind::Displays)) {
             return Anchor::Middle;
         }
-        if matches!(a, Action::DeskMenu(_) | Action::Menu(MenuKind::Quick | MenuKind::Desk | MenuKind::Card(_))) {
+        if matches!(a, Action::DeskMenu(_) | Action::Menu(MenuKind::Quick | MenuKind::Desk | MenuKind::Card(_) | MenuKind::Title)) {
             let mut p = POINT::default();
             let _ = unsafe { GetCursorPos(&mut p) };
             let k = s.at.scale;
             let at = Rect::new((p.x - s.at.rect.left) as f32 / k, (p.y - s.at.rect.top) as f32 / k, 0.0, 0.0);
-            if s.widgets.as_ref().is_some_and(|w| w.input.pointer.is_some()) {
+            if matches!(a, Action::Menu(MenuKind::Title)) || s.widgets.as_ref().is_some_and(|w| w.input.pointer.is_some()) {
                 return Anchor::Same(at.x, at.y);
             }
             return match &s.dock {
@@ -212,7 +230,7 @@ impl App {
         l.selected = false;
         self.search();
         // What was installed since last time will slip in when the new list arrives.
-        self.load(vec![Job::Programs]);
+        self.load(vec![Job::Programs(self.cfg.plugins.prism)]);
     }
 
     /// Finds what answers the query, and asks for the pictures of the page on display.
@@ -423,6 +441,11 @@ impl App {
         let (w, h) = ((w * k) as i32, (h * k) as i32);
         let (sw, sh) = s.size_px();
         ([s.at.rect.left + (sw - w) / 2, s.at.rect.top + ((sh - h) as f32 * 0.42) as i32, w, h], k)
+    }
+
+    pub(super) fn read_about(&mut self) {
+        let sizes: Vec<String> = self.screens.iter().map(|s| format!("{} × {}", s.size_px().0, s.size_px().1)).collect();
+        self.model.about = about::read(self.p.gfx.name.clone(), sizes.join(" · "));
     }
 
     pub(super) fn open_tasks(&mut self) -> Result<()> {

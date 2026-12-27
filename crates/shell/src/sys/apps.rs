@@ -16,7 +16,7 @@ use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{BOOL, Interface, PCWSTR, PWSTR, w};
 
-use super::{from_wide, wide};
+use super::{from_wide, prism, wide};
 use crate::model::Program;
 
 const APPS_FOLDER: &str = "shell:AppsFolder\\";
@@ -73,6 +73,11 @@ impl Windows {
 
     pub fn name(&mut self, key: &str) -> String {
         self.names.entry(key.to_owned()).or_insert_with(|| display_name(key)).clone()
+    }
+
+    /// Finds out again: the rules have changed.
+    pub fn forget(&mut self) {
+        self.keys.clear();
     }
 
     pub fn set_name(&mut self, key: &str, name: String) {
@@ -136,8 +141,23 @@ fn app_of(h: HWND) -> Option<String> {
                 return Some(format!("{APPS_FOLDER}{}", from_wide(&buf)));
             }
         }
-        Some(key_of(&newest(&exe).unwrap_or(exe)))
+        let exe = served(&exe).unwrap_or(exe);
+        let key = key_of(&newest(&exe).unwrap_or(exe));
+        if is_host(&key)
+            && let Some(game) = prism::of_process(pid)
+        {
+            return Some(game);
+        }
+        Some(key)
     }
+}
+
+/// The windows of Steam belong to `steamwebhelper.exe`, somewhere below `steam.exe`: the program is the one it helps. Started by
+/// itself, the helper would do nothing.
+fn served(exe: &Path) -> Option<PathBuf> {
+    let stem = exe.file_stem()?.to_str()?.to_lowercase();
+    let name = stem.strip_suffix("webhelper").filter(|n| !n.is_empty())?;
+    exe.ancestors().skip(2).take(4).map(|d| d.join(format!("{name}.exe"))).find(|p| p.is_file())
 }
 
 /// Programs that run other programs: their own name and icon tell nothing about what is on the screen.
@@ -174,6 +194,9 @@ pub fn key_of(p: &Path) -> String {
 }
 
 fn display_name(key: &str) -> String {
+    if let Some(id) = prism::id_of(key) {
+        return prism::title(id);
+    }
     if key.starts_with(APPS_FOLDER) {
         return shell_name(key).unwrap_or_else(|| key[APPS_FOLDER.len()..].to_owned());
     }
@@ -332,6 +355,9 @@ pub struct Pin {
 
 /// Turns a line of `dock.pinned` into something that can be matched with windows and launched.
 pub fn resolve(entry: &str) -> Option<Pin> {
+    if let Some(id) = prism::id_of(entry) {
+        return prism::place(id).map(|_| Pin { key: entry.to_owned(), target: entry.to_owned(), name: Some(prism::title(id)) });
+    }
     if entry.to_ascii_lowercase().starts_with(&APPS_FOLDER.to_ascii_lowercase()) {
         let target = format!("{APPS_FOLDER}{}", &entry[APPS_FOLDER.len()..]);
         // A classic program listed there still shows windows that belong to its executable.
@@ -395,6 +421,9 @@ pub fn import_pins() -> Vec<String> {
 }
 
 pub fn open(target: &str) {
+    if let Some(id) = prism::id_of(target) {
+        return prism::launch(id);
+    }
     unsafe {
         ShellExecuteW(None, w!("open"), &wide(target), None, None, SW_SHOWNORMAL);
     }
@@ -441,6 +470,18 @@ mod tests {
         let exe = std::env::current_exe().unwrap();
         assert_eq!(resolve(&exe.to_string_lossy()).unwrap().key, key_of(&exe_of(std::process::id()).unwrap()));
         assert!(resolve("C:\\nowhere\\nothing.exe").is_none());
+    }
+
+    #[test]
+    fn a_helper_stands_for_the_program_it_helps() {
+        let root = std::env::temp_dir().join(format!("oedess-served-{}", std::process::id()));
+        let deep = root.join("bin").join("cef");
+        std::fs::create_dir_all(&deep).unwrap();
+        std::fs::write(root.join("steam.exe"), b"").unwrap();
+        assert_eq!(served(&deep.join("SteamWebHelper.exe")), Some(root.join("steam.exe")));
+        assert_eq!(served(&deep.join("otherwebhelper.exe")), None);
+        assert_eq!(served(&deep.join("steam.exe")), None);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

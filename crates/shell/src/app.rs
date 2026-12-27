@@ -2,8 +2,11 @@
 
 mod actions;
 mod desk;
+mod displays;
 mod events;
 mod popups;
+mod probe;
+mod switch;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -30,6 +33,9 @@ use windows::Win32::UI::Shell::{ABE_BOTTOM, ABE_LEFT, ABE_RIGHT, ABE_TOP, ABN_FU
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{HSTRING, Result, w};
 
+use self::displays::Displays;
+use self::probe::{Counts, Probe};
+use self::switch::{Switching, Thumb};
 use crate::access::Request;
 use crate::gfx::Backdrop;
 use crate::gfx::icons::IconId;
@@ -45,16 +51,21 @@ use crate::sys::gpu::Gpu;
 use crate::sys::helper::{Answer, Ask, Helper, Topic};
 use crate::sys::pictures::{Done, Job, Loader, Source};
 use crate::sys::player::{Note, Player};
+use crate::sys::title::{self, TitleHook};
 use crate::sys::tray::Tray;
 use crate::sys::weather::{self, Forecast};
 use crate::sys::winkey::{self, PHANTOM, WinKey};
-use crate::sys::{about, agenda, clipboard, commands, config_dir, helper, look, menus, net, pads, pictures, stats, taskbar, wallpaper};
+use crate::sys::{
+    about, agenda, clipboard, commands, config_dir, heat, helper, look, menus, net, pads, pictures, prism, stats, taskbar, wallpaper,
+};
 use crate::ui::{Id, Input, Node, Role, Ui};
 use crate::views::bar::BarView;
 use crate::views::desk::{Layer, Thing};
 use crate::views::dock::{Drag, Landing};
 use crate::views::menu::{self, Entry, Space};
+use crate::views::probe::ProbeView;
 use crate::views::settings::{self, SettingsView, Written};
+use crate::views::switcher::Switcher;
 use crate::views::tasks::{self, TasksView};
 use crate::views::{MARGIN, Reveal, launcher, panel};
 use crate::window::*;
@@ -65,10 +76,16 @@ const HOTKEY_DOCK: usize = 1;
 const HOTKEY_BAR: usize = 2;
 const HOTKEY_LAUNCHER: usize = 3;
 const HOTKEY_WINDOWS: usize = 4;
+/// And 6, with Shift.
+const HOTKEY_SWITCH: usize = 5;
+const HOTKEY_ON_TOP: usize = 7;
+const HOTKEY_LIGHTS: usize = 8;
+const HOTKEY_TITLE: usize = 9;
 
 enum Content {
     Menu { entries: Vec<Entry>, armed: Option<usize> },
     Panel(PanelKind),
+    Switch(Switcher, Vec<Thumb>),
 }
 
 struct Popup {
@@ -160,6 +177,10 @@ pub struct App {
     closing: Vec<Popup>,
     settings: Option<(Surface, SettingsView)>,
     tasks: Option<(Surface, TasksView)>,
+    probe: Option<(Surface, ProbeView)>,
+    probed: Option<Probe>,
+    counts: Counts,
+    displays: Displays,
     gesture: Gesture,
 
     /// The Explorer whose taskbar we keep hidden, and the hook that notices it coming back.
@@ -177,6 +198,7 @@ pub struct App {
     echo: bool,
     loader: Loader,
     winkey: Option<WinKey>,
+    title_hook: Option<TitleHook>,
     /// Java, Python and the like whose window has given its own icon.
     dressed: HashSet<String>,
     audio: Option<Audio>,
@@ -212,6 +234,8 @@ pub struct App {
     beat_at: Instant,
     /// The sound of that player, and when to look for it again.
     voice: Option<Voice>,
+    voice_of: String,
+    switching: Option<Switching>,
     voice_at: Instant,
     /// When to listen to it again, and how loud it has been lately.
     pulse_at: Instant,
@@ -368,6 +392,10 @@ impl App {
             closing: Vec::new(),
             settings: None,
             tasks: None,
+            probe: None,
+            probed: None,
+            counts: Counts::default(),
+            displays: Displays::default(),
             gesture: Gesture::None,
             explorer: Default::default(),
             strips_at: None,
@@ -378,6 +406,7 @@ impl App {
             echo: false,
             loader: Loader::new(ctl, WM_LOADED),
             winkey: None,
+            title_hook: None,
             dressed: HashSet::new(),
             audio: Audio::new(ctl, WM_AUDIO).ok(),
             tray: None,
@@ -399,6 +428,8 @@ impl App {
             player: None,
             beat_at: now,
             voice: None,
+            voice_of: String::new(),
+            switching: None,
             voice_at: now,
             pulse_at: now,
             loud: 0.0,
@@ -447,7 +478,12 @@ impl App {
             let _ = RegisterHotKey(Some(ctl), HOTKEY_DOCK as i32, mods, b'D' as u32);
             let _ = RegisterHotKey(Some(ctl), HOTKEY_BAR as i32, mods, b'B' as u32);
             let _ = RegisterHotKey(Some(ctl), HOTKEY_LAUNCHER as i32, mods, VK_SPACE.0 as u32);
+            let _ = RegisterHotKey(Some(ctl), HOTKEY_ON_TOP as i32, mods, b'T' as u32);
+            let _ = RegisterHotKey(Some(ctl), HOTKEY_TITLE as i32, MOD_NOREPEAT, PHANTOM.0 as u32);
+            let _ = RegisterHotKey(Some(ctl), HOTKEY_LIGHTS as i32, mods, VK_F10.0 as u32);
             let _ = RegisterHotKey(Some(ctl), HOTKEY_WINDOWS as i32, MOD_WIN | MOD_NOREPEAT, PHANTOM.0 as u32);
+            let _ = RegisterHotKey(Some(ctl), HOTKEY_SWITCH as i32, MOD_ALT | MOD_NOREPEAT, PHANTOM.0 as u32);
+            let _ = RegisterHotKey(Some(ctl), HOTKEY_SWITCH as i32 + 1, MOD_ALT | MOD_SHIFT | MOD_NOREPEAT, PHANTOM.0 as u32);
         }
         for r in [
             EVENT_SYSTEM_FOREGROUND..=EVENT_SYSTEM_FOREGROUND,
@@ -459,6 +495,8 @@ impl App {
         }
         me.follow_explorer();
         me.find_screens();
+        prism::enable(me.cfg.plugins.prism);
+        me.model.prism = prism::present();
         me.load_pins();
         me.refresh();
         me.configure(true)?;
@@ -542,6 +580,7 @@ impl App {
             }
             self.sleep();
         }
+        self.light_everything();
         self.restore();
         Ok(())
     }
@@ -567,6 +606,8 @@ impl App {
             self.save_at,
             self.trim_at,
             self.strips_at,
+            self.switching.as_ref().and_then(Switching::next),
+            self.probed.as_ref().map(|p| p.at),
         ]
         .into_iter()
         .chain(self.screens.iter().flat_map(|s| [s.hide_at, s.call_at, s.live_idle]))
@@ -591,6 +632,8 @@ impl App {
     fn timers(&mut self) -> Result<()> {
         let now = Instant::now();
         let due = |t: Option<Instant>| t.is_some_and(|t| t <= now);
+        self.switch_timers(now)?;
+        self.probe_again()?;
         if due(self.files_at) {
             self.files_at = None;
             self.read_files();
@@ -734,6 +777,9 @@ impl App {
         let now = Instant::now();
         let real = now - self.last_frame;
         self.last_frame = now;
+        // The diagnostics do not count themselves, or they would never see anything else.
+        let probe = self.probe.as_ref().map(|p| p.0.hwnd);
+        let drawn = self.surfaces().any(|s| Some(s.hwnd) != probe && s.shown() && (s.dirty || s.moving));
         // After a pause the clock has run without us: the first frame must not jump.
         let dt = if real > Duration::from_millis(100) { 1.0 / 60.0 } else { real.as_secs_f32() } * self.cfg.motion.speed;
         let still = match self.cfg.motion.mode {
@@ -791,7 +837,7 @@ impl App {
                 s.paint(&mut self.p, screen, env(theme, lang, pace, picture), |ui| view.draw(ui, size, room, labels))?;
                 moving |= s.moving;
                 // Only the visible dock may catch the mouse; the rest of the surface is empty space over other windows.
-                s.clip(view.catch_area(size, cfg.dock.visibility, s.moving));
+                s.clip_all(&view.catch_area(size, cfg.dock.visibility, s.moving));
             }
             let covered = s.widgets_covered;
             let view = &s.desk;
@@ -828,6 +874,13 @@ impl App {
             moving |= s.moving;
         }
 
+        if let Some((s, view)) = self.probe.as_mut().filter(|(s, _)| s.dirty || s.moving) {
+            let on = &self.screens[home(&self.screens, &s.screen_rect())];
+            let picture = on.live_picture.as_ref().filter(|_| s.live).or(on.wallpaper.as_deref());
+            s.paint(&mut self.p, on.at.rect, env(theme, lang, pace, picture), |ui| view.draw(ui))?;
+            moving |= s.moving;
+        }
+
         for p in self.popup.iter_mut().chain(&mut self.closing).filter(|p| p.surface.dirty || p.surface.moving) {
             let size = p.surface.size();
             let (reveal, content) = (&mut p.reveal, &p.content);
@@ -836,6 +889,7 @@ impl App {
             p.surface.paint(&mut self.p, on.at.rect, env(theme, lang, pace, picture), |ui| match content {
                 Content::Menu { entries, armed } => menu::draw(ui, reveal, size, entries, *armed),
                 Content::Panel(kind) => panel::draw(ui, reveal, size, *kind, model),
+                Content::Switch(list, _) => list.draw(ui, reveal),
             })?;
             moving |= p.surface.moving;
         }
@@ -847,6 +901,15 @@ impl App {
             self.tasks = None;
             self.model.tasks = Vec::new();
             self.forget_processes();
+        }
+        if self.probe.as_ref().is_some_and(|(_, v)| v.reveal.closed()) {
+            (self.probe, self.probed) = (None, None);
+        }
+        if drawn {
+            let took = now.elapsed().as_secs_f32();
+            self.counts.frames += 1;
+            self.counts.busy += took;
+            self.counts.worst = self.counts.worst.max(took);
         }
 
         if moving {
@@ -899,7 +962,7 @@ impl App {
         if let Some(p) = self.popup.as_ref().filter(|p| is(&p.surface)) {
             return Some(p.screen);
         }
-        let windows = self.settings.iter().map(|s| &s.0).chain(self.tasks.iter().map(|t| &t.0));
+        let windows = self.settings.iter().map(|s| &s.0).chain(self.tasks.iter().map(|t| &t.0)).chain(self.probe.iter().map(|t| &t.0));
         if let Some(s) = windows.into_iter().find(|s| is(s)) {
             return Some(home(&self.screens, &s.screen_rect()));
         }
@@ -1048,8 +1111,9 @@ impl App {
         let wanted = b.enabled && (media(&b.left) || media(&b.center) || media(&b.right)) || self.widget(Widget::Media);
         if wanted != self.player.is_some() {
             self.player = wanted.then(|| Player::start(self.ctl, WM_PLAYER));
-            if !wanted && let Some(id) = self.model.playing.take().and_then(|p| p.cover) {
-                self.p.icons.remove(id);
+            if !wanted {
+                let gone = self.model.playing.take().into_iter().chain(self.model.others.drain(..));
+                gone.filter_map(|p| p.cover).for_each(|id| self.p.icons.remove(id));
             }
         }
         let address = self.cfg.calendar.address.trim();
@@ -1082,10 +1146,13 @@ impl App {
 
         let (tap, shots) = (self.cfg.launcher.windows_key, self.may_live() && self.cfg.glass.screenshots);
         self.model.motionless = !self.sys.animations;
-        winkey::listen(self.ctl, tap, shots);
-        if (tap || shots) != self.winkey.is_some() {
-            self.winkey = if tap || shots { WinKey::start() } else { None };
+        let switch = self.cfg.apps.switcher;
+        winkey::listen(self.ctl, tap, shots, switch);
+        if (tap || shots || switch) != self.winkey.is_some() {
+            self.winkey = if tap || shots || switch { WinKey::start() } else { None };
         }
+
+        self.watch_titles();
 
         // Notification icons
         let wanted = self.cfg.bar.enabled
@@ -1131,6 +1198,7 @@ impl App {
             .flat_map(Screen::fixtures)
             .chain(self.settings.iter_mut().map(|s| &mut s.0))
             .chain(self.tasks.iter_mut().map(|t| &mut t.0))
+            .chain(self.probe.iter_mut().map(|t| &mut t.0))
             .chain(self.popup.iter_mut().chain(&mut self.closing).map(|p| &mut p.surface))
     }
 
@@ -1167,6 +1235,11 @@ impl App {
         if old.dock.pinned != self.cfg.dock.pinned {
             self.load_pins();
         }
+        if old.plugins != self.cfg.plugins {
+            prism::enable(self.cfg.plugins.prism);
+            self.windows.forget();
+        }
+        self.model.disable = self.cfg.displays.disable;
         self.clock_at = Instant::now();
         self.refresh();
         if let Err(e) = self.configure(false) {
@@ -1392,6 +1465,11 @@ impl App {
             self.voice = None;
             return;
         };
+        // Measured against the music that was playing before, a quiet video would seem to make no sound at all.
+        if self.voice_of != p.track.source {
+            self.voice_of.clone_from(&p.track.source);
+            (self.loud, self.model.pulse) = (0.0, None);
+        }
         self.voice = self.audio.as_ref().and_then(|a| a.voice(&p.track.source));
         p.volume = self.voice.as_ref().and_then(Voice::volume);
     }
@@ -1413,7 +1491,7 @@ impl App {
         if peak == 0.0 && now >= self.voice_at {
             self.find_voice();
         }
-        self.loud = peak.max(self.loud * 0.996).max(0.01);
+        self.loud = peak.max(self.loud * 0.992).max(0.01);
         let [a, b, _] = self.model.pulse.unwrap_or_default();
         // Up at once, down gently.
         let new = [(peak / self.loud).powf(2.2).max(a * 0.72), a, b];
@@ -1443,30 +1521,32 @@ impl App {
     fn track_came(&mut self) -> Result<()> {
         let news: Vec<_> = self.player.iter().flat_map(|p| p.news.try_iter()).collect();
         for n in news {
-            let old = self.model.playing.take();
-            let kept = old.and_then(|p| p.cover);
-            let (track, cover) = match n {
-                Some((t, cover)) => (Some(t), cover),
-                None => (None, Some(None)),
-            };
-            let cover = match cover {
-                None => kept,
-                Some(px) => {
-                    if let Some(id) = kept {
-                        self.p.icons.remove(id);
+            let mut old: Vec<Playing> = self.model.playing.take().into_iter().chain(self.model.others.drain(..)).collect();
+            for (track, cover) in n {
+                let before = old.iter_mut().find(|p| p.track.source == track.source);
+                let (kept, mut tone) = before.map_or((None, None), |p| (p.cover.take(), p.tone));
+                let cover = match cover {
+                    None => kept,
+                    Some(px) => {
+                        if let Some(id) = kept {
+                            self.p.icons.remove(id);
+                        }
+                        tone = px.as_ref().and_then(|px| oedess_core::icon::tone(px));
+                        px.and_then(|px| self.p.icons.insert(&self.p.gfx, &px).ok())
                     }
-                    px.and_then(|px| self.p.icons.insert(&self.p.gfx, &px).ok())
-                }
-            };
-            self.model.playing = track.map(|track| Playing { track, cover, since: Instant::now(), volume: None });
+                };
+                self.model.others.push(Playing { track, cover, tone, since: Instant::now(), volume: None });
+            }
+            old.into_iter().filter_map(|p| p.cover).for_each(|id| self.p.icons.remove(id));
+            if !self.model.others.is_empty() {
+                self.model.playing = Some(self.model.others.remove(0));
+            }
         }
         self.find_voice();
         self.redraw_bar();
         self.screens.iter_mut().for_each(Screen::redraw_widgets);
-        if self.panel() == Some(PanelKind::Media) {
-            self.redraw_popup();
-        }
-        Ok(())
+        // Players come and go: the list of the others with them.
+        if self.panel() == Some(PanelKind::Media) { self.fit_popup() } else { Ok(()) }
     }
 
     /// Reads the list of windows again and derives the dock and the menu bar from it.
@@ -1558,13 +1638,27 @@ impl App {
         };
         let input = look::input_language(self.front);
         let menus = if self.cfg.bar.app_menus && front.is_some() { menus::titles(self.front) } else { Vec::new() };
+        let on_top = front.is_some() && commands::is_on_top(self.front);
+        if self.model.bar.on_top != on_top {
+            self.model.bar.on_top = on_top;
+            self.redraw_bar();
+        }
         let b = &mut self.model.bar;
         if (&b.app, b.has_window, &b.input, &b.menus) != (&app, front.is_some(), &input, &menus) {
             (b.app, b.has_window, b.input, b.menus) = (app, front.is_some(), input, menus);
             self.redraw_bar();
         }
         self.make_way(HWND(fg as _), ours);
+        self.watch_titles();
         self.covered();
+    }
+
+    /// Not while a game or a film fills the screen in use: it would be asked about every movement for nothing.
+    fn watch_titles(&mut self) {
+        let wanted = self.cfg.apps.title_menu && !self.screens.get(self.here()).is_some_and(|s| s.fullscreen);
+        if wanted != self.title_hook.is_some() {
+            self.title_hook = if wanted { TitleHook::start() } else { None };
+        }
     }
 
     fn sync_dock(&mut self) {
@@ -1658,6 +1752,9 @@ impl App {
         let v = self.cfg.dock.visibility;
         let Some(s) = self.screens.get_mut(i) else { return };
         s.hide_at = None;
+        if s.dark {
+            return;
+        }
         if s.fullscreen && !s.called {
             s.called = true;
             s.dock_view.shown.jump(0.0);
@@ -1730,7 +1827,7 @@ impl App {
         let blur = !self.saver && !self.p.gfx.software;
         let up = self.wins.iter().map(|w| HWND(w.hwnd as _)).filter(|h| !unsafe { IsIconic(*h) }.as_bool());
         let rects: Vec<RECT> = if blur || self.cfg.widgets.enabled { up.map(visible_rect).collect() } else { Vec::new() };
-        let windows = self.settings.iter().map(|s| &s.0).chain(self.tasks.iter().map(|t| &t.0));
+        let windows = self.settings.iter().map(|s| &s.0).chain(self.tasks.iter().map(|t| &t.0)).chain(self.probe.iter().map(|t| &t.0));
         let windows: Vec<_> = windows.map(|s| (s.hwnd, shrink(s.screen_rect(), MARGIN * s.scale))).collect();
         let may_live = self.may_live();
         // While a screenshot is taken the picture stands still, and new glass makes do with the blur of the system.
@@ -1774,7 +1871,12 @@ impl App {
             }
             areas.push(mine);
         }
-        let windows = self.settings.iter_mut().map(|s| &mut s.0).chain(self.tasks.iter_mut().map(|t| &mut t.0));
+        let windows = self
+            .settings
+            .iter_mut()
+            .map(|s| &mut s.0)
+            .chain(self.tasks.iter_mut().map(|t| &mut t.0))
+            .chain(self.probe.iter_mut().map(|t| &mut t.0));
         for s in windows.chain(self.popup.iter_mut().chain(&mut self.closing).map(|p| &mut p.surface)) {
             let on = home(&self.screens, &s.screen_rect());
             // As far as the blur reaches: beyond, an old picture would show through.
@@ -1907,6 +2009,11 @@ impl App {
         s.cores = cores;
         s.mem.push(used as f32 / total as f32);
         (s.mem_used, s.mem_total) = (used, total);
+        s.cpu_heat = heat::processor().map(|h| h.0);
+        s.cpu_heats.push(s.cpu_heat.unwrap_or(0.0) / 100.0);
+        if detail && s.cpu_heat.is_none() && s.cpu_reader.is_none() {
+            s.cpu_reader = heat::installed();
+        }
         s.card = self.gpu.as_mut().map(Gpu::sample);
         if let Some(c) = s.card {
             s.gpu.push(c.load);
@@ -2073,6 +2180,9 @@ impl App {
                 if t.tip != i.tip {
                     t.tip.clone_from(&i.tip);
                 }
+                let level = oedess_core::icon::percentage(&t.tip).filter(|_| i.battery);
+                changed |= t.level != level;
+                t.level = level;
                 // Those of Windows are about things the bar already shows, or that need no looking after.
                 t.fine = i.fine;
                 t.shown = apps.get(&t.program).copied().unwrap_or(!i.system);

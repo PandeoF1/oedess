@@ -59,7 +59,12 @@ impl TasksView {
         let heat = s.card.and_then(|c| c.heat).map_or(String::new(), |h| degrees(h, l));
         let used = format!("{} / {}", bytes(s.mem_used, l), bytes(s.mem_total, l));
         let tiles = [
-            (Glyph::Processor, S::Processor, &s.cpu, s.cpu_name.clone()),
+            (
+                Glyph::Processor,
+                S::Processor,
+                &s.cpu,
+                s.cpu_heat.map_or(s.cpu_name.clone(), |h| format!("{}  ·  {}", s.cpu_name, degrees(h, l))),
+            ),
             (Glyph::Memory, S::Memory, &s.mem, used),
             (Glyph::Graphics, S::Graphics, &s.gpu, heat),
         ];

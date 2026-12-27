@@ -118,6 +118,8 @@ pub struct Screen {
 
     /// An application fills this monitor: stay out of its way.
     pub fullscreen: bool,
+    /// Turned off by the user, under a black window.
+    pub dark: bool,
     /// A window takes the place of the dock.
     pub crowded: bool,
     /// Shown over a full-screen application, because the user asked.
@@ -149,6 +151,7 @@ impl Screen {
             live_idle: None,
             live_failed: false,
             fullscreen: false,
+            dark: false,
             crowded: false,
             called: false,
             hide_at: None,
@@ -249,7 +252,7 @@ impl Screen {
     }
 
     pub fn show_fixtures(&mut self) {
-        let hide = self.fullscreen && !self.called;
+        let hide = self.dark || self.fullscreen && !self.called;
         for s in self.bar.iter_mut().chain(&mut self.dock) {
             match (hide, s.shown()) {
                 (true, true) => {

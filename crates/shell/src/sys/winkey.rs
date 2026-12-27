@@ -1,4 +1,4 @@
-//! The Windows key, pressed and released alone; and the keys that take a screenshot.
+//! The Windows key, pressed and released alone; the keys that take a screenshot; and Alt+Tab.
 //!
 //! Combinations such as Win+E stay what they are. The hook has a thread of its own: Windows waits for its answer at every key
 //! press, and a frame being drawn must never delay what the user types.
@@ -11,11 +11,13 @@ use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-use crate::window::{WM_LAYOUT, WM_SHOT};
+use crate::window::{WM_LAYOUT, WM_SHOT, WM_SWITCH};
 
 /// A key that exists on no keyboard. Win+this is registered as the shortcut of the launcher: Windows sees a combination, keeps
 /// the Start menu closed and lets us take the focus, as for any shortcut.
 pub const PHANTOM: VIRTUAL_KEY = VIRTUAL_KEY(0xE8);
+/// Another one, that nobody listens to: an Alt with nothing between its press and its release opens menus.
+const MASK: VIRTUAL_KEY = VIRTUAL_KEY(0x97);
 /// Marks our own key strokes.
 const OURS: usize = 0x6f65_6465;
 
@@ -29,9 +31,46 @@ static STATE: AtomicU32 = AtomicU32::new(UP);
 static TAP: AtomicBool = AtomicBool::new(false);
 static SHOTS: AtomicBool = AtomicBool::new(false);
 static OWNER: AtomicIsize = AtomicIsize::new(0);
+/// Alt+Tab is ours, and is going on.
+static SWITCH: AtomicBool = AtomicBool::new(false);
+static TURNING: AtomicBool = AtomicBool::new(false);
+/// When the oldest unanswered `WM_SWITCH` was sent, 0 when there is none.
+static ASKED: AtomicU32 = AtomicU32::new(0);
 
-/// What to listen to: the lone Windows key, and screenshots, which `owner` hears about as `WM_SHOT`.
-pub fn listen(owner: HWND, tap: bool, shots: bool) {
+/// What a key does while windows are being switched. Sent as `WM_SWITCH`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(usize)]
+pub enum Turn {
+    Next,
+    Previous,
+    Left,
+    Right,
+    Up,
+    Down,
+    Cancel,
+    Done,
+}
+
+impl Turn {
+    pub fn from(n: usize) -> Option<Self> {
+        use Turn::*;
+        [Next, Previous, Left, Right, Up, Down, Cancel, Done].get(n).copied()
+    }
+}
+
+/// The application has seen the request: it is awake.
+pub fn heard() {
+    ASKED.store(0, Relaxed);
+}
+
+/// The list has gone for another reason than the keyboard.
+pub fn turned() {
+    TURNING.store(false, Relaxed);
+}
+
+/// What to listen to: the lone Windows key, screenshots, which `owner` hears about as `WM_SHOT`, and Alt+Tab.
+pub fn listen(owner: HWND, tap: bool, shots: bool, switch: bool) {
+    SWITCH.store(switch, Relaxed);
     OWNER.store(owner.0 as isize, Relaxed);
     TAP.store(tap, Relaxed);
     SHOTS.store(shots, Relaxed);
@@ -75,6 +114,58 @@ fn next(state: u32, key: VIRTUAL_KEY, down: bool, modifiers: bool) -> (u32, bool
     }
 }
 
+/// What a key stroke means for Alt+Tab: `None` when it is not part of it, `Some(None)` when it only has to disappear.
+/// `held`: Alt, Control, Shift, Windows.
+fn turn(on: bool, key: VIRTUAL_KEY, down: bool, [alt, ctrl, shift, win]: [bool; 4]) -> Option<Option<Turn>> {
+    let tab = if shift { Turn::Previous } else { Turn::Next };
+    match (on, key, down) {
+        (false, VK_TAB, true) => (alt && !ctrl && !win).then_some(Some(tab)),
+        (false, ..) => None,
+        (_, VK_TAB, true) => Some(Some(tab)),
+        (_, VK_TAB, false) => Some(None),
+        (_, VK_LEFT, true) => Some(Some(Turn::Left)),
+        (_, VK_RIGHT, true) => Some(Some(Turn::Right)),
+        (_, VK_UP, true) => Some(Some(Turn::Up)),
+        (_, VK_DOWN, true) => Some(Some(Turn::Down)),
+        (_, VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN, false) => Some(None),
+        (_, VK_ESCAPE, true) => Some(Some(Turn::Cancel)),
+        (_, VK_LMENU | VK_RMENU | VK_MENU, false) => Some(Some(Turn::Done)),
+        _ => None,
+    }
+}
+
+/// Returns whether the key stroke is to disappear.
+unsafe fn switching(key: VIRTUAL_KEY, down: bool, now: u32, held: impl Fn(VIRTUAL_KEY) -> bool) -> bool {
+    let on = TURNING.load(Relaxed);
+    if !on && (key != VK_TAB || !down) {
+        return false;
+    }
+    let mods = [held(VK_MENU), held(VK_CONTROL), held(VK_SHIFT), held(VK_LWIN) || held(VK_RWIN)];
+    let Some(t) = turn(on, key, down, mods) else { return false };
+    let asked = ASKED.load(Relaxed);
+    if asked != 0 && now.wrapping_sub(asked) > 1500 {
+        // Nobody answers. Windows has a list of its own.
+        TURNING.store(false, Relaxed);
+        return false;
+    }
+    let Some(t) = t else { return true };
+    if asked == 0 {
+        ASKED.store(now.max(1), Relaxed);
+    }
+    TURNING.store(!matches!(t, Turn::Cancel | Turn::Done), Relaxed);
+    let _ = unsafe { PostMessageW(Some(HWND(OWNER.load(Relaxed) as _)), WM_SWITCH, WPARAM(t as usize), LPARAM(0)) };
+    match t {
+        // Alt+phantom is a shortcut of ours: with it comes the right to change the window in front.
+        Turn::Done => send(&[(PHANTOM, false), (PHANTOM, true), (key, true)]),
+        _ => {
+            if !on {
+                send(&[(MASK, false), (MASK, true)]);
+            }
+            true
+        }
+    }
+}
+
 unsafe extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     unsafe {
         if code == HC_ACTION as i32 {
@@ -85,6 +176,9 @@ unsafe extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 let modifiers = || held(VK_CONTROL) || held(VK_SHIFT) || held(VK_MENU);
                 let key = VIRTUAL_KEY(k.vkCode as u16);
                 let win = || held(VK_LWIN) || held(VK_RWIN);
+                if SWITCH.load(Relaxed) && switching(key, down, k.time, held) {
+                    return LRESULT(1);
+                }
                 if down && SHOTS.load(Relaxed) && (key == VK_SNAPSHOT || key == VK_S && held(VK_SHIFT) && win()) {
                     let _ = PostMessageW(Some(HWND(OWNER.load(Relaxed) as _)), WM_SHOT, WPARAM(0), LPARAM(0));
                 }
@@ -109,15 +203,25 @@ unsafe extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
 }
 
 fn press(win: VIRTUAL_KEY) -> bool {
-    let key = |k: VIRTUAL_KEY, up: bool| {
-        let extended = if k == win { KEYEVENTF_EXTENDEDKEY } else { KEYBD_EVENT_FLAGS(0) };
+    send(&[(PHANTOM, false), (PHANTOM, true), (win, true)])
+}
+
+/// The phantom key alone: a shortcut of ours that no hand can type.
+pub fn knock() {
+    send(&[(PHANTOM, false), (PHANTOM, true)]);
+}
+
+/// Types these keys: which one, and whether it goes up.
+fn send(keys: &[(VIRTUAL_KEY, bool)]) -> bool {
+    let key = |&(k, up): &(VIRTUAL_KEY, bool)| {
+        let extended = if matches!(k, VK_LWIN | VK_RWIN | VK_RMENU) { KEYEVENTF_EXTENDEDKEY } else { KEYBD_EVENT_FLAGS(0) };
         let dw_flags = if up { KEYEVENTF_KEYUP | extended } else { extended };
         INPUT {
             r#type: INPUT_KEYBOARD,
             Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: k, dwFlags: dw_flags, dwExtraInfo: OURS, ..Default::default() } },
         }
     };
-    let all = [key(PHANTOM, false), key(PHANTOM, true), key(win, true)];
+    let all: Vec<INPUT> = keys.iter().map(key).collect();
     unsafe { SendInput(&all, size_of::<INPUT>() as i32) == all.len() as u32 }
 }
 
@@ -135,6 +239,23 @@ mod tests {
         }
         assert_eq!(state, UP);
         n
+    }
+
+    #[test]
+    fn alt_tab_starts_with_alt_and_ends_with_it() {
+        let alt = [true, false, false, false];
+        assert_eq!(turn(false, VK_TAB, true, alt), Some(Some(Turn::Next)));
+        assert_eq!(turn(false, VK_TAB, true, [true, false, true, false]), Some(Some(Turn::Previous)));
+        // Tab alone, Ctrl+Alt+Tab, Win+Tab, and Alt let go while nothing is going on.
+        for held in [[false; 4], [true, true, false, false], [false, false, false, true]] {
+            assert_eq!(turn(false, VK_TAB, true, held), None);
+        }
+        assert_eq!(turn(false, VK_LMENU, false, alt), None);
+        assert_eq!(turn(true, VK_TAB, false, alt), Some(None));
+        assert_eq!(turn(true, VK_ESCAPE, true, alt), Some(Some(Turn::Cancel)));
+        assert_eq!(turn(true, VK_LMENU, false, alt), Some(Some(Turn::Done)));
+        assert_eq!(turn(true, VK_A, true, alt), None);
+        assert!((0..8).all(|n| Turn::from(n).unwrap() as usize == n) && Turn::from(8).is_none());
     }
 
     #[test]

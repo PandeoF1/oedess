@@ -33,6 +33,8 @@ pub struct Entry {
 pub struct Space {
     pub wide: bool,
     pub screens: usize,
+    /// The window already stays above the others.
+    pub on_top: bool,
 }
 
 impl Entry {
@@ -99,6 +101,8 @@ pub fn entries(kind: MenuKind, l: Lang, space: Space) -> Vec<Entry> {
             Entry::new(S::SettingsMenu.get(l), "", Action::OpenSettings),
             sys(S::WindowsSettings, SystemOp::Settings),
             sys(S::TaskManager, SystemOp::TaskManager),
+            Entry::new(S::TurnScreens.get(l), "Ctrl Alt F10", Action::Panel(PanelKind::Displays)),
+            Entry::new(S::ProbeMenu.get(l), "", Action::OpenProbe),
             Entry::rule(),
             sys(S::Lock, SystemOp::Lock),
             sys(S::Sleep, SystemOp::Sleep),
@@ -142,7 +146,9 @@ pub fn entries(kind: MenuKind, l: Lang, space: Space) -> Vec<Entry> {
             Entry::rule(),
             keys(S::FullScreen, "F11", &[F11]),
         ],
-        MenuKind::Window => {
+        MenuKind::Window | MenuKind::Title => {
+            let title = kind == MenuKind::Title;
+            let on_top = Entry { hint: "Ctrl Alt T".into(), ..win(S::OnTop, WindowOp::OnTop).checked(space.on_top) };
             let tile = |s, t| win(s, WindowOp::Tile(t));
             let mut v = vec![
                 win(S::Minimize, WindowOp::Minimize),
@@ -162,13 +168,13 @@ pub fn entries(kind: MenuKind, l: Lang, space: Space) -> Vec<Entry> {
             if space.screens > 1 {
                 v.extend([Entry::rule(), win(S::NextScreen, WindowOp::NextScreen)]);
             }
-            v.extend([
-                Entry::rule(),
-                win(S::OnTop, WindowOp::OnTop),
-                win(S::ShowDesktop, WindowOp::ShowDesktop),
-                Entry::rule(),
-                win(S::CloseWindow, WindowOp::Close),
-            ]);
+            if title {
+                // What one came for.
+                v.splice(0..0, [on_top, Entry::rule()]);
+            } else {
+                v.extend([Entry::rule(), on_top, win(S::ShowDesktop, WindowOp::ShowDesktop)]);
+            }
+            v.extend([Entry::rule(), win(S::CloseWindow, WindowOp::Close)]);
             v
         }
         // Their entries come from Windows, or from the application itself.

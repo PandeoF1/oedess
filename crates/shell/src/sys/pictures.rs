@@ -17,9 +17,9 @@ use windows::Win32::UI::Shell::{IShellItemImageFactory, SHCreateItemFromParsingN
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{Error, HRESULT, PCWSTR, Result};
 
-use oedess_core::search;
+use oedess_core::icon;
 
-use super::{apps, wide};
+use super::{apps, prism, wide};
 use crate::gfx::icons::SIDE;
 use crate::gfx::image::{self, Fit, Image};
 use crate::model::Program;
@@ -35,8 +35,8 @@ pub enum Job {
         source: Source,
         screens: Vec<isize>,
     },
-    /// The list of installed programs.
-    Programs,
+    /// The list of installed programs, with or without the instances of Prism Launcher.
+    Programs(bool),
     /// Icon of an entry of the launcher.
     ProgramIcon(String),
 }
@@ -194,7 +194,7 @@ fn listen(mut child: Child, pending: &Pending, send: &impl Fn(Done) -> bool) {
             pending.lock().unwrap().retain(|j| match (&d, j) {
                 (Done::Icon { key, .. } | Done::Missing { key, .. }, Job::Icon { key: k, .. }) => key != k,
                 (Done::ProgramIcon { target, .. } | Done::Missing { key: target, .. }, Job::ProgramIcon(t)) => target != t,
-                (Done::Programs(_), Job::Programs) => false,
+                (Done::Programs(_), Job::Programs(_)) => false,
                 _ => true,
             });
             if !send(d) {
@@ -216,7 +216,12 @@ fn perform(j: Job) -> Option<Done> {
             let image = s.path.and_then(|p| image::load(&p, s.screen, s.size, s.fit, s.background).ok());
             Some(Done::Wallpaper { image: image.unwrap_or_else(|| plain(s.size, s.background)), screens })
         }
-        Job::Programs => Some(Done::Programs(super::apps::installed())),
+        Job::Programs(games) => {
+            let mut all = apps::installed();
+            // After the others: they are looked for by name, not leafed through.
+            all.extend(if games { prism::programs() } else { vec![] });
+            Some(Done::Programs(all))
+        }
         Job::ProgramIcon(target) => Some(found(icon(&target), target, |target, px| Done::ProgramIcon { target, px })),
     }
 }
@@ -330,7 +335,7 @@ fn line(j: &Job) -> String {
     match j {
         Job::Icon { key, target } => format!("icon\t{key}\t{target}\n"),
         Job::ProgramIcon(target) => format!("program\t{target}\n"),
-        Job::Programs => "programs\n".into(),
+        Job::Programs(games) => format!("programs\t{games}\n"),
         Job::Wallpaper { .. } => String::new(),
     }
 }
@@ -340,7 +345,7 @@ fn job(line: &str) -> Option<Job> {
     match (p.next()?, p.next(), p.next()) {
         ("icon", Some(k), Some(t)) => Some(Job::Icon { key: k.into(), target: t.into() }),
         ("program", Some(t), None) => Some(Job::ProgramIcon(t.into())),
-        ("programs", None, None) => Some(Job::Programs),
+        ("programs", Some(games), None) => Some(Job::Programs(games == "true")),
         _ => None,
     }
 }
@@ -352,7 +357,7 @@ fn send(out: &mut impl Write, d: &Done) -> std::io::Result<()> {
         Done::Icon { key, px } => (b'i', key.as_str(), px.as_slice()),
         Done::ProgramIcon { target, px } => (b'p', target.as_str(), px.as_slice()),
         Done::Programs(all) => {
-            list = all.iter().map(|p| format!("{}\t{}\n", p.name, p.target)).collect();
+            list = all.iter().map(|p| format!("{}\t{}\t{}\n", p.name, p.target, p.folded)).collect();
             (b'l', "", list.as_bytes())
         }
         Done::Missing { key, why } => (b'x', key.as_str(), why.as_bytes()),
@@ -385,8 +390,8 @@ fn receive(from: &mut impl Read) -> Option<Done> {
         b'x' => Some(Done::Missing { key: name, why: String::from_utf8_lossy(&data).into_owned() }),
         b'l' => {
             let program = |l: &str| {
-                let (name, target) = l.split_once('\t')?;
-                Some(Program { folded: search::fold(name), name: name.into(), target: target.into() })
+                let mut p = l.split('\t').map(str::to_owned);
+                Some(Program { name: p.next()?, target: p.next()?, folded: p.next()? })
             };
             Some(Done::Programs(String::from_utf8(data).ok()?.lines().filter_map(program).collect()))
         }
@@ -400,6 +405,9 @@ fn plain((w, h): (u32, u32), [r, g, b]: [u8; 3]) -> Image {
 
 /// The best picture Windows has for a file, a shortcut or a packaged application.
 fn icon(target: &str) -> Result<Vec<u8>> {
+    if let Some(id) = prism::id_of(target) {
+        return prism::icon(id).ok_or_else(|| Error::from(E_FAIL));
+    }
     match from_shell(target) {
         // Now and then the shell answers with the picture of any program at all, although this one has its own.
         Ok(px) if apps::faceless(target) => Ok(apps::icon_places(target).iter().find_map(|(file, i)| from_file(file, *i)).unwrap_or(px)),
@@ -518,23 +526,11 @@ pub fn from_origin(icon: HICON) -> Option<Vec<u8>> {
     }
 }
 
-/// The large picture of a program, if `px` is the same one drawn small: notification icons often are, and come with too few
-/// pixels to be pretty.
+/// `px` again from the large picture of its program, when it is the same one drawn small, or the symbol on it in white:
+/// notification icons often are, and come with too few pixels to be pretty.
 pub fn finer(px: &[u8], exe: &str) -> Option<Vec<u8>> {
-    const N: usize = 16;
-    let small = |px: &[u8]| -> Vec<f32> {
-        let k = SIDE / N;
-        let mut out = vec![0.0; N * N * 4];
-        for (i, p) in px.chunks_exact(4).enumerate() {
-            let at = (i / SIDE / k * N + i % SIDE / k) * 4;
-            (0..4).for_each(|c| out[at + c] += p[c] as f32 / (k * k) as f32);
-        }
-        out
-    };
     let large = from_file(exe, 0)?;
-    let (a, b) = (small(px), small(&large));
-    let gap = a.iter().zip(&b).map(|(a, b)| (a - b).abs()).sum::<f32>() / a.len() as f32;
-    (gap < 17.0).then_some(large)
+    if icon::same(px, &large, SIDE) { Some(large) } else { icon::symbol(px, &large, SIDE) }
 }
 
 /// Old programs only have small icons. Asked for a large one, Windows leaves them in the middle of an empty square, with
@@ -724,7 +720,7 @@ mod tests {
     #[test]
     fn requests_survive_it_too() {
         let same = |j: Job| line(&j) == line(&job(line(&j).trim_end()).unwrap());
-        assert!(same(Job::Programs) && same(Job::ProgramIcon("a b".into())));
+        assert!(same(Job::Programs(true)) && same(Job::Programs(false)) && same(Job::ProgramIcon("a b".into())));
         assert!(same(Job::Icon { key: "k".into(), target: "c:\\x y.exe".into() }));
         assert!(job("format\tc:").is_none());
     }

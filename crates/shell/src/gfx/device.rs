@@ -314,6 +314,16 @@ impl Gfx {
     }
 
     /// Lets the driver drop what it keeps for a busy application. Called when the shell goes idle.
+    /// Bytes of the graphics card that are ours at the moment.
+    pub fn memory_used(&self) -> Option<u64> {
+        unsafe {
+            let adapter: IDXGIAdapter3 = self.device.cast::<IDXGIDevice>().ok()?.GetAdapter().ok()?.cast().ok()?;
+            let mut i = DXGI_QUERY_VIDEO_MEMORY_INFO::default();
+            adapter.QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &mut i).ok()?;
+            Some(i.CurrentUsage)
+        }
+    }
+
     pub fn trim(&self) {
         unsafe {
             self.ctx.ClearState();

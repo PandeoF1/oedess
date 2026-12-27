@@ -23,6 +23,8 @@ const LABEL_W: f32 = 230.0;
 const SPLIT: f32 = 9.0;
 const SEPARATOR: f32 = 1.0;
 /// How far beyond the glass an icon must be let go of to leave the dock.
+/// How far beyond its ends the edge of the screen still calls the dock.
+const AIM: f32 = 180.0;
 const PULL: f32 = 70.0;
 
 struct Slot {
@@ -255,7 +257,7 @@ impl DockView {
     pub fn size(&self, t: &Theme, count: usize, room: f32) -> (f32, f32) {
         let icon = self.icon(t, count, room);
         let gain = t.magnification - 1.0;
-        let w = count as f32 * (icon + t.icon_gap) + 4.0 * t.dock_pad + SPLIT + 24.0 + gain * reach(icon) + 2.0 * super::MARGIN;
+        let w = count as f32 * (icon + t.icon_gap) + 4.0 * t.dock_pad + SPLIT + 24.0 + gain * reach(icon) + 2.0 * super::MARGIN + 2.0 * AIM;
         let label = if t.dock_edge == Edge::Bottom { LABEL_H } else { LABEL_W };
         let h = t.dock_margin + 2.0 * t.dock_pad + icon * t.magnification.max(1.35) + LABEL_GAP + label + 24.0;
         // Rounded up so that one more icon does not always mean a new swap chain.
@@ -288,21 +290,26 @@ impl DockView {
     }
 
     /// What the window keeps for itself; clicks beyond go to whatever is behind.
-    pub fn catch_area(&self, surface: (f32, f32), v: Visibility, moving: bool) -> Rect {
+    pub fn catch_area(&self, surface: (f32, f32), v: Visibility, moving: bool) -> [Rect; 2] {
         let f = self.frame(surface);
         let (from, to, top) = self.span;
         let hot = self.hot_area(surface, false);
+        // One throws the pointer at the edge without aiming: it answers well beyond the ends of the dock. As long as the dock is
+        // there, too, or it would leave under the pointer that has just called it.
+        let edge = f.rect((from - AIM).max(0.0), to - from + 2.0 * AIM, 0.0, 2.0);
         if self.shown.target == 0.0 {
-            // What is left of it on its way out, then the edge that calls it back.
-            f.rect(from, to - from, 0.0, (top + 10.0).max(2.0))
-        } else if self.hovering() || moving || self.drag.is_some() {
+            // What is left of it on its way out.
+            return [f.rect(from, to - from, 0.0, (top + 10.0).max(2.0)), edge];
+        }
+        let own = if self.hovering() || moving || self.drag.is_some() {
             f.rect(from - 60.0, to - from + 120.0, 0.0, 4096.0)
         } else if v == Visibility::Always {
             // The strip around the dock is reserved: there is only wallpaper to click, so the shadow can be whole.
             hot.inset(-36.0)
         } else {
             hot.inset(-10.0)
-        }
+        };
+        [own, if v == Visibility::Always { own } else { edge }]
     }
 
     /// Area that must react to the mouse, in surface coordinates.
@@ -457,8 +464,7 @@ impl DockView {
             reach: 22.0,
             optics: t.dock,
             picture: ui.picture,
-            calm: 0.0,
-            clear: true,
+            calm: 0.5,
             shadow: t.shadow * 0.8,
             opacity: 1.0,
         });
@@ -579,7 +585,6 @@ impl DockView {
                 // A label may float over any window, where there is no system blur to help: keep it nearly opaque.
                 picture: 1.0,
                 calm: 1.0,
-                clear: false,
                 shadow: t.shadow * 0.7,
                 opacity: self.label.value,
             });

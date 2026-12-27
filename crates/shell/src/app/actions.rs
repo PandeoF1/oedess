@@ -44,7 +44,8 @@ impl App {
                         }
                         // Next to its own menus, the application's name gives access to the window commands.
                         let k = if *k == MenuKind::Front { &MenuKind::Window } else { k };
-                        let space = Space { wide: self.screens[self.here()].is_wide(), screens: self.screens.len() };
+                        let space =
+                            Space { wide: self.screens[self.here()].is_wide(), screens: self.screens.len(), on_top: self.model.bar.on_top };
                         Content::Menu { entries: menu::entries(*k, self.lang, space), armed: None }
                     }
                     Action::DockMenu(key) => {
@@ -64,14 +65,16 @@ impl App {
                                 self.model.stats.modules = stats::modules()
                             }
                             PanelKind::Launcher => self.open_launcher(),
+                            PanelKind::Displays => {
+                                self.model.disable = self.cfg.displays.disable;
+                                self.read_displays();
+                            }
                             PanelKind::Media => self.find_voice(),
                             PanelKind::Pads => self.pads_at = Some(Instant::now()),
                             _ => {}
                         }
                         if *k == PanelKind::About {
-                            let sizes: Vec<String> =
-                                self.screens.iter().map(|s| format!("{} × {}", s.size_px().0, s.size_px().1)).collect();
-                            self.model.about = about::read(self.p.gfx.name.clone(), sizes.join(" · "));
+                            self.read_about();
                             self.model.stats.mem_total = stats::memory().1;
                         }
                         if *k == PanelKind::Gpu {
@@ -140,9 +143,22 @@ impl App {
                 return Ok(());
             }
             Action::Media(op) => {
-                match &self.player {
-                    Some(p) if self.helper.is_none() => p.tell(Note::Do(op)),
+                match (&self.player, &self.model.playing) {
+                    (Some(p), Some(m)) if self.helper.is_none() => p.tell(Note::Do(m.track.source.clone(), op)),
                     _ => self.ask(Ask::Media(op)),
+                }
+                return Ok(());
+            }
+            Action::SwitchTo(i) => return self.switch_to(i),
+            Action::OtherToggle(source) => {
+                if let Some(p) = &self.player {
+                    p.tell(Note::Do(source, MediaOp::Toggle));
+                }
+                return Ok(());
+            }
+            Action::ShowPlayer(source) => {
+                if let Some(p) = &self.player {
+                    p.tell(Note::Show(source));
                 }
                 return Ok(());
             }
@@ -150,7 +166,7 @@ impl App {
                 if let (Some(p), Some(m)) = (&self.player, &mut self.model.playing) {
                     // Shown at once; the player will say where it really went.
                     (m.track.position, m.since) = (v * m.track.length, Instant::now());
-                    p.tell(Note::Seek(v));
+                    p.tell(Note::Seek(m.track.source.clone(), v));
                     self.screens.iter_mut().for_each(Screen::redraw_widgets);
                     self.redraw_popup();
                 }
@@ -168,7 +184,7 @@ impl App {
                 return Ok(());
             }
             Action::EditCity => return self.edit_field(Tab::Widgets, Written::City),
-            Action::EditAgenda => return self.edit_field(Tab::General, Written::Agenda),
+            Action::EditAgenda => return self.edit_field(Tab::Plugins, Written::Agenda),
             Action::Connect(name) => {
                 self.ask(Ask::Connect(name));
                 return Ok(());
@@ -342,9 +358,14 @@ impl App {
         match a {
             Action::Activate(k) => self.activate(&k),
             Action::Launch(k) => self.launch(&k),
-            Action::ShowInFolder(k) => {
-                let _ = std::process::Command::new("explorer.exe").arg(format!("/select,{k}")).spawn();
-            }
+            Action::ShowInFolder(k) => match prism::id_of(&k) {
+                Some(id) => {
+                    if let Some(p) = prism::place(id) {
+                        apps::open(&p.to_string_lossy());
+                    }
+                }
+                None => drop(std::process::Command::new("explorer.exe").arg(format!("/select,{k}")).spawn()),
+            },
             Action::Pin(k, on) => {
                 if on {
                     self.pins.extend(apps::resolve(&k));
@@ -360,6 +381,11 @@ impl App {
                 apps::empty_trash();
                 self.clock_at = Instant::now() + Duration::from_secs(2);
             }
+            // It may be running already.
+            Action::Open(target) if prism::id_of(&target).is_some() => match self.wins.iter().find(|w| w.key == target) {
+                Some(w) => apps::focus(w.hwnd),
+                None => self.launch(&target),
+            },
             Action::Open(target) => apps::open(&target),
             Action::SearchFiles => {
                 let encoded: String = query.trim().bytes().map(|b| format!("%{b:02X}")).collect();
@@ -368,6 +394,7 @@ impl App {
             Action::Command(c) => menus::run(c),
             Action::Layout(h) => look::set_layout(self.front, h),
             Action::Keys(k) => commands::press(k),
+            Action::Window(WindowOp::OnTop) => return self.act(Action::OnTop(self.front)),
             Action::Window(op) => commands::window(op, self.front),
             Action::System(SystemOp::TaskManager) if self.cfg.apps.task_manager => self.open_tasks()?,
             Action::System(op) => commands::system(op),
@@ -402,6 +429,26 @@ impl App {
                     v.reveal.close();
                     s.dirty = true;
                 }
+            }
+            Action::TurnDisplay(device) => self.turn_display(&device),
+            Action::TurnOthers => self.turn_others(),
+            Action::OpenProbe => self.open_probe()?,
+            Action::CloseProbe => {
+                if let Some((s, v)) = &mut self.probe {
+                    v.reveal.close();
+                    s.dirty = true;
+                }
+            }
+            Action::CopyProbe => self.copy_probe(),
+            Action::OpenLog => {
+                if let Some(p) = crate::log_file().filter(|p| p.is_file()) {
+                    let _ = std::process::Command::new("notepad.exe").arg(p).spawn();
+                }
+            }
+            Action::OnTop(h) => {
+                commands::window(WindowOp::OnTop, h);
+                // The window answers in its own time.
+                self.refresh_at = Some(Instant::now() + Duration::from_millis(80));
             }
             Action::Quit => self.quit = true,
             _ => {}

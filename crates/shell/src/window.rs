@@ -52,6 +52,12 @@ pub const WM_PLAYER: u32 = WM_APP + 12;
 pub const WM_WEATHER: u32 = WM_APP + 13;
 /// The calendar of the user has been read, or not.
 pub const WM_AGENDA: u32 = WM_APP + 14;
+/// A black screen has been clicked: which window.
+pub const WM_DAWN: u32 = WM_APP + 16;
+/// Monitors have been turned off or on.
+pub const WM_TURNED: u32 = WM_APP + 17;
+/// A key of Alt+Tab. See `winkey::Turn`.
+pub const WM_SWITCH: u32 = WM_APP + 15;
 pub const WM_WINEVENT: u32 = WM_APP + 8;
 pub const WM_HELPER: u32 = WM_APP + 9;
 

@@ -1,0 +1,199 @@
+//! Alt+Tab, from the key to the window.
+
+use windows::Win32::Graphics::Dwm::*;
+
+use super::*;
+use crate::sys::winkey::Turn;
+use crate::views::switcher::{Card, Switcher};
+
+/// Somebody who only wants the previous window lets go before this, and sees nothing pass.
+const PATIENCE: Duration = Duration::from_millis(70);
+
+/// The live picture of a window, drawn by Windows on one of ours.
+pub struct Thumb(isize);
+
+impl Thumb {
+    fn new(on: HWND, of: HWND, at: RECT) -> Option<Self> {
+        unsafe {
+            let me = Self(DwmRegisterThumbnail(on, of).ok()?);
+            // Without the invisible border of the window.
+            let (mut whole, seen) = (RECT::default(), visible_rect(of));
+            let _ = GetWindowRect(of, &mut whole);
+            let source = RECT {
+                left: seen.left - whole.left,
+                top: seen.top - whole.top,
+                right: seen.right - whole.left,
+                bottom: seen.bottom - whole.top,
+            };
+            let p = DWM_THUMBNAIL_PROPERTIES {
+                dwFlags: DWM_TNP_RECTDESTINATION | DWM_TNP_RECTSOURCE | DWM_TNP_VISIBLE | DWM_TNP_OPACITY,
+                rcDestination: at,
+                rcSource: source,
+                opacity: 255,
+                fVisible: true.into(),
+                ..Default::default()
+            };
+            DwmUpdateThumbnailProperties(me.0, &p).ok()?;
+            Some(me)
+        }
+    }
+}
+
+impl Drop for Thumb {
+    fn drop(&mut self) {
+        let _ = unsafe { DwmUnregisterThumbnail(self.0) };
+    }
+}
+
+/// Between the first Tab and the end of Alt.
+pub struct Switching {
+    list: Switcher,
+    /// When the list shows, unless Alt is up before.
+    show_at: Option<Instant>,
+    /// Alt is up. Windows is about to let us change the window in front, or this is when we do without its blessing.
+    let_go: Option<Instant>,
+}
+
+impl Switching {
+    pub fn next(&self) -> Option<Instant> {
+        self.show_at.into_iter().chain(self.let_go).min()
+    }
+}
+
+impl App {
+    /// The monitor the pointer is on.
+    pub(super) fn under_pointer(&self) -> usize {
+        let mut p = POINT::default();
+        let _ = unsafe { GetCursorPos(&mut p) };
+        let holds = |r: &RECT| (r.left..r.right).contains(&p.x) && (r.top..r.bottom).contains(&p.y);
+        // Not on one that shows nothing.
+        let lit = |i: &usize| !self.screens[*i].dark;
+        let at = self.screens.iter().position(|s| holds(&s.at.rect)).filter(lit).unwrap_or_else(|| self.here());
+        Some(at).filter(lit).or_else(|| (0..self.screens.len()).find(lit)).unwrap_or(0)
+    }
+
+    /// The list that counts now: on the screen, or still in waiting.
+    fn switcher(&mut self) -> Option<&mut Switcher> {
+        match &mut self.popup {
+            Some(Popup { content: Content::Switch(s, _), surface, .. }) => {
+                surface.dirty = true;
+                Some(s)
+            }
+            _ => self.switching.as_mut().map(|s| &mut s.list),
+        }
+    }
+
+    pub(super) fn turn(&mut self, t: Turn) -> Result<()> {
+        winkey::heard();
+        if self.switching.is_none() && matches!(t, Turn::Next | Turn::Previous) {
+            self.begin_switch();
+            if t == Turn::Previous
+                && let Some(s) = self.switcher()
+            {
+                s.at = s.cards.len().saturating_sub(1);
+            }
+            return Ok(());
+        }
+        let Some(s) = self.switcher() else { return Ok(()) };
+        match t {
+            Turn::Next | Turn::Right => s.step(1),
+            Turn::Previous | Turn::Left => s.step(-1),
+            Turn::Up => s.climb(-1.0),
+            Turn::Down => s.climb(1.0),
+            Turn::Cancel => {
+                self.switching = None;
+                self.close_popup(true);
+            }
+            Turn::Done => {
+                if let Some(s) = &mut self.switching {
+                    s.let_go = Some(Instant::now() + Duration::from_millis(60));
+                    s.show_at = None;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn begin_switch(&mut self) {
+        self.close_popup(false);
+        self.wins = self.windows.list();
+        let shape = |r: RECT| (r.right - r.left).max(1) as f32 / (r.bottom - r.top).max(1) as f32;
+        let mut cards: Vec<Card> = self
+            .wins
+            .iter()
+            .map(|w| {
+                let h = HWND(w.hwnd as _);
+                let minimized = unsafe { IsIconic(h) }.as_bool();
+                let shape = if minimized { 1.5 } else { shape(visible_rect(h)) };
+                let icon = self.icons.get(&w.key).copied().flatten();
+                Card { hwnd: w.hwnd, title: apps::title(w.hwnd), icon, shape, minimized, cell: Rect::default() }
+            })
+            .collect();
+        // They come in the order they were last used, those that were put away after the others.
+        cards.sort_by_key(|c| c.minimized);
+        let front = unsafe { GetForegroundWindow() }.0 as isize;
+        let at = if cards.first().is_some_and(|c| c.hwnd == front) && cards.len() > 1 { 1 } else { 0 };
+        let now = Instant::now();
+        self.switching = Some(Switching { list: Switcher { cards, at, size: (0.0, 0.0) }, show_at: Some(now + PATIENCE), let_go: None });
+    }
+
+    /// What has come due while the user was choosing.
+    pub(super) fn switch_timers(&mut self, now: Instant) -> Result<()> {
+        let due = |t: Option<Instant>| t.is_some_and(|t| t <= now);
+        let Some(s) = &mut self.switching else { return Ok(()) };
+        if due(s.let_go) {
+            return self.finish_switch();
+        }
+        if due(s.show_at) {
+            s.show_at = None;
+            if s.list.cards.is_empty() {
+                return Ok(());
+            }
+            let mut list = std::mem::take(&mut s.list);
+            self.at = self.under_pointer();
+            let (w, h) = self.screens[self.at].size();
+            list.arrange((w * 0.86, h * 0.80));
+            self.open(Action::SwitchTo(0), Content::Switch(list, Vec::new()), Anchor::Middle)?;
+            if let Some(Popup { surface, content: Content::Switch(list, thumbs), .. }) = &mut self.popup {
+                let k = surface.scale;
+                *thumbs = list
+                    .cards
+                    .iter()
+                    .filter(|c| !c.minimized)
+                    .filter_map(|c| {
+                        let p = c.picture();
+                        let at = |v: f32| (v * k).round() as i32;
+                        let r = RECT { left: at(p.x), top: at(p.y), right: at(p.right()), bottom: at(p.bottom()) };
+                        Thumb::new(surface.hwnd, HWND(c.hwnd as _), r)
+                    })
+                    .collect();
+            }
+        }
+        Ok(())
+    }
+
+    /// Alt is up, and Windows has just told us so itself: whatever window we name now comes to the front.
+    pub(super) fn finish_switch(&mut self) -> Result<()> {
+        if self.switching.as_ref().is_none_or(|s| s.let_go.is_none()) {
+            return Ok(());
+        }
+        let to = self.switcher().and_then(|s| Some(s.cards.get(s.at)?.hwnd));
+        self.switching = None;
+        // First the window, then ours away: the other way round, Windows would choose the next one itself.
+        if let Some(h) = to {
+            apps::focus(h);
+        }
+        self.close_popup(false);
+        Ok(())
+    }
+
+    pub(super) fn switch_to(&mut self, i: usize) -> Result<()> {
+        if let Some(s) = self.switcher() {
+            s.at = i;
+        }
+        if let Some(s) = &mut self.switching {
+            s.let_go = Some(Instant::now());
+        }
+        self.finish_switch()
+    }
+}

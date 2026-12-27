@@ -19,13 +19,23 @@ sans service en arrière-plan.
 
 - **Dock** : agrandissement continu au survol, épinglage, réorganisation à la souris, fenêtres ouvertes, corbeille. En
   bas, à gauche ou à droite. Icônes en tuiles, d'origine, en verre monochrome ou teintées.
-- **Barre de menus** : application active et ses menus, mémoire, processeur, carte graphique et sa température, manettes, volume, réseau, batterie, clavier, horloge.
+- **Barre de menus** : application active et ses menus, mémoire, processeur, carte graphique, leurs températures, manettes, volume, réseau, batterie, clavier, horloge.
   Les éléments se déplacent à la souris et se cachent dans Réglages → Barre des menus.
 - **Icônes des applications** dans la barre (Discord, Steam…) : clic, double-clic et clic droit vont à l'application, qui
   ouvre son propre menu. Celles de Windows attendent derrière les flèches. Le choix se fait dans Réglages → Barre des menus.
 - **Menus des applications** : les vrais, avec leurs cases cochées et leurs entrées grisées, quand l'application a une
   barre de menus Windows classique. Sinon, les raccourcis habituels (Fichier, Édition, Présentation, Fenêtre).
-- **Lanceur** : tous les programmes installés, en grille, filtrés pendant la frappe (`vsc` trouve Visual Studio Code).
+- **Lanceur** : tous les programmes installés, en grille, filtrés pendant la frappe (`vsc` trouve Visual Studio Code), sur
+  l'écran où se trouve la souris.
+- **Alt+Tab** en verre, avec l'aperçu en direct de chaque fenêtre. `apps.switcher = false` rend celui de Windows.
+- **Premier plan** : clic droit sur la barre de titre de n'importe quelle fenêtre, ou `Ctrl+Alt+T`, pour la garder par-dessus
+  les autres. Avec `Maj`, le menu de Windows s'ouvre comme avant ; `apps.title_menu = false` le rend toujours.
+- **Éteindre des écrans** : en noir, d'un clic, ou retirés du bureau pour un moment. `Ctrl+Alt+F10` éteint tous les autres, ou
+  rallume tout. Il en reste toujours un.
+- **Prism Launcher** (Réglages → Extensions) : les instances Minecraft se trouvent dans le lanceur, par nom ou par version, et ont
+  leur propre icône dans le dock.
+- **Diagnostic** : images par seconde, mémoire, processeur, état du verre et fréquence des écrans, dans une fenêtre qui reste
+  ouverte.
 - **[Centre de contrôle](docs/control.jpg)** : Wi-Fi, Bluetooth, mode sombre, capture, volume, luminosité, lecture en cours.
 - **Agenda** : chaque jour du calendrier s'ouvre dans Google Agenda. Avec l'adresse iCal privée d'un agenda (Google, Outlook,
   iCloud), les événements s'affichent dans le panneau ; ils sont relus toutes les vingt minutes, et l'adresse reste sur le PC.
@@ -36,7 +46,7 @@ sans service en arrière-plan.
   musique, système, calendrier) se placent où l'on veut sur l'écran principal : sélection au rectangle, renommage sur place,
   dépôt dans un dossier ou vers une autre application, menus en verre. Supprimer passe toujours par la corbeille.
 - **Musique** : ce que joue Spotify, un navigateur ou un autre lecteur, et son volume à lui, d'après Windows, donc sans compte
-  à relier.
+  à relier. Quand plusieurs jouent, les autres restent à portée de clic.
 - **Météo** : [open-meteo.com](https://open-meteo.com) reçoit le nom de la ville choisie. Sans ville, rien n'est envoyé.
 - **Gestionnaire des tâches** en verre, ouvert depuis les menus. `apps.task_manager = false` rend celui de Windows.
 - **Trois styles** : `onde` (le sien), `cupertino` (proche de macOS), `ilots` (barres flottantes façon Linux).
@@ -93,6 +103,9 @@ Démarrer), `Ctrl+Alt+D` va au dock, `Ctrl+Alt+B` à la barre. Ensuite flèches,
 | `live` (par défaut) | Tout. Le fond d'écran est préparé une fois ; les fenêtres et les jeux sont suivis en direct. | Le GPU travaille seulement quand une fenêtre est derrière le verre et que quelque chose y bouge, 60 fois par seconde au plus |
 | `hybrid` | Le fond d'écran. Les fenêtres derrière sont floutées par Windows. | Rien au repos |
 | `solid` | Rien | Le minimum |
+
+Windows ne donne la température du processeur qu'aux pilotes. Oedess la lit donc chez un programme qui en a un, s'il tourne :
+MSI Afterburner, HWiNFO (option « Shared Memory Support ») ou Core Temp.
 
 Sans carte graphique, ou en économie d'énergie, `live` se comporte comme `hybrid`.
 

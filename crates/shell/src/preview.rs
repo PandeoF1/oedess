@@ -35,7 +35,7 @@ use crate::views::tasks::{self, TasksView};
 use crate::views::{Reveal, menu, panel, settings};
 
 /// Scenes that open one panel under its place in the menu bar.
-const PANELS: [(&str, PanelKind); 8] = [
+const PANELS: [(&str, PanelKind); 9] = [
     ("volume", PanelKind::Volume),
     ("gpu", PanelKind::Gpu),
     ("pads", PanelKind::Pads),
@@ -44,6 +44,7 @@ const PANELS: [(&str, PanelKind); 8] = [
     ("calendar", PanelKind::Calendar),
     ("network", PanelKind::Network),
     ("battery", PanelKind::Battery),
+    ("displays", PanelKind::Displays),
 ];
 
 struct Args {
@@ -102,6 +103,7 @@ fn parse(args: &[String]) -> std::result::Result<Args, String> {
                     "dock" => Tab::Dock,
                     "bar" => Tab::Bar,
                     "widgets" => Tab::Widgets,
+                    "plugins" => Tab::Plugins,
                     "general" => Tab::General,
                     _ => Tab::Appearance,
                 }
@@ -235,7 +237,7 @@ fn draw(a: &Args) -> Result<()> {
         }
         "menu" | "window" => {
             let kind = if a.scene == "menu" { MenuKind::Edit } else { MenuKind::Window };
-            let entries = menu::entries(kind, a.lang, Space { wide: a.size.0 > 2.0 * a.size.1, screens: 2 });
+            let entries = menu::entries(kind, a.lang, Space { wide: a.size.0 > 2.0 * a.size.1, screens: 2, on_top: true });
             let x = anchor(&Action::Menu(kind));
             let mut s = (0.0, 0.0);
             shot.surface(Rect::new(0.0, 0.0, 1.0, 1.0), Input::default(), |ui| s = menu::size(&mut ui.d, &entries, a.lang))?;
@@ -434,6 +436,7 @@ fn demo(p: &mut Painter) -> Result<Model> {
             process(0, "Explorateur", 0.0, 238),
         ],
         card: Some(Card { load: 0.34, heat: Some(58.0), power: Some(0.41), fan: Some(1180), used: 5 << 30, total: 12 << 30 }),
+        cpu_heat: Some(52.0),
         card_name: "GeForce RTX 5070".into(),
         modules: ["G.Skill", "G.Skill"].map(|v| MemoryModule { vendor: v.into(), size_mb: 32768, speed: 6000, kind: "DDR5" }).to_vec(),
         ..Default::default()
@@ -444,6 +447,7 @@ fn demo(p: &mut Painter) -> Result<Model> {
             .cpu
             .push((0.16 + 0.14 * (t * 0.31).sin() + 0.12 * (t * 0.83).sin() + 0.40 * (-(t - 27.0).powi(2) / 7.0).exp()).clamp(0.04, 1.0));
         stats.gpu.push((0.30 + 0.22 * (t * 0.24).sin()).clamp(0.02, 1.0));
+        stats.cpu_heats.push(0.50 + 0.10 * (t * 0.21).sin());
         stats.heat.push(0.52 + 0.06 * (t * 0.1).sin());
         stats.mem.push(0.150 + 0.018 * (t * 0.12).sin());
     }
@@ -478,9 +482,15 @@ fn demo(p: &mut Painter) -> Result<Model> {
     ];
     let programs: Vec<Program> =
         names.iter().map(|n| Program { name: (*n).into(), target: (*n).into(), folded: n.to_lowercase() }).collect();
-    let tray =
-        [(3, "Messages, 3 non lus", true), (4, "Musique", true), (6, "Studio", true), (0, "Explorateur", false), (5, "Paramètres", false)];
+    let tray = [
+        (3, "Messages, 3 non lus", true),
+        (4, "Musique", true),
+        (6, "G502 X – 67%", true),
+        (0, "Explorateur", false),
+        (5, "Paramètres", false),
+    ];
     let tray = tray.map(|(i, tip, shown)| TrayIcon {
+        level: oedess_core::icon::percentage(tip),
         key: i as u32,
         icon: icon(i),
         fine: true,
@@ -508,10 +518,19 @@ fn demo(p: &mut Painter) -> Result<Model> {
     for v in stats.cpu.iter() {
         flow.past.push(v * 2e7);
     }
+    let display = |i: usize, place, state| Display { device: format!("DISPLAY{i}"), place, state };
     Ok(Model {
+        displays: vec![
+            display(1, [-1920.0, 512.0, 0.0, 1592.0], Lit::Off),
+            display(2, [0.0, 0.0, 3440.0, 1440.0], Lit::On),
+            display(3, [3440.0, 0.0, 6000.0, 1440.0], Lit::Black),
+        ],
+        disable: false,
+        prism: true,
         motionless: true,
         dock,
         bar: Bar {
+            on_top: true,
             app: "Terminal".into(),
             has_window: true,
             menus: Vec::new(),
@@ -589,9 +608,24 @@ fn demo(p: &mut Painter) -> Result<Model> {
                 length: 302.0,
             },
             cover: None,
+            tone: Some(Color::hex(0xb4532a)),
             since: std::time::Instant::now(),
             volume: Some(0.7),
         }),
+        others: vec![Playing {
+            track: Track {
+                title: "What is the world fastest drone?".into(),
+                artist: "YouTube".into(),
+                source: "Firefox".into(),
+                playing: true,
+                position: 12.0,
+                length: 240.0,
+            },
+            cover: None,
+            tone: None,
+            since: std::time::Instant::now(),
+            volume: None,
+        }],
         pulse: None,
         pulled: None,
         naming: None,

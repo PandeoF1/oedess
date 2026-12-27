@@ -8,6 +8,7 @@ use std::cell::RefCell;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::time::Instant;
 
+use oedess_core::icon;
 use oedess_core::tray::{self as wire, Change};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
@@ -17,6 +18,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{Result, w};
 
 use super::{apps, pictures, taskbar};
+use crate::gfx::icons::SIDE;
 
 pub struct Icon {
     /// Ours, never used twice.
@@ -37,6 +39,8 @@ pub struct Icon {
     pub fresh: Option<Vec<u8>>,
     /// See `TrayIcon::fine`.
     pub fine: bool,
+    /// See `icon::is_battery`.
+    pub battery: bool,
     /// The program, and how many more times its own picture is worth comparing.
     exe: String,
     tries: u8,
@@ -267,6 +271,7 @@ fn note(data: &[u8]) {
                         drawn: false,
                         fresh: None,
                         fine: false,
+                        battery: false,
                         exe,
                         tries: 6,
                         print: 0,
@@ -289,8 +294,11 @@ fn note(data: &[u8]) {
                         let program = || if icon.tries > 0 && !icon.system { pictures::finer(&px, &icon.exe) } else { None };
                         let finer = if icon.tries > 0 { handle.and_then(pictures::from_origin).or_else(program) } else { None };
                         icon.tries = icon.tries.saturating_sub(1);
-                        icon.fine = finer.is_some();
-                        (icon.drawn, icon.print, icon.fresh) = (true, print, Some(finer.unwrap_or(px)));
+                        icon.battery = icon::is_battery(&px, SIDE);
+                        let best = finer.as_ref().unwrap_or(&px);
+                        let alone = if icon.system { None } else { icon::emblem(best, SIDE) };
+                        icon.fine = finer.is_some() || alone.is_some();
+                        (icon.drawn, icon.print, icon.fresh) = (true, print, alone.or(finer).or(Some(px)));
                     }
                 }
             }

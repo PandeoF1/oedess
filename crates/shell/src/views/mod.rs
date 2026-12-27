@@ -5,13 +5,16 @@ pub mod bar;
 pub mod calendar;
 pub mod control;
 pub mod desk;
+pub mod displays;
 pub mod dock;
 pub mod launcher;
 pub mod menu;
 pub mod network;
 pub mod panel;
 pub mod player;
+pub mod probe;
 pub mod settings;
+pub mod switcher;
 pub mod tasks;
 pub mod widgets;
 
@@ -79,7 +82,6 @@ impl Reveal {
             optics: t.panel,
             picture: ui.picture,
             calm: 1.0,
-            clear: false,
             shadow: t.shadow,
             opacity: 1.0,
         });
@@ -91,11 +93,21 @@ impl Reveal {
 
 /// The notification icon of an application, over something that `ink` reads well on.
 fn tray_icon(ui: &mut Ui, t: &TrayIcon, r: Rect, ink: Color, opacity: f32) {
+    // Drawn again, with the pixels they never had.
+    if t.level.is_some() {
+        let about = format!("{} {}", t.program, t.tip).to_lowercase();
+        let glyph = if ["mouse", "souris", "g502", "g pro", "viper", "deathadder"].iter().any(|w| about.contains(w)) {
+            Glyph::Mouse
+        } else {
+            Glyph::Bolt
+        };
+        return ui.d.glyph(glyph, r.inset(-1.0), ink.fade(opacity));
+    }
     let Some(id) = t.icon else { return ui.d.glyph(Glyph::App, r, ink.alpha(ink.a * opacity * 0.7)) };
     // Windows expects these to sit on a taskbar, whose colour is not ours.
     let lost = ui.d.icons.info(id).is_some_and(|i| i.lost_on(ink.r > 0.5));
     let (glyph, ink) = if lost { (-1.0, ink) } else { (0.0, Color::WHITE) };
     // They are drawn pixel by pixel: half a pixel off, and they blur.
-    let rect = ui.d.snap(if t.fine { r.inset(-1.0) } else { r });
+    let rect = ui.d.snap(if t.fine { Rect { w: r.w + 1.0, h: r.h + 1.0, ..r } } else { r });
     ui.d.icon(IconDraw { id, rect, radius: 0.0, glyph, ink, opacity });
 }

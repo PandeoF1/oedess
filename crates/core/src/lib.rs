@@ -15,6 +15,7 @@ pub mod json;
 pub mod motion;
 pub mod pads;
 pub mod path;
+pub mod prism;
 pub mod search;
 pub mod smbios;
 pub mod style;

@@ -223,7 +223,7 @@ impl Atlas {
         let side = px + 2.0 * PAD;
         let (x, y) = self.reserve(gfx, side, side)?;
         let parts: Vec<(ID2D1PathGeometry1, Ink)> =
-            g.parts().iter().filter_map(|(d, ink)| Some((geometry(&gfx.d2d_factory, d)?, *ink))).collect();
+            g.parts().iter().filter_map(|(d, ink)| Some((geometry(&gfx.d2d_factory, d, crisp(*ink, px))?, *ink))).collect();
         self.paint(gfx, x, y, side, side, |d, brush| unsafe {
             let k = px / 24.0;
             d.SetTransform(&Matrix3x2 { M11: k, M12: 0.0, M21: 0.0, M22: k, M31: x + PAD, M32: y + PAD });
@@ -287,8 +287,65 @@ fn hash(v: &impl Hash) -> u64 {
     h.finish()
 }
 
-fn geometry(factory: &ID2D1Factory1, d: &str) -> Option<ID2D1PathGeometry1> {
-    let segs = path::parse(d)?;
+/// Pixels per unit of the grid a small glyph is drawn on, when its lines should follow whole pixels: a line of one pixel that
+/// falls between two of them is two grey ones.
+fn crisp(ink: Ink, px: f32) -> Option<f32> {
+    (matches!(ink, Ink::Line(..)) && px <= 22.0).then_some(px / 24.0)
+}
+
+/// Moves the ends of every segment to the middle of a pixel, and what bends it along with the nearest end. Tiny rounds stay as
+/// they are: half a pixel would make eggs of them.
+fn fit(segs: &mut [Seg], k: f32) {
+    for figure in segs.chunk_by_mut(|_, next| !matches!(next, Seg::Move(..))) {
+        let ends = |axis: usize| {
+            let at = figure.iter().filter_map(move |s| match s {
+                Seg::Move(x, y) | Seg::Line(x, y) => Some([*x, *y][axis]),
+                Seg::Cubic(p) => Some(p[4 + axis]),
+                Seg::Quad(p) => Some(p[2 + axis]),
+                Seg::Close => None,
+            });
+            at.clone().fold(f32::MIN, f32::max) - at.fold(f32::MAX, f32::min)
+        };
+        let round = figure.iter().any(|s| matches!(s, Seg::Cubic(_) | Seg::Quad(_)));
+        if !round || ends(0).max(ends(1)) * k > 6.0 {
+            fit_figure(figure, k);
+        }
+    }
+}
+
+fn fit_figure(segs: &mut [Seg], k: f32) {
+    let near = |v: f32| (((v * k - 0.5).round() + 0.5) / k) - v;
+    let mut from = (0.0, 0.0);
+    for s in segs {
+        match s {
+            Seg::Move(x, y) | Seg::Line(x, y) => {
+                from = (near(*x), near(*y));
+                (*x, *y) = (*x + from.0, *y + from.1);
+            }
+            Seg::Cubic(p) => {
+                let to = (near(p[4]), near(p[5]));
+                for (i, d) in [from.0, from.1, to.0, to.1, to.0, to.1].into_iter().enumerate() {
+                    p[i] += d;
+                }
+                from = to;
+            }
+            Seg::Quad(p) => {
+                let to = (near(p[2]), near(p[3]));
+                for (i, d) in [(from.0 + to.0) * 0.5, (from.1 + to.1) * 0.5, to.0, to.1].into_iter().enumerate() {
+                    p[i] += d;
+                }
+                from = to;
+            }
+            Seg::Close => {}
+        }
+    }
+}
+
+fn geometry(factory: &ID2D1Factory1, d: &str, grid: Option<f32>) -> Option<ID2D1PathGeometry1> {
+    let mut segs = path::parse(d)?;
+    if let Some(k) = grid {
+        fit(&mut segs, k);
+    }
     let v = |x, y| Vector2 { X: x, Y: y };
     unsafe {
         let geo = factory.CreatePathGeometry().ok()?;

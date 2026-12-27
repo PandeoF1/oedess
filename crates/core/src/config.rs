@@ -171,6 +171,8 @@ pub struct Config {
     pub calendar: Calendar,
     pub monitor: Monitor,
     pub apps: Apps,
+    pub displays: Displays,
+    pub plugins: Plugins,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -302,16 +304,42 @@ pub struct Monitor {
     pub temperatures: bool,
 }
 
+/// How monitors are turned off for a while.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Displays {
+    /// Taken out of the desktop rather than covered in black.
+    pub disable: bool,
+}
+
 /// Programs of ours that stand in for those of Windows.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct Apps {
     pub task_manager: bool,
+    /// The list of windows of Alt+Tab.
+    pub switcher: bool,
+    /// A right click on the title bar of any window.
+    pub title_menu: bool,
+}
+
+/// What oedess can do with other programs, when they are there.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Plugins {
+    /// The Minecraft instances of Prism Launcher are found in the launcher, and have their own icon in the dock.
+    pub prism: bool,
+}
+
+impl Default for Plugins {
+    fn default() -> Self {
+        Self { prism: true }
+    }
 }
 
 impl Default for Apps {
     fn default() -> Self {
-        Self { task_manager: true }
+        Self { task_manager: true, switcher: true, title_menu: true }
     }
 }
 
@@ -334,6 +362,8 @@ impl Default for Config {
             calendar: Calendar::default(),
             monitor: Monitor::default(),
             apps: Apps::default(),
+            displays: Displays::default(),
+            plugins: Plugins::default(),
         }
     }
 }

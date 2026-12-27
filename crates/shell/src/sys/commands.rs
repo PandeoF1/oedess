@@ -26,6 +26,10 @@ pub fn press(keys: &[u16]) {
     unsafe { SendInput(&all, size_of::<INPUT>() as i32) };
 }
 
+pub fn is_on_top(hwnd: isize) -> bool {
+    unsafe { GetWindowLongPtrW(HWND(hwnd as _), GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0 }
+}
+
 pub fn window(op: WindowOp, hwnd: isize) {
     let h = HWND(hwnd as _);
     unsafe {
@@ -38,8 +42,7 @@ pub fn window(op: WindowOp, hwnd: isize) {
                 let _ = ShowWindowAsync(h, if IsZoomed(h).as_bool() { SW_RESTORE } else { SW_MAXIMIZE });
             }
             WindowOp::OnTop => {
-                let on = GetWindowLongPtrW(h, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0;
-                let after = if on { HWND_NOTOPMOST } else { HWND_TOPMOST };
+                let after = if is_on_top(hwnd) { HWND_NOTOPMOST } else { HWND_TOPMOST };
                 let _ = SetWindowPos(h, Some(after), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
             }
             WindowOp::Tile(t) => {

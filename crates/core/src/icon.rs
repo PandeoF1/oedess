@@ -24,6 +24,68 @@ impl IconShape {
     }
 }
 
+/// The white symbol of an icon that is one on a coloured plate, alone: among symbols, the plate would be the odd one out.
+pub fn emblem(px: &[u8], size: usize) -> Option<Vec<u8>> {
+    let whiteness = |p: &[u8]| {
+        let a = p[3] as f32;
+        let (low, high) = (p[0].min(p[1]).min(p[2]) as f32 / a.max(1.0), p[0].max(p[1]).max(p[2]) as f32 / a.max(1.0));
+        ((low - 0.55) / 0.35).clamp(0.0, 1.0) * ((0.25 - (high - low)) / 0.12).clamp(0.0, 1.0)
+    };
+    let (mut x0, mut y0, mut x1, mut y1) = (size, size, 0, 0);
+    let (mut seen, mut white, mut pale) = (0usize, 0usize, 0usize);
+    for (i, p) in px.chunks_exact(4).enumerate().filter(|(_, p)| p[3] > 200) {
+        let (x, y) = (i % size, i / size);
+        (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x + 1), y1.max(y + 1));
+        let w = whiteness(p);
+        seen += 1;
+        white += (w > 0.6) as usize;
+        pale += (w > 0.05 && w <= 0.6) as usize;
+    }
+    let (w, h) = (x1.saturating_sub(x0) as f32, y1.saturating_sub(y0) as f32);
+    // A disc fills three quarters of its square.
+    let plate = seen > 0 && seen as f32 > 0.72 * w * h && (0.9..1.1).contains(&(w / h)) && w > size as f32 * 0.5;
+    let share = |n: usize| n as f32 / seen.max(1) as f32;
+    if !plate || !(0.08..0.55).contains(&share(white)) || share(pale) > 0.22 {
+        return None;
+    }
+    let alone = |p: &[u8]| [(p[3] as f32 * whiteness(p)).round() as u8; 4];
+    Some(px.chunks_exact(4).flat_map(alone).collect())
+}
+
+/// Lying or standing, and longer than wide: with a percentage next to it, the charge of something.
+pub fn is_battery(px: &[u8], size: usize) -> bool {
+    let (mut x0, mut y0, mut x1, mut y1) = (size, size, 0, 0);
+    for (i, _) in px.chunks_exact(4).enumerate().filter(|(_, p)| p[3] > 100) {
+        let (x, y) = (i % size, i / size);
+        (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x + 1), y1.max(y + 1));
+    }
+    let (w, h) = (x1.saturating_sub(x0) as f32, y1.saturating_sub(y0) as f32);
+    w > 0.0 && (1.4..3.0).contains(&(w.max(h) / w.min(h).max(1.0)))
+}
+
+/// The percentage in a line such as `G502 X - 67%`, 0..=1.
+pub fn percentage(tip: &str) -> Option<f32> {
+    let before = tip[..tip.find('%')?].trim_end();
+    let digits = before.len() - before.trim_end_matches(|c: char| c.is_ascii_digit()).len();
+    let n: u32 = before[before.len() - digits..].parse().ok()?;
+    (n <= 100).then_some(n as f32 / 100.0)
+}
+
+/// The colour of a picture at large. Vivid pixels count more than grey ones, or everything would come out brown.
+pub fn tone(bgra: &[u8]) -> Option<Color> {
+    let mut sum = [0.0f32; 4];
+    for p in bgra.chunks_exact(4).step_by(7).filter(|p| p[3] > 128) {
+        let [b, g, r] = [p[0], p[1], p[2]].map(|v| v as f32 / 255.0);
+        let vivid = r.max(g).max(b) - r.min(g).min(b);
+        let w = 0.04 + vivid * vivid;
+        for (s, v) in sum.iter_mut().zip([r * w, g * w, b * w, w]) {
+            *s += v;
+        }
+    }
+    let [r, g, b, w] = sum;
+    (w > 0.0).then(|| Color { r: r / w, g: g / w, b: b / w, a: 1.0 })
+}
+
 /// `px` is premultiplied BGRA, `size` x `size`.
 pub fn analyze(px: &[u8], size: usize) -> IconShape {
     let alpha = |x: usize, y: usize| px[(y * size + x) * 4 + 3];
@@ -96,6 +158,141 @@ pub fn analyze(px: &[u8], size: usize) -> IconShape {
     }
 }
 
+/// Cells to a side when two pictures are compared.
+const CELLS: usize = 16;
+/// How alike two shapes must be to be the same symbol.
+const LIKE: f32 = 0.62;
+
+/// A mask stretched over `CELLS` x `CELLS`, from its visible part (x, y, side) alone: margins differ from one size of an icon to
+/// the next.
+fn reduced(mask: &[f32], size: usize, (x, y, side): (f32, f32, f32)) -> Vec<f32> {
+    let step = side / CELLS as f32;
+    let taps = (step.ceil() as usize).max(1);
+    let mut out = Vec::with_capacity(CELLS * CELLS);
+    for j in 0..CELLS {
+        for i in 0..CELLS {
+            let mut sum = 0.0;
+            for v in 0..taps {
+                for u in 0..taps {
+                    let at = |o: f32, i: usize, t: usize| (o + (i as f32 + (t as f32 + 0.5) / taps as f32) * step) as isize;
+                    let (px, py) = (at(x, i, u), at(y, j, v));
+                    if (0..size as isize).contains(&px) && (0..size as isize).contains(&py) {
+                        sum += mask[py as usize * size + px as usize];
+                    }
+                }
+            }
+            out.push(sum / (taps * taps) as f32);
+        }
+    }
+    out
+}
+
+/// Square around what a mask shows.
+fn visible(mask: &[f32], size: usize) -> Option<(f32, f32, f32)> {
+    let (mut x0, mut y0, mut x1, mut y1) = (size, size, 0, 0);
+    for (i, _) in mask.iter().enumerate().filter(|(_, v)| **v > 0.35) {
+        let (x, y) = (i % size, i / size);
+        (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x + 1), y1.max(y + 1));
+    }
+    let side = (x1.checked_sub(x0)?).max(y1 - y0) as f32;
+    Some(((x0 + x1) as f32 * 0.5 - side * 0.5, (y0 + y1) as f32 * 0.5 - side * 0.5, side))
+}
+
+/// How alike two masks are, from -1 to 1.
+fn likeness(a: &[f32], b: &[f32]) -> f32 {
+    let mean = |v: &[f32]| v.iter().sum::<f32>() / v.len() as f32;
+    let (ma, mb) = (mean(a), mean(b));
+    let (mut ab, mut aa, mut bb) = (0.0, 0.0, 0.0);
+    for (x, y) in a.iter().zip(b) {
+        let (x, y) = (x - ma, y - mb);
+        (ab, aa, bb) = (ab + x * y, aa + x * x, bb + y * y);
+    }
+    if aa * bb > 0.0 { ab / (aa * bb).sqrt() } else { 0.0 }
+}
+
+/// Notification icons are often a white version, sixteen pixels wide, of the symbol on the tile of their program. When `small` is
+/// one, this is the same symbol cut out of `large`, with the coloured badge `small` may carry. Both are premultiplied BGRA,
+/// `size` x `size`.
+pub fn symbol(small: &[u8], large: &[u8], size: usize) -> Option<Vec<u8>> {
+    let chroma = |p: &[u8]| (p[0].max(p[1]).max(p[2]) - p[0].min(p[1]).min(p[2])) as f32 / 255.0;
+    let (mut mask, mut badge) = (vec![0.0f32; size * size], (0.0f32, [0.0f32; 5]));
+    let (mut seen, mut spread) = (0.0, 0.0);
+    for (i, p) in small.chunks_exact(4).enumerate() {
+        let a = p[3] as f32 / 255.0;
+        seen += a;
+        if chroma(p) > 0.35 {
+            badge.0 += 1.0;
+            spread += (i % size).pow(2) as f32 + (i / size).pow(2) as f32;
+            let at = [(i % size) as f32, (i / size) as f32, p[0] as f32 / a, p[1] as f32 / a, p[2] as f32 / a];
+            badge.1.iter_mut().zip(at).for_each(|(s, v)| *s += v);
+        } else {
+            // Many have a dark outline, to show on a light taskbar.
+            mask[i] = p[1] as f32 / 255.0;
+        }
+    }
+    // A badge is small and round. Anything else is a picture with colours of its own.
+    let (n, [x, y, ..]) = badge;
+    if n > 0.4 * seen || n > 0.0 && spread / n - (x / n).powi(2) - (y / n).powi(2) > 1.5 * n / std::f32::consts::TAU {
+        return None;
+    }
+    let tile = analyze(large, size).edge;
+    let cut: Vec<f32> = large
+        .chunks_exact(4)
+        .map(|p| {
+            let a = p[3] as f32 / 255.0;
+            let of = |c: u8, t: f32| (c as f32 / 255.0 / a.max(0.01) - t).powi(2);
+            let far = (of(p[2], tile.r) + of(p[1], tile.g) + of(p[0], tile.b)).sqrt();
+            let k = ((far - 0.22) / 0.26).clamp(0.0, 1.0);
+            a * k * k * (3.0 - 2.0 * k)
+        })
+        .collect();
+    let (from, to) = (visible(&cut, size)?, visible(&mask, size)?);
+    // Too few pixels to tell, or a badge that hides most of it.
+    if to.2 < size as f32 * 0.4 || likeness(&reduced(&mask, size, to), &reduced(&cut, size, from)) < LIKE {
+        return None;
+    }
+    let (n, sum) = badge;
+    // Its place among the pixels, and a dark ring of nothing around it so that it stands apart.
+    let dot = (n > 0.0).then(|| (sum[0] / n + 0.5, sum[1] / n + 0.5, (n / std::f32::consts::PI).sqrt() * 1.05));
+    let k = from.2 / to.2;
+    let sample = |x: f32, y: f32| {
+        let (x, y) = (from.0 + (x - to.0) * k - 0.5, from.1 + (y - to.1) * k - 0.5);
+        let at = |x: f32, y: f32| {
+            let inside = x >= 0.0 && y >= 0.0 && x < size as f32 && y < size as f32;
+            if inside { cut[y as usize * size + x as usize] } else { 0.0 }
+        };
+        let (l, t) = (x.floor(), y.floor());
+        let (fx, fy) = (x - l, y - t);
+        (at(l, t) * (1.0 - fx) + at(l + 1.0, t) * fx) * (1.0 - fy) + (at(l, t + 1.0) * (1.0 - fx) + at(l + 1.0, t + 1.0) * fx) * fy
+    };
+    let mut out = Vec::with_capacity(size * size * 4);
+    for i in 0..size * size {
+        let (x, y) = ((i % size) as f32 + 0.5, (i / size) as f32 + 0.5);
+        let mut ink = [sample(x, y); 4];
+        if let Some((cx, cy, r)) = dot {
+            let d = (x - cx).hypot(y - cy);
+            ink = ink.map(|v| v * (d - r * 1.35).clamp(0.0, 1.0));
+            let k = (r - d + 0.5).clamp(0.0, 1.0);
+            for (c, v) in ink.iter_mut().enumerate() {
+                *v = *v * (1.0 - k) + k * if c < 3 { (sum[c + 2] / n / 255.0).min(1.0) } else { 1.0 };
+            }
+        }
+        out.extend(ink.map(|v| (v * 255.0 + 0.5) as u8));
+    }
+    Some(out)
+}
+
+/// Same picture, drawn small and large.
+pub fn same(small: &[u8], large: &[u8], size: usize) -> bool {
+    let plane = |px: &[u8], c: usize| px.chunks_exact(4).map(|p| p[c] as f32 / 255.0).collect::<Vec<_>>();
+    let (Some(a), Some(b)) = (visible(&plane(small, 3), size), visible(&plane(large, 3), size)) else { return false };
+    let gap = |c| {
+        let (a, b) = (reduced(&plane(small, c), size, a), reduced(&plane(large, c), size, b));
+        a.iter().zip(&b).map(|(a, b)| (a - b).abs()).sum::<f32>() / a.len() as f32
+    };
+    (0..4).map(gap).sum::<f32>() / 4.0 < 0.067
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -113,12 +310,82 @@ mod tests {
         px
     }
 
+    /// An L in a frame of `margin`, on a tile or alone.
+    fn letter(margin: f32, ink: [u8; 3], tile: Option<[u8; 3]>, dot: Option<[u8; 3]>) -> Vec<u8> {
+        draw(64, move |x, y| {
+            if dot.is_some() && (x - 0.8).hypot(y - 0.2) < 0.14 {
+                return dot;
+            }
+            let (u, v) = ((x - margin) / (1.0 - 2.0 * margin), (y - margin) / (1.0 - 2.0 * margin));
+            let on = (0.0..1.0).contains(&u) && (0.0..1.0).contains(&v) && (u < 0.35 || v > 0.65);
+            if on { Some(ink) } else { tile }
+        })
+    }
+
+    #[test]
+    fn a_small_white_symbol_is_found_on_the_tile_of_its_program() {
+        let large = letter(0.25, [255; 3], Some([88, 101, 242]), None);
+        let at = |px: &[u8], x: usize, y: usize| <[u8; 4]>::try_from(&px[(y * 64 + x) * 4..][..4]).unwrap();
+        let plain = symbol(&letter(0.05, [230; 3], None, None), &large, 64).unwrap();
+        assert_eq!((at(&plain, 8, 8), at(&plain, 40, 20)), ([255; 4], [0; 4]));
+        let badged = symbol(&letter(0.05, [230; 3], None, Some([240, 40, 40])), &large, 64).unwrap();
+        assert_eq!((at(&badged, 8, 8), at(&badged, 51, 13)), ([255; 4], [40, 40, 240, 255]));
+        // Another symbol, and one with colours all over.
+        let ring = draw(64, |x, y| (0.3..0.45).contains(&(x - 0.5).hypot(y - 0.5)).then_some([255; 3]));
+        assert!(symbol(&ring, &large, 64).is_none());
+        assert!(symbol(&letter(0.05, [230, 40, 40], None, None), &large, 64).is_none());
+    }
+
+    #[test]
+    fn the_same_picture_is_known_with_other_margins() {
+        let large = letter(0.25, [200, 90, 30], None, None);
+        assert!(same(&letter(0.05, [200, 90, 30], None, None), &large, 64));
+        assert!(!same(&letter(0.05, [30, 90, 200], None, None), &large, 64));
+    }
+
     #[test]
     fn a_coloured_tile_is_recognised_with_its_colour() {
         let px = draw(64, |x, y| Some(if (x - 0.5).hypot(y - 0.5) < 0.2 { [255; 3] } else { [88, 101, 242] }));
         let s = analyze(&px, 64);
         assert!(s.full_bleed);
         assert!((s.edge.b - 242.0 / 255.0).abs() < 0.01 && (s.edge.r - 88.0 / 255.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn a_white_symbol_leaves_its_plate() {
+        // A blue disc with a white bar across, like many icons.
+        let paint = |plate: [u8; 4], bar: [u8; 4]| -> Vec<u8> {
+            let at = |i: usize| {
+                let (x, y) = ((i % 64) as f32 - 31.5, (i / 64) as f32 - 31.5);
+                if x.hypot(y) > 31.0 {
+                    [0; 4]
+                } else if y.abs() < 7.0 && x.abs() < 22.0 {
+                    bar
+                } else {
+                    plate
+                }
+            };
+            (0..64 * 64).flat_map(at).collect()
+        };
+        let out = emblem(&paint([0xb0, 0x50, 0x10, 0xff], [0xff; 4]), 64).unwrap();
+        assert_eq!(out[(32 * 64 + 32) * 4..][..4], [0xff; 4]);
+        assert_eq!(out[(10 * 64 + 32) * 4..][..4], [0; 4]);
+        // All white, or black on a colour: nothing to take out.
+        assert!(emblem(&paint([0xff; 4], [0xff; 4]), 64).is_none());
+        assert!(emblem(&paint([0x60, 0xd0, 0x20, 0xff], [0, 0, 0, 0xff]), 64).is_none());
+        assert!(emblem(&vec![0; 64 * 64 * 4], 64).is_none());
+    }
+
+    #[test]
+    fn a_battery_is_told_by_its_shape_and_its_figure() {
+        let block = |w: usize, h: usize| -> Vec<u8> {
+            (0..32 * 32).flat_map(|i| if i % 32 < w && i / 32 < h { [0xff; 4] } else { [0; 4] }).collect()
+        };
+        assert!(is_battery(&block(30, 16), 32) && is_battery(&block(14, 28), 32));
+        assert!(!is_battery(&block(28, 28), 32) && !is_battery(&block(0, 0), 32));
+        assert_eq!(percentage("G502 X LIGHTSPEED - 67% – 1 d 15 h left"), Some(0.67));
+        assert_eq!(percentage("Casque : 5 %"), Some(0.05));
+        assert_eq!((percentage("Steam"), percentage("% done"), percentage("é300%")), (None, None, None));
     }
 
     #[test]

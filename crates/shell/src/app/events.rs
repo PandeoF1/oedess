@@ -10,13 +10,19 @@ impl App {
             .flat_map(Screen::fixtures)
             .chain(self.settings.iter_mut().map(|s| &mut s.0))
             .chain(self.tasks.iter_mut().map(|t| &mut t.0))
+            .chain(self.probe.iter_mut().map(|t| &mut t.0))
             .chain(self.popup.iter_mut().map(|p| &mut p.surface))
             .find(|s| s.hwnd.0 as isize == h)
     }
 
     /// One of our windows, as opposed to what hangs from the edges.
     fn window(&mut self, h: isize) -> Option<&mut Surface> {
-        let all = self.settings.iter_mut().map(|s| &mut s.0).chain(self.tasks.iter_mut().map(|t| &mut t.0));
+        let all = self
+            .settings
+            .iter_mut()
+            .map(|s| &mut s.0)
+            .chain(self.tasks.iter_mut().map(|t| &mut t.0))
+            .chain(self.probe.iter_mut().map(|t| &mut t.0));
         all.into_iter().find(|s| s.hwnd.0 as isize == h)
     }
 
@@ -123,7 +129,12 @@ impl App {
         if let Gesture::Move { from, origin } = self.gesture {
             let mut p = POINT::default();
             let _ = unsafe { GetCursorPos(&mut p) };
-            let windows = self.settings.iter_mut().map(|s| &mut s.0).chain(self.tasks.iter_mut().map(|t| &mut t.0));
+            let windows = self
+                .settings
+                .iter_mut()
+                .map(|s| &mut s.0)
+                .chain(self.tasks.iter_mut().map(|t| &mut t.0))
+                .chain(self.probe.iter_mut().map(|t| &mut t.0));
             if let Some(s) = windows.into_iter().find(|s| s.hwnd.0 as isize == h) {
                 let (w, hh) = s.px;
                 // Repainted at every step: the glass bends what it passes over.
@@ -556,6 +567,8 @@ impl App {
                     self.act(Action::CloseSettings)?;
                 } else if self.tasks.as_ref().is_some_and(|(s, _)| s.hwnd.0 as isize == h) {
                     self.act(Action::CloseTasks)?;
+                } else if self.probe.as_ref().is_some_and(|(s, _)| s.hwnd.0 as isize == h) {
+                    self.act(Action::CloseProbe)?;
                 } else {
                     apps::focus(self.front);
                 }
@@ -712,6 +725,7 @@ impl App {
                 }
                 if let Some(l) = &s.live {
                     l.handled();
+                    self.counts.captures += 1;
                 }
                 // Sent before it was told to rest.
                 if s.live_areas.is_empty() || self.shot_until.is_some() {
@@ -777,6 +791,7 @@ impl App {
                         if self.popup.is_none() && !self.yields() {
                             self.screens.iter().for_each(Screen::to_front);
                         }
+                        self.keep_dark();
                         self.refresh_at = Some(Instant::now());
                     }
                     EVENT_OBJECT_LOCATIONCHANGE if lp != self.front => return Ok(()),
@@ -785,13 +800,39 @@ impl App {
                 }
                 soon(&mut self.refresh_at, 60);
             }
+            WM_DAWN => self.dawn(wp),
+            WM_TURNED => self.displays_turned(),
+            WM_SWITCH => {
+                if let Some(t) = winkey::Turn::from(wp) {
+                    self.turn(t)?;
+                }
+            }
+            WM_HOTKEY if wp == HOTKEY_SWITCH || wp == HOTKEY_SWITCH + 1 => self.finish_switch()?,
             WM_HOTKEY if wp == HOTKEY_LAUNCHER || wp == HOTKEY_WINDOWS => {
-                self.at = self.here();
+                // Where the user is looking, not where the last window happens to be.
+                self.at = self.under_pointer();
                 if self.panel() != Some(PanelKind::Launcher) {
                     self.call(self.at);
                 }
                 self.act(Action::Panel(PanelKind::Launcher))?;
             }
+            WM_HOTKEY if wp == HOTKEY_TITLE => {
+                if let Some(h) = title::take() {
+                    // As with any click on a title bar, the window comes first.
+                    apps::focus(h);
+                    self.front = h;
+                    self.model.bar.on_top = commands::is_on_top(h);
+                    self.close_popup(false);
+                    self.at = self.under_pointer();
+                    self.act(Action::Menu(MenuKind::Title))?;
+                }
+            }
+            WM_HOTKEY if wp == HOTKEY_LIGHTS => {
+                self.at = self.under_pointer();
+                self.read_displays();
+                self.turn_others();
+            }
+            WM_HOTKEY if wp == HOTKEY_ON_TOP => self.act(Action::OnTop(self.front))?,
             WM_HOTKEY => self.focus_fixture(wp == HOTKEY_DOCK),
             WM_POWERBROADCAST => self.read_power(),
             WM_DEVICECHANGE => self.pads_at = Some(Instant::now() + Duration::from_millis(700)),
@@ -817,8 +858,10 @@ impl App {
                 self.gesture = Gesture::None;
                 self.find_screens();
                 self.screens.iter_mut().for_each(Screen::stop_live);
+                self.read_displays();
                 let windows = self.settings.iter_mut().map(|s| (&mut s.0, settings::size()));
-                for (s, (w, h)) in windows.chain(self.tasks.iter_mut().map(|t| (&mut t.0, tasks::size()))) {
+                let windows = windows.chain(self.tasks.iter_mut().map(|t| (&mut t.0, tasks::size())));
+                for (s, (w, h)) in windows.chain(self.probe.iter_mut().map(|(s, v)| (s, v.size()))) {
                     // Its monitor may be gone.
                     let on = &self.screens[home(&self.screens, &s.screen_rect())];
                     let k = on.at.scale;

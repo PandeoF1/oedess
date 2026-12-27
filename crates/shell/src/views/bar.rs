@@ -12,10 +12,10 @@ use crate::model::{Action, Charge, Link, MenuKind, Model, PanelKind, Playing, Tr
 use crate::ui::{BODY, BODY_MEDIUM, Id, Node, Role, STRONG, Touch, Ui, id};
 
 const PAD: f32 = 8.0;
-const GLYPH: f32 = 17.0;
+const GLYPH: f32 = 18.0;
 const SMALL: TextStyle = TextStyle::new(12.0, Weight::Medium);
 /// Room for a temperature.
-const HEAT_W: f32 = 27.0;
+const HEAT_W: f32 = 28.0;
 const TINY: TextStyle = TextStyle::new(10.0, Weight::Semibold);
 
 pub struct BarView<'a> {
@@ -133,7 +133,6 @@ impl BarView<'_> {
                     optics: t.bar,
                     picture: ui.picture,
                     calm: 1.0,
-                    clear: false,
                     shadow: t.shadow * 0.55,
                     opacity: 1.0,
                 });
@@ -149,15 +148,16 @@ impl BarView<'_> {
         }
     }
 
-    fn heat(&self, m: &Model) -> Option<f32> {
-        m.stats.card.and_then(|c| c.heat).filter(|_| self.heat)
+    fn heat(&self, k: Module, m: &Model) -> Option<f32> {
+        let of = if k == Module::Cpu { m.stats.cpu_heat } else { m.stats.card.and_then(|c| c.heat) };
+        of.filter(|_| self.heat)
     }
 
     fn measure(&self, ui: &mut Ui, k: Module, m: &Model) -> Vec<Piece> {
         let one = |width: f32| vec![Piece { what: What::Module(k), width: width + 2.0 * PAD }];
         match k {
             Module::Logo => one(18.0),
-            Module::App => one(ui.d.measure(&m.bar.app, STRONG, 220.0).ceil()),
+            Module::App => one(ui.d.measure(&m.bar.app, STRONG, 220.0).ceil() + if m.bar.on_top { 19.0 } else { 0.0 }),
             Module::Menus if !m.bar.has_window => vec![],
             Module::Menus => {
                 let own = m.bar.menus.iter().enumerate().filter(|(_, t)| !t.is_empty()).map(|(i, t)| (MenuKind::App(i), t.clone()));
@@ -171,18 +171,18 @@ impl BarView<'_> {
             }
             Module::Tray => {
                 let (shown, rest) = m.bar.tray_split(app_room(self.zone.1 - self.zone.0));
-                let mut all: Vec<_> = shown.into_iter().map(|t| Piece { what: What::App(t.clone()), width: APP }).collect();
+                let mut all: Vec<_> = shown.into_iter().map(|t| Piece { what: What::App(t.clone()), width: app_width(t) }).collect();
                 if !rest.is_empty() {
                     all.insert(0, one(GLYPH - 2.0).remove(0));
                 }
                 all
             }
-            Module::Cpu | Module::Memory => one(GLYPH + 5.0 + SPARK_W),
+            Module::Memory => one(GLYPH + 5.0 + LEVEL_W),
             Module::Gpu if m.stats.card.is_none() => vec![],
-            Module::Gpu => one(GLYPH + 5.0 + SPARK_W + if self.heat(m).is_some() { HEAT_W } else { 0.0 }),
+            Module::Cpu | Module::Gpu => one(GLYPH + 5.0 + LEVEL_W + if self.heat(k, m).is_some() { HEAT_W } else { 0.0 }),
             Module::Media if self.center.contains(&k) => m.playing.as_ref().map_or(vec![], |p| {
                 let title = ui.d.measure(&p.track.title, BODY_MEDIUM, 220.0).ceil();
-                vec![Piece { what: What::Module(k), width: title + ISLAND }]
+                vec![Piece { what: What::Module(k), width: title + ISLAND + if m.others.is_empty() { 0.0 } else { DROP } }]
             }),
             Module::Media => m.playing.as_ref().map_or(vec![], |p| one(18.0 + 7.0 + ui.d.measure(&p.track.title, BODY, 150.0).ceil())),
             Module::Pads if m.bar.pads.is_empty() => vec![],
@@ -207,6 +207,12 @@ impl BarView<'_> {
             What::Menu(k, s) => (id(("menu", k)), s.clone(), Action::Menu(*k)),
             &What::Module(k) => (module_id(k), describe(ui, k, m), act(k)),
         };
+        let island_here = matches!(what, What::Module(Module::Media)) && self.center.contains(&Module::Media);
+        // Next to the pill, a drop for the player that is not on display.
+        let (r, drop) = match m.others.first() {
+            Some(o) if island_here => (Rect { w: r.w - DROP, ..r }, Some((Rect::new(r.right() - DROP + 4.0, r.y, r.h - 4.0, r.h), o))),
+            _ => (r, None),
+        };
         let touch = ui.node(Node {
             id: key,
             rect: r,
@@ -219,6 +225,9 @@ impl BarView<'_> {
         });
         if let (What::Module(Module::Media), Some(p)) = (&what, m.playing.as_ref().filter(|_| self.center.contains(&Module::Media))) {
             island(ui, r, p, m.pulse, touch);
+            if let Some((d, other)) = drop {
+                other_player(ui, d, other);
+            }
             ui.focus_ring(key, r.inset_xy(0.0, 2.0), r.h * 0.5);
             return;
         }
@@ -238,15 +247,19 @@ impl BarView<'_> {
             What::Module(k) => match k {
                 Module::Logo => ui.d.glyph(Glyph::Mark, Rect::new(inner.x, r.y + (r.h - 18.0) * 0.5, 18.0, 18.0), ink),
                 Module::App => {
-                    ui.d.text(&m.bar.app, STRONG, inner, Align::Left, ink);
+                    let w = ui.d.text(&m.bar.app, STRONG, inner, Align::Left, ink);
+                    if m.bar.on_top {
+                        ui.d.glyph(Glyph::Pin, Rect::new(inner.x + w.ceil() + 5.0, square.y + 2.0, 14.0, 14.0), ink.fade(0.75));
+                    }
                 }
                 Module::Menus => {}
                 Module::Tray => ui.d.glyph(Glyph::Chevrons, square.inset(1.0).translate(-1.0, 0.0), ink),
-                Module::Cpu => gauge(ui, square, Glyph::Processor, m.stats.cpu.iter(), ink),
-                Module::Memory => gauge(ui, square, Glyph::Memory, m.stats.mem.iter(), ink),
-                Module::Gpu => {
-                    gauge(ui, square, Glyph::Graphics, m.stats.gpu.iter(), ink);
-                    if let Some(h) = self.heat(m) {
+                Module::Memory => gauge(ui, square, Glyph::Memory, m.stats.mem.last(), ink),
+                Module::Cpu | Module::Gpu => {
+                    let own = k == Module::Cpu;
+                    let (glyph, load) = if own { (Glyph::Processor, &m.stats.cpu) } else { (Glyph::Graphics, &m.stats.gpu) };
+                    gauge(ui, square, glyph, load.last(), ink);
+                    if let Some(h) = self.heat(k, m) {
                         let hot = if h >= 83.0 { Color::hex(0xff6a4d) } else { ink };
                         ui.d.text(&format!("{h:.0}°"), SMALL, inner, Align::Right, hot);
                     }
@@ -297,6 +310,30 @@ impl BarView<'_> {
 /// Room around the title of the island: the cover, the bars and the gaps.
 const ISLAND: f32 = 74.0;
 
+/// Room for the player next to it.
+const DROP: f32 = 34.0;
+
+/// Another player, in a drop of its own: a click exchanges them.
+fn other_player(ui: &mut Ui, r: Rect, p: &Playing) {
+    let d = r.w.min(r.h - 4.0);
+    let (cx, cy) = r.center();
+    let disc = Rect::new(cx - d * 0.5, cy - d * 0.5, d, d);
+    let nid = id("other-player");
+    let label = format!("{}, {}", p.track.title, p.track.artist);
+    let touch = ui.button(nid, r, &label, Action::ShowPlayer(p.track.source.clone()));
+    ui.d.fill(disc, d * 0.5, Color::hex(0x050507));
+    let ink = Color::WHITE.alpha(if p.track.playing { 1.0 } else { 0.62 });
+    match p.cover {
+        Some(icon) => {
+            let c = disc.inset(4.0);
+            ui.d.icon(IconDraw { id: icon, rect: c, radius: c.w * 0.5, glyph: 0.0, ink, opacity: ink.a });
+        }
+        None => ui.d.glyph(Glyph::Music, disc.inset(6.0), ink),
+    }
+    ui.wash(disc, d * 0.5, touch, Color::WHITE);
+    ui.focus_ring(nid, disc, d * 0.5);
+}
+
 /// What is playing, in the middle of the bar: a black drop, whatever the wallpaper.
 fn island(ui: &mut Ui, r: Rect, p: &Playing, pulse: Option<[f32; 3]>, touch: Touch) {
     let r = r.inset_xy(0.0, 2.0);
@@ -322,6 +359,10 @@ fn island(ui: &mut Ui, r: Rect, p: &Playing, pulse: Option<[f32; 3]>, touch: Tou
 }
 
 /// The notification icon of an application: a click goes to the application, and so does a right click.
+fn app_width(t: &TrayIcon) -> f32 {
+    if t.level.is_some() { GLYPH + 5.0 + LEVEL_W + 2.0 * PAD } else { APP }
+}
+
 fn app(ui: &mut Ui, t: &TrayIcon, r: Rect, ink: Color) {
     let nid = id(("app", t.key));
     let touch = ui.node(Node {
@@ -336,7 +377,14 @@ fn app(ui: &mut Ui, t: &TrayIcon, r: Rect, ink: Color) {
     });
     let pill = r.inset_xy(1.0, (r.h - 24.0).max(6.0) * 0.5);
     ui.wash(pill, 7.0, touch, ink);
-    super::tray_icon(ui, t, Rect::new(r.x + (r.w - 16.0) * 0.5, r.y + (r.h - 16.0) * 0.5, 16.0, 16.0), ink, 1.0);
+    if let Some(v) = t.level {
+        let square = Rect::new(r.x + PAD, r.y + (r.h - GLYPH) * 0.5, GLYPH, GLYPH);
+        super::tray_icon(ui, t, square.inset(1.0), ink, 1.0);
+        let low = if v <= 0.15 { Color::hex(0xff6a4d) } else { ink };
+        tube(ui, square, v, ink, low);
+    } else {
+        super::tray_icon(ui, t, Rect::new(r.x + (r.w - 16.0) * 0.5, r.y + (r.h - 16.0) * 0.5, 16.0, 16.0), ink, 1.0);
+    }
     ui.focus_ring(nid, pill, 7.0);
 }
 
@@ -367,7 +415,10 @@ fn describe(ui: &Ui, k: Module, m: &Model) -> String {
         Module::Logo => "Œdess".into(),
         Module::App | Module::Menus => m.bar.app.clone(),
         Module::Tray => S::HiddenIcons.get(l).into(),
-        Module::Cpu => format!("{} {}", S::Processor.get(l), percent(m.stats.cpu.last(), l)),
+        Module::Cpu => {
+            let heat = m.stats.cpu_heat.map_or(String::new(), |h| format!(", {}", super::panel::degrees(h, l)));
+            format!("{} {}{heat}", S::Processor.get(l), percent(m.stats.cpu.last(), l))
+        }
         Module::Memory => format!("{} {}", S::Memory.get(l), percent(m.stats.mem.last(), l)),
         Module::Gpu => {
             let heat = m.stats.card.and_then(|c| c.heat).map_or(String::new(), |h| format!(", {}", super::panel::degrees(h, l)));
@@ -417,21 +468,20 @@ pub fn link(l: Link) -> Glyph {
     }
 }
 
-const BARS: usize = 7;
-const SPARK_W: f32 = BARS as f32 * 3.0 - 1.0;
+const LEVEL_W: f32 = 4.0;
 
-/// A glyph followed by the last few samples: the trend says more than a bare percentage.
-fn gauge(ui: &mut Ui, r: Rect, g: Glyph, samples: impl Iterator<Item = f32>, ink: Color) {
+/// A glyph and how full it is, as a level in a tube: sharp at any value, and read at a glance.
+fn gauge(ui: &mut Ui, r: Rect, g: Glyph, level: f32, ink: Color) {
     ui.d.glyph(g, r, ink);
-    let all: Vec<f32> = samples.collect();
-    let (top, h) = (r.y + 2.0, r.h - 4.0);
-    for (i, v) in all[all.len() - BARS..].iter().enumerate() {
-        let x = r.right() + 5.0 + i as f32 * 3.0;
-        // The bars grow from a dotted baseline, brightest on the right: the last one is the present.
-        let bh = (h * v.clamp(0.0, 1.0)).max(2.0);
-        let c = ink.alpha(0.40 + 0.60 * i as f32 / (BARS - 1) as f32);
-        ui.d.fill(Rect::new(x, top + h - bh, 2.0, bh), 1.0, c);
-    }
+    tube(ui, r, level, ink, if level >= 0.9 { Color::hex(0xff6a4d) } else { ink });
+}
+
+/// To the right of `r`.
+fn tube(ui: &mut Ui, r: Rect, level: f32, ink: Color, full: Color) {
+    let tube = ui.d.snap(Rect::new(r.right() + 5.0, r.y + 1.0, LEVEL_W, r.h - 2.0));
+    ui.d.fill(tube, LEVEL_W * 0.5, ink.alpha(0.26));
+    let h = (tube.h * level.clamp(0.0, 1.0)).max(LEVEL_W);
+    ui.d.fill(ui.d.snap(Rect::new(tube.x, tube.bottom() - h, LEVEL_W, h)), LEVEL_W * 0.5, full);
 }
 
 fn battery(ui: &mut Ui, r: Rect, m: &Model, ink: Color) {

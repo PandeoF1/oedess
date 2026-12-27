@@ -134,7 +134,8 @@ float4 ps_ui(Varying i) : SV_Target
     {
         // p: radius (0 = keep the icon's own outline), glyph amount (negative: repaint the greys); q: slice, 1 / slice scale; c1: colour of the icon's own tile
         float2 t = (i.px - i.rect.xy) / i.rect.zw;
-        float4 c = t_icons.Sample(s_linear, float3(i.aux.xy + t * i.aux.zw, i.q.x));
+        // Between two reductions, rather the sharper one.
+        float4 c = t_icons.SampleBias(s_linear, float3(i.aux.xy + t * i.aux.zw, i.q.x), -0.6);
         c *= all(t >= 0) && all(t <= 1);
         if (i.p.y > 0)
         {
@@ -185,8 +186,7 @@ float3 hazy(float2 px, float radius)
 }
 
 // p: radius, bezel, refraction, dispersion
-// q: rim, saturation, reach of the neck, kind. c0: tint. c1: how much of the picture to draw, calm, opacity, and the blur of
-// the body in pixels (0: the picture blurred beforehand, which is softer still)
+// q: rim, saturation, reach of the neck, kind. c0: tint. c1: how much of the picture to draw, calm, opacity
 float4 ps_glass(Varying i) : SV_Target
 {
     float2 n;
@@ -200,16 +200,19 @@ float4 ps_glass(Varying i) : SV_Target
     float bezel = max(min(i.p.y, min(i.rect.z, i.rect.w) * 0.5), 0.5);
     float t = saturate(1 + d / bezel);
     float bend = lerp(1 - sqrt(saturate(1 - t * t)), t * t * t, 0.3);
-    float2 pull = -n * bend * bezel * i.p.z * 2.4;
+    float2 pull = -n * bend * bezel * i.p.z * 1.5;
+
+    // What surrounds this point, at large. The glass answers to it, so that it looks the same over night and over snow.
+    float3 around = i.c1.x > 0 ? t_blur.SampleLevel(s_linear, i.px * g_backdrop.zw + g_backdrop.xy, 0).rgb : 0.35;
+    float bright = luma(around);
 
     float3 c = 0;
     if (i.c1.x > 0)
     {
         // The rim is thin glass: less frosted than the body.
         const float WIDE = 10 * g_view.w;
-        float body_blur = i.c1.w > 0 ? i.c1.w : 2 * WIDE;
         // Never quite sharp: letters bent this much would show the pixels they are made of, and their coloured edges.
-        float radius = lerp(body_blur, 2.6 * g_view.w, smoothstep(0.02, 0.55, bend));
+        float radius = lerp(2 * WIDE, 3.2 * g_view.w, smoothstep(0.02, 0.60, bend));
         // Past what a few samples can cover, the picture blurred beforehand takes over.
         float far = saturate(radius / WIDE - 1);
         float3 spread = 1 + float3(-0.16, 0, 0.16) * i.p.w;
@@ -237,20 +240,29 @@ float4 ps_glass(Varying i) : SV_Target
         float y = lerp(x, legible * (1 - exp(-x / legible)), i.c1.y);
         c = night ? c * (y / max(x, 0.001)) : 1 - (1 - c) * (y / max(x, 0.001));
         c = lerp(c, i.c0.rgb, i.c0.a);
+        // Glass scatters a little light of its own: over black, it would be a hole with an outline.
+        c = lerp(c, 1, 0.12 * (1 - bright) * (1 - i.c0.a));
         // A slab lit from above: a breath lighter at the top, darker at the foot.
         float v = saturate((i.px.y - i.rect.y) / i.rect.w);
-        c = saturate(c + lerp(0.030, -0.025, v) * i.q.x);
+        c = saturate(c + lerp(0.018, -0.016, v) * i.q.x);
     }
     // Nothing can be computed from the blur of the system: a plain veil stands in for all of the above.
     float veil = 1 - (1 - i.c0.a) * (1 - 0.55 * i.c1.y);
     float4 glass = lerp(float4(i.c0.rgb, 1) * veil, float4(c, 1), i.c1.x);
 
-    // Light from the upper left: a hairline that fades where the rim turns away, caught again on the opposite side.
-    float facing = dot(n, normalize(float2(-0.55, -0.85)));
-    float line_ = smoothstep(0, 1, 1 - abs(d + 1.1 * g_view.w) / (1.3 * g_view.w));
-    float glow = pow(t, 4) * 0.20;
-    float light = (line_ * (0.20 + 0.75 * pow(abs(facing), 2)) + glow * (0.35 + 0.65 * abs(facing))) * i.q.x;
-    glass = light >= 0 ? glass + (1 - glass) * light : float4(glass.rgb * (1 + light), glass.a);
+    // Light from the upper left, that crosses the slab and comes out, weaker, on the other side: brightest in these two corners,
+    // gone in the others. It takes the colour of the surroundings, and as much strength as they can bear: over a dark place a
+    // white line would be all one sees.
+    float facing = dot(n, normalize(float2(-0.62, -0.78)));
+    float lit = 0.16 + 0.84 * pow(saturate(facing), 2) + 0.42 * pow(saturate(-facing), 2);
+    float edge = saturate(1 + d / (8 * g_view.w));
+    float hairline = smoothstep(0, 1, 1 - abs(d + 0.9 * g_view.w) / (1.1 * g_view.w));
+    float light = (hairline * lerp(0.36, 0.66, smoothstep(0.02, 0.60, bright)) + edge * edge * edge * 0.10) * lit * i.q.x;
+    float3 hue = lerp(1, around / max(max(around.r, max(around.g, around.b)), 0.05), 0.30);
+    // Over a bright place the light no longer shows: the far side of the rim, in its own shade, draws the shape instead.
+    float shade = edge * edge * (0.5 - 0.5 * facing) * bright * 0.14 * i.q.x;
+    glass.rgb *= 1 - shade;
+    glass = float4(lerp(glass.rgb, hue, light), lerp(glass.a, 1, light));
     glass.rgb += (noise(i.pos.xy) - 0.5) / 255 * glass.a;
     return glass * cover;
 }

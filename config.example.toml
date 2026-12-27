@@ -18,7 +18,7 @@ mode = "live"
 screenshots = true          # step into the picture when a screenshot is taken (Print Screen, Win+Shift+S)
 # refraction = 1.0          # 0..1
 # blur = 0.25               # 0..1
-# tint = 0.04               # 0..1
+# tint = 0.12               # 0..1
 # dispersion = 0.25         # 0..1
 
 [motion]
@@ -81,5 +81,13 @@ cities = ["new-york", "london", "dubai", "tokyo"]
 interval = 3.0              # seconds between samples while no panel is open
 temperatures = true         # of the graphics card, in the bar
 
+[plugins]
+prism = true                # the Minecraft instances of Prism Launcher, in the search and in the dock
+
+[displays]
+disable = false             # turning a screen off: false covers it in black, true takes it out of the desktop for a while
+
 [apps]
 task_manager = true         # false: the menus open the one of Windows
+switcher = true             # false: Alt+Tab opens the one of Windows
+title_menu = true           # a right click on any title bar: keep on top, tile, close. With Shift, the one of Windows

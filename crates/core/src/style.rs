@@ -95,12 +95,12 @@ impl Theme {
         let solid = c.glass.mode == GlassMode::Solid || !sys.transparency || sys.high_contrast;
         let accent = Color::parse(&c.accent).unwrap_or(sys.accent).alpha(1.0);
         let ink = if dark { Color::WHITE } else { Color::hex(0x101216) };
-        let base = if dark { Color::hex(0x15181d) } else { Color::hex(0xf4f6f9) };
+        let base = if dark { Color::hex(0x1a1d23) } else { Color::hex(0xf4f6f9) };
 
         // (bezel, refraction, dispersion, frost, tint of the dock and of what holds text, rim)
         let (bezel, refraction, dispersion, frost, tints, rim) = match c.style {
-            Style::Onde => (30.0, 1.0, 0.25, 0.25, (0.04, 0.12), 1.0),
-            Style::Cupertino => (26.0, 0.85, 0.12, 0.30, (0.05, 0.14), 0.90),
+            Style::Onde => (26.0, 1.0, 0.25, 0.25, (0.12, 0.20), 1.0),
+            Style::Cupertino => (20.0, 0.85, 0.10, 0.30, (0.18, 0.26), 0.90),
             Style::Ilots => (9.0, 0.35, 0.0, 0.85, (0.50, 0.62), 0.30),
         };
         let optics = |tint: f32, k_tint: f32, k_bezel: f32| {
@@ -148,8 +148,8 @@ impl Theme {
             } else {
                 0.10
             }),
-            shadow: if dark { 0.42 } else { 0.24 },
-            panel: optics(tints.1, 1.9, 0.9),
+            shadow: if dark { 0.38 } else { 0.22 },
+            panel: optics(tints.1, 1.4, 1.0),
             dock: optics(tints.0, 1.0, 1.0),
             bar: optics(tints.0 * 1.15, 1.15, 0.6),
 

@@ -45,6 +45,11 @@ pub enum Action {
     Radio(RadioKind, bool),
     DarkMode(bool),
     Media(MediaOp),
+    /// Plays or pauses another player than the one on display, and brings it to the front.
+    OtherToggle(String),
+    ShowPlayer(String),
+    /// Picks a window in the list of Alt+Tab.
+    SwitchTo(usize),
     /// Where to go in the track, 0..=1.
     Seek(f32),
     /// A click on a file of the desktop. The second one in a row opens it.
@@ -94,6 +99,16 @@ pub enum Action {
     TaskSort(bool),
     TaskEnd,
     CloseTasks,
+    /// Turns this monitor off, or on again.
+    TurnDisplay(String),
+    TurnOthers,
+    /// What oedess itself is doing.
+    OpenProbe,
+    CloseProbe,
+    CopyProbe,
+    OpenLog,
+    /// Keeps a window above the others, or no longer.
+    OnTop(isize),
     Quit,
 }
 
@@ -132,6 +147,8 @@ pub enum MenuKind {
     Edit,
     View,
     Window,
+    /// The same from the title bar of the window itself.
+    Title,
     /// The application in front: its windows, and what the dock offers for it.
     Front,
     /// Keyboard layouts.
@@ -163,6 +180,8 @@ pub enum PanelKind {
     Battery,
     Launcher,
     About,
+    /// Turns monitors off and on.
+    Displays,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -224,6 +243,7 @@ pub enum Tab {
     Dock,
     Bar,
     Widgets,
+    Plugins,
     General,
 }
 
@@ -278,6 +298,8 @@ pub struct TrayIcon {
     pub icon: Option<IconId>,
     /// Its picture is good at any size, and not only at the one it was drawn for.
     pub fine: bool,
+    /// It only tells the charge of something: how much is left, 0..=1.
+    pub level: Option<f32>,
     pub tip: String,
     pub program: String,
     /// In the bar rather than behind the arrows, if there is room.
@@ -293,6 +315,8 @@ impl TrayIcon {
 #[derive(Clone, Debug, Default)]
 pub struct Bar {
     pub app: String,
+    /// The window in front stays above the others.
+    pub on_top: bool,
     pub has_window: bool,
     /// Titles of the application's own menus; empty when it has none that can be read.
     pub menus: Vec<String>,
@@ -366,6 +390,11 @@ pub struct Stats {
     pub gpu: History<SAMPLES>,
     /// Of the graphics card, 0..=1 for 0..=100 °C.
     pub heat: History<SAMPLES>,
+    /// Of the processor, when a program that can read it is running.
+    pub cpu_heat: Option<f32>,
+    pub cpu_heats: History<SAMPLES>,
+    /// Otherwise one that could, and where it is.
+    pub cpu_reader: Option<(&'static str, String)>,
 }
 
 /// Slow things, answered by a helper thread while a panel that shows them is open.
@@ -490,6 +519,8 @@ pub struct Pulled {
 pub struct Playing {
     pub track: Track,
     pub cover: Option<IconId>,
+    /// Of that cover, at large.
+    pub tone: Option<oedess_core::color::Color>,
     /// When `track.position` was true.
     pub since: std::time::Instant,
     /// Of the player alone, once it has made a sound.
@@ -551,8 +582,28 @@ pub struct Traffic {
     pub past: History<SAMPLES>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Lit {
+    On,
+    /// Under a black window.
+    Black,
+    /// Out of the desktop.
+    Off,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Display {
+    pub device: String,
+    /// Left, top, right, bottom, when everything is on.
+    pub place: [f32; 4],
+    pub state: Lit,
+}
+
 #[derive(Default)]
 pub struct Model {
+    pub displays: Vec<Display>,
+    /// Turning a monitor off takes it out of the desktop.
+    pub disable: bool,
     pub dock: Vec<DockItem>,
     pub bar: Bar,
     pub stats: Stats,
@@ -566,6 +617,8 @@ pub struct Model {
     /// Everything that runs, while the task manager is open.
     pub tasks: Vec<Process>,
     pub playing: Option<Playing>,
+    /// The other players, those one can hear first.
+    pub others: Vec<Playing>,
     pub weather: Option<Weather>,
     pub weather_failed: bool,
     /// Hours and minutes.
@@ -587,6 +640,8 @@ pub struct Model {
     pub pulse: Option<[f32; 3]>,
     pub dark: bool,
     pub autostart: bool,
+    /// Prism Launcher is installed.
+    pub prism: bool,
     /// Windows is set to show no animations.
     pub motionless: bool,
     pub config_error: Option<String>,

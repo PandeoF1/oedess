@@ -22,9 +22,12 @@ use crate::model::MediaOp;
 
 pub enum Note {
     Changed,
-    Do(MediaOp),
+    /// To the player of this name.
+    Do(String, MediaOp),
     /// 0..=1 of the length.
-    Seek(f32),
+    Seek(String, f32),
+    /// Bring this player before the others.
+    Show(String),
 }
 
 #[derive(Clone, Default, PartialEq)]
@@ -39,8 +42,8 @@ pub struct Track {
     pub length: f32,
 }
 
-/// The track, and its cover when it is not the same one as before.
-pub type News = Option<(Track, Option<Option<Vec<u8>>>)>;
+/// The tracks of all players, the one to show first, each with its cover when it is not the same one as before.
+pub type News = Vec<(Track, Option<Option<Vec<u8>>>)>;
 
 pub struct Player {
     tx: Sender<Note>,
@@ -92,76 +95,115 @@ fn id(s: &Session) -> String {
     s.SourceAppUserModelId().map(|h| h.to_string()).unwrap_or_default()
 }
 
-/// The one Windows prefers, unless music is playing next to a paused video.
-fn pick(m: &Manager) -> Option<Session> {
-    let current = m.GetCurrentSession().ok();
-    if current.as_ref().is_some_and(is_playing) {
-        return current;
+/// A player we listen to.
+struct Watched {
+    session: Session,
+    source: String,
+    events: [i64; 3],
+    playing: bool,
+    /// Grows each time one of them starts: the highest is the latest.
+    started: u64,
+    track: Option<Track>,
+    /// The track its cover was sent for.
+    cover: String,
+}
+
+impl Watched {
+    fn new(session: Session, source: String, bell: &Sender<Note>) -> Result<Self> {
+        let ring = || {
+            let b = bell.clone();
+            move || drop(b.send(Note::Changed))
+        };
+        let (a, b, c) = (ring(), ring(), ring());
+        let events = [
+            session.MediaPropertiesChanged(&TypedEventHandler::new(move |_, _| {
+                a();
+                Ok(())
+            }))?,
+            session.PlaybackInfoChanged(&TypedEventHandler::new(move |_, _| {
+                b();
+                Ok(())
+            }))?,
+            session.TimelinePropertiesChanged(&TypedEventHandler::new(move |_, _| {
+                c();
+                Ok(())
+            }))?,
+        ];
+        Ok(Self { session, source, events, playing: false, started: 0, track: None, cover: String::new() })
     }
-    let all: Vec<Session> = m.GetSessions().map(|l| l.into_iter().collect()).unwrap_or_default();
-    all.into_iter().find(is_playing).or(current)
+}
+
+impl Drop for Watched {
+    fn drop(&mut self) {
+        let [a, b, c] = self.events;
+        let _ = self.session.RemoveMediaPropertiesChanged(a);
+        let _ = self.session.RemovePlaybackInfoChanged(b);
+        let _ = self.session.RemoveTimelinePropertiesChanged(c);
+    }
+}
+
+/// Which player comes first: the one that was asked for, or else the latest to have started among those that play, or else the
+/// one Windows prefers. For each: its name, whether it plays, and when it started.
+fn leader(all: &[(&str, bool, u64)], chosen: &str, preferred: &str) -> usize {
+    let named = |n: &str| all.iter().position(|a| !n.is_empty() && a.0 == n);
+    let latest = || all.iter().enumerate().filter(|(_, a)| a.1).max_by_key(|(_, a)| a.2).map(|(i, _)| i);
+    named(chosen).or_else(latest).or_else(|| named(preferred)).unwrap_or(0)
 }
 
 fn listen(rx: &Receiver<Note>, bell: Sender<Note>, send: impl Fn(News) -> bool) -> Result<()> {
     let m = Manager::RequestAsync()?.join()?;
-    let ring = |b: &Sender<Note>| {
-        let b = b.clone();
-        move || drop(b.send(Note::Changed))
-    };
-    let (a, b) = (ring(&bell), ring(&bell));
+    let (a, b) = (bell.clone(), bell.clone());
     m.CurrentSessionChanged(&TypedEventHandler::new(move |_, _| {
-        a();
+        let _ = a.send(Note::Changed);
         Ok(())
     }))?;
     m.SessionsChanged(&TypedEventHandler::new(move |_, _| {
-        b();
+        let _ = b.send(Note::Changed);
         Ok(())
     }))?;
-    let mut watched: Option<(Session, String, [i64; 3])> = None;
-    let mut told: Option<Track> = None;
-    let mut cover = String::new();
-    let mut first = true;
+    let mut all: Vec<Watched> = Vec::new();
+    let mut told: Vec<Track> = Vec::new();
+    let (mut starts, mut chosen, mut first) = (0, String::new(), true);
     loop {
-        let now = pick(&m);
-        let name = now.as_ref().map(id).unwrap_or_default();
-        if watched.as_ref().map(|w| w.1.as_str()).unwrap_or_default() != name {
-            if let Some((s, _, t)) = watched.take() {
-                let _ = s.RemoveMediaPropertiesChanged(t[0]);
-                let _ = s.RemovePlaybackInfoChanged(t[1]);
-                let _ = s.RemoveTimelinePropertiesChanged(t[2]);
-            }
-            if let Some(s) = &now {
-                let (a, b, c) = (ring(&bell), ring(&bell), ring(&bell));
-                let t = [
-                    s.MediaPropertiesChanged(&TypedEventHandler::new(move |_, _| {
-                        a();
-                        Ok(())
-                    }))?,
-                    s.PlaybackInfoChanged(&TypedEventHandler::new(move |_, _| {
-                        b();
-                        Ok(())
-                    }))?,
-                    s.TimelinePropertiesChanged(&TypedEventHandler::new(move |_, _| {
-                        c();
-                        Ok(())
-                    }))?,
-                ];
-                watched = Some((s.clone(), name.clone(), t));
+        let sessions: Vec<Session> = m.GetSessions().map(|l| l.into_iter().collect()).unwrap_or_default();
+        let named: Vec<(String, Session)> = sessions.into_iter().map(|s| (id(&s), s)).collect();
+        // A player that was closed and opened again bears the same name, but it is another session.
+        all.retain(|w| named.iter().any(|(n, s)| *n == w.source && *s == w.session));
+        for (name, s) in named {
+            if !all.iter().any(|w| w.source == name) {
+                all.push(Watched::new(s, name, &bell)?);
             }
         }
-        let track = now.as_ref().and_then(|s| track(s, name).ok()).filter(|t| !t.title.is_empty());
-        if first || track != told {
-            first = false;
-            let news = track.as_ref().map(|t| {
-                let which = format!("{}\n{}\n{}", t.source, t.artist, t.title);
-                let new = (which != cover).then(|| now.as_ref().and_then(|s| picture(s).ok()));
-                cover = which;
-                (t.clone(), new)
-            });
-            if track.is_none() {
-                cover.clear();
+        for w in &mut all {
+            let playing = is_playing(&w.session);
+            if playing && !w.playing {
+                starts += 1;
+                w.started = starts;
+                // What was picked by hand gives way to what is started next.
+                if !first && w.source != chosen {
+                    chosen.clear();
+                }
             }
-            told = track;
+            w.playing = playing;
+            w.track = track(&w.session, w.source.clone()).ok().filter(|t| !t.title.is_empty());
+        }
+        let preferred = m.GetCurrentSession().map(|s| id(&s)).unwrap_or_default();
+        let shown: Vec<_> = all.iter().filter(|w| w.track.is_some()).map(|w| (w.source.as_str(), w.playing, w.started)).collect();
+        let lead = shown.get(leader(&shown, &chosen, &preferred)).map(|l| l.0.to_owned()).unwrap_or_default();
+        all.sort_by_key(|w| (w.source != lead, !w.playing, std::cmp::Reverse(w.started)));
+
+        let tracks: Vec<Track> = all.iter().filter_map(|w| w.track.clone()).collect();
+        if first || tracks != told {
+            first = false;
+            let mut news = Vec::new();
+            for w in &mut all {
+                let Some(t) = &w.track else { continue };
+                let which = format!("{}\n{}", t.artist, t.title);
+                let new = (which != w.cover).then(|| picture(&w.session).ok());
+                w.cover = which;
+                news.push((t.clone(), new));
+            }
+            told = tracks;
             if !send(news) {
                 return Ok(());
             }
@@ -171,10 +213,16 @@ fn listen(rx: &Receiver<Note>, bell: Sender<Note>, send: impl Fn(News) -> bool) 
         let mut heard = false;
         let until = Instant::now() + Duration::from_millis(250);
         loop {
+            let of = |source: &str| all.iter().find(|w| w.source == source);
             match rx.recv_timeout(wait) {
                 Ok(Note::Changed) => heard = true,
-                Ok(Note::Do(op)) => {
-                    if let Some(s) = &now {
+                Ok(Note::Show(source)) => {
+                    chosen = source;
+                    break;
+                }
+                Ok(Note::Do(source, op)) => {
+                    if let Some(w) = of(&source) {
+                        let s = &w.session;
                         let _ = match op {
                             MediaOp::Previous => s.TrySkipPreviousAsync(),
                             MediaOp::Toggle => s.TryTogglePlayPauseAsync(),
@@ -183,9 +231,10 @@ fn listen(rx: &Receiver<Note>, bell: Sender<Note>, send: impl Fn(News) -> bool) 
                         .and_then(|o| o.join());
                     }
                 }
-                Ok(Note::Seek(v)) => {
-                    if let (Some(s), Some(t)) = (&now, &told) {
-                        let _ = s.TryChangePlaybackPositionAsync((v.clamp(0.0, 1.0) * t.length * 1e7) as i64).and_then(|o| o.join());
+                Ok(Note::Seek(source, v)) => {
+                    if let Some((w, t)) = of(&source).and_then(|w| Some((w, w.track.as_ref()?))) {
+                        let at = (v.clamp(0.0, 1.0) * t.length * 1e7) as i64;
+                        let _ = w.session.TryChangePlaybackPositionAsync(at).and_then(|o| o.join());
                     }
                 }
                 Err(RecvTimeoutError::Timeout) => break,
@@ -232,4 +281,24 @@ fn picture(s: &Session) -> Result<Vec<u8>> {
     let mut bytes = vec![0u8; r.UnconsumedBufferLength()? as usize];
     r.ReadBytes(&mut bytes)?;
     Ok(image::decode(&bytes, SIDE as u32)?.px)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::leader;
+
+    #[test]
+    fn what_plays_comes_before_what_waits() {
+        let all = |spotify, web| [("spotify", spotify, 1), ("web", web, 2)];
+        // A video next to paused music, whatever Windows prefers.
+        assert_eq!(leader(&all(false, true), "", "spotify"), 1);
+        assert_eq!(leader(&all(true, false), "", "web"), 0);
+        // Both: the latest. None: the one of Windows.
+        assert_eq!(leader(&all(true, true), "", "spotify"), 1);
+        assert_eq!(leader(&all(false, false), "", "web"), 1);
+        // Asked for.
+        assert_eq!(leader(&all(false, true), "spotify", "web"), 0);
+        assert_eq!(leader(&all(false, true), "gone", "web"), 1);
+        assert_eq!(leader(&[], "", ""), 0);
+    }
 }

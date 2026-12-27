@@ -14,6 +14,11 @@ fn main() {
         .expect("embedding the manifest");
         resources();
     }
+    // Which state of the sources this is, for the diagnostics.
+    let commit = std::process::Command::new("git").args(["rev-parse", "--short", "HEAD"]).output();
+    let commit = commit.ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned());
+    println!("cargo:rustc-env=OEDESS_COMMIT={}", commit.unwrap_or("?".into()));
+    println!("cargo:rerun-if-changed=../../.git/logs/HEAD");
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed={ICON}");
 }

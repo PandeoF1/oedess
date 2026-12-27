@@ -104,7 +104,7 @@ strings! {
     Off: "Off", "Désactivé";
     Unavailable: "Unavailable", "Indisponible";
     WindowsQuickSettings: "Windows Quick Settings…", "Réglages rapides de Windows…";
-    Notifications: "Notifications…", "Notifications…";
+    Notifications: "Windows notifications…", "Notifications de Windows…";
     PreviousMonth: "Previous month", "Mois précédent";
     NextMonth: "Next month", "Mois suivant";
     Networks: "Networks", "Réseaux à portée";
@@ -169,7 +169,6 @@ strings! {
     AgendaNone: "Private iCal address", "Adresse iCal privée";
     AgendaHint: "Google Calendar on the web: Settings, the calendar, “Secret address in iCal format”. Copy it, click the field, Ctrl+V. It stays on this PC.",
         "Google Agenda sur le web : Paramètres, l’agenda voulu, « Adresse secrète au format iCal ». La copier, cliquer le champ, Ctrl+V. Elle reste sur ce PC.";
-    LinkAgenda: "Link my calendar…", "Relier mon agenda…";
     OpenAgenda: "Open Google Calendar…", "Ouvrir Google Agenda…";
     NewEvent: "New event", "Nouvel événement";
     NoEvent: "Nothing planned", "Rien de prévu";
@@ -244,11 +243,13 @@ strings! {
     ChargeMedium: "Battery half full", "Batterie à moitié";
     ChargeFull: "Battery full", "Batterie pleine";
     Temperature: "Temperature", "Température";
+    HeatAdvice: "Windows keeps it to itself: another program must read it.", "Windows ne la donne pas : il faut un programme qui la lise.";
+    Launch: "Open", "Ouvrir";
     VideoMemory: "Video memory", "Mémoire vidéo";
     Power: "Power", "Puissance";
     Fan: "Fan", "Ventilateur";
     FanAtRest: "at rest", "à l’arrêt";
-    ShowHeat: "Graphics temperature in the bar", "Température graphique dans la barre";
+    ShowHeat: "Temperatures in the bar", "Températures dans la barre";
     BarPieces: "In the bar", "Dans la barre";
     DragHint: "Drag anything on the right side of the bar to move it. Drop an application on the arrows to hide it.",
         "Glisser un élément à droite de la barre pour le déplacer. Lâcher une application sur les flèches la masque.";
@@ -259,11 +260,37 @@ strings! {
     EndRefused: "Windows does not let it be ended.", "Windows refuse de le terminer.";
     WindowsTaskManager: "Open the one of Windows", "Ouvrir celui de Windows";
     OwnTaskManager: "Task manager made of glass", "Gestionnaire des tâches en verre";
+    TurnScreens: "Turn Screens Off…", "Éteindre des écrans…";
+    Lit: "On", "Allumé";
+    StaysOn: "Stays on", "Reste allumé";
+    Black: "Black", "Noir";
+    Disabled: "Disabled", "Désactivé";
+    TurnBlack: "Make it black", "Tout noir";
+    TurnOff: "Really disable", "Désactiver vraiment";
+    TurnBlackHint: "Windows stay where they are. A click on the black screen lights it again, and so does Ctrl Alt F10.", "Les fenêtres restent en place. Un clic sur l’écran noir le rallume, tout comme Ctrl Alt F10.";
+    TurnOffHint: "Its windows move to the other screens. It comes back with Ctrl Alt F10, or when Œdess quits.", "Ses fenêtres vont sur les autres écrans. Il revient avec Ctrl Alt F10, ou quand Œdess quitte.";
+    OthersOff: "Turn the others off", "Éteindre les autres";
+    AllOn: "Turn everything on", "Tout rallumer";
+    Probe: "Œdess, inside", "Œdess, de l’intérieur";
+    ProbeMenu: "Diagnostics…", "Diagnostic…";
+    Program: "Program", "Programme";
+    Drawing: "Drawing", "Dessin";
+    Resources: "What it uses", "Ce qu’il utilise";
+    CopyAll: "Copy", "Copier";
+    OpenLog: "Log", "Journal";
+    Switcher: "Open windows", "Fenêtres ouvertes";
+    TitleMenu: "Our menu when right-clicking a title bar", "Notre menu au clic droit en haut d’une fenêtre";
+    OwnSwitcher: "Alt+Tab made of glass", "Alt+Tab en verre";
     Name: "Name", "Nom";
     Cores: "Cores", "Cœurs";
     Appearance: "Appearance", "Apparence";
     Glass: "Glass", "Verre";
     General: "General", "Général";
+    Plugins: "Extensions", "Extensions";
+    Prism: "Prism Launcher", "Prism Launcher";
+    PrismHint: "Minecraft instances in the search, by name or by version, and each with its own icon in the dock. Right-click one there to pin it.",
+        "Les instances Minecraft dans la recherche, par nom ou par version, et chacune avec sa propre icône dans le dock. Un clic droit dessus dans la recherche l’épingle.";
+    PrismMissing: "Prism Launcher is not installed on this PC.", "Prism Launcher n’est pas installé sur ce PC.";
     Theme: "Theme", "Thème";
     Auto: "Auto", "Auto";
     Dark: "Dark", "Sombre";
