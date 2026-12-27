@@ -23,6 +23,7 @@ Des panneaux plus légers, la musique dans ses propres couleurs, et votre calend
 - Le verre est plus clair et déforme davantage par défaut : moins de gris sur les fenêtres sombres, et la lumière se pose dans les coins.
 - Une fenêtre d'Œdess déplacée vite ne prend plus d'un coup les couleurs du fond d'écran.
 - Les widgets se voient à travers le verre posé au-dessus.
+- La touche Windows ouvre le lanceur même quand un jeu ouvert la bloque.
 - Le lanceur ne montre plus le titre Favoris quand il n'y en a pas.
 - La pastille de musique ne montre plus le fond d'écran quand une fenêtre agrandie rend la barre unie, et le verre d'Îlots est plus clair.
 - La charge d'une souris s'affiche toujours de la même façon, quelle que soit l'image de son programme.

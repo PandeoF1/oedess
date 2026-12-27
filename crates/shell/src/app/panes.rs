@@ -41,23 +41,28 @@ impl Pane {
         };
         // It may have moved since. As long as none of the windows there has come, what was seen last does better than the bare
         // wallpaper: that would be a flash of colour.
-        if p.sees() && !p.behind.resting {
-            p.behind.compose(gfx, wall.map(|w| (w, on.at.rect)), reach(s, on), short(on), frost)?;
+        let (own, area) = reach(s.screen_rect(), s.scale, on);
+        // Before it is drawn there, not after: another window may have come into view.
+        let looked = p.behind.looked == area || p.behind.look(s.hwnd, own, area).is_ok();
+        if looked && p.sees() && !p.behind.resting {
+            p.behind.compose(gfx, wall.map(|w| (w, on.at.rect)), area, short(on), frost)?;
         }
         Ok((p.behind.area, p.behind.picture.as_ref()))
     }
 }
 
-/// The part of the desktop that shows through a window, as far as its glass reaches past its edges.
-fn reach(s: &Surface, on: &Screen) -> RECT {
-    let (r, m) = (shrink(s.screen_rect(), (MARGIN - 100.0) * s.scale), on.at.rect);
-    let own = s.screen_rect();
-    RECT {
-        left: r.left.max(m.left).min(own.left),
-        top: r.top.max(m.top).min(own.top),
-        right: r.right.min(m.right).max(own.right),
-        bottom: r.bottom.min(m.bottom).max(own.bottom),
-    }
+/// The pane that `whole`, a window and its shadow, is about; and the part of the desktop that shows through it, as far as its
+/// glass reaches past its edges.
+fn reach(whole: RECT, scale: f32, on: &Screen) -> (RECT, RECT) {
+    let (own, m) = (shrink(whole, MARGIN * scale), on.at.rect);
+    let r = shrink(own, -100.0 * scale);
+    let area = RECT {
+        left: r.left.max(m.left).min(whole.left),
+        top: r.top.max(m.top).min(whole.top),
+        right: r.right.min(m.right).max(whole.right),
+        bottom: r.bottom.min(m.bottom).max(whole.bottom),
+    };
+    (own, area)
 }
 
 fn short(on: &Screen) -> u32 {
@@ -134,23 +139,15 @@ impl App {
             if !look && !due(self.panes[i].take_at) {
                 continue;
             }
-            let Some((hwnd, own)) =
-                self.own_windows().find(|s| s.hwnd.0 as isize == h).map(|s| (s.hwnd, shrink(s.screen_rect(), MARGIN * s.scale)))
+            let Some((hwnd, whole, scale)) =
+                self.own_windows().find(|s| s.hwnd.0 as isize == h).map(|s| (s.hwnd, s.screen_rect(), s.scale))
             else {
                 self.panes[i].look_at = None;
                 self.panes[i].take_at = None;
                 continue;
             };
             if look {
-                let on = &self.screens[home(&self.screens, &own)];
-                let scale = on.at.scale;
-                let far = shrink(own, -100.0 * scale);
-                let area = RECT {
-                    left: far.left.max(on.at.rect.left),
-                    top: far.top.max(on.at.rect.top),
-                    right: far.right.min(on.at.rect.right),
-                    bottom: far.bottom.min(on.at.rect.bottom),
-                };
+                let (own, area) = reach(whole, scale, &self.screens[home(&self.screens, &whole)]);
                 self.panes[i].look_at = None;
                 if let Err(e) = self.panes[i].behind.look(hwnd, own, area) {
                     crate::log(&format!("the windows behind cannot be seen, Windows blurs instead: {e}"));
@@ -184,7 +181,7 @@ impl App {
         let Some(s) = all.find(|s| s.hwnd.0 as isize == h) else { return };
         let on = &screens[home(screens, &s.screen_rect())];
         let wall = on.desktop().map(|w| (w, on.at.rect));
-        if let Err(e) = panes[i].behind.compose(&p.gfx, wall, reach(s, on), short(on), frost) {
+        if let Err(e) = panes[i].behind.compose(&p.gfx, wall, reach(s.screen_rect(), s.scale, on).1, short(on), frost) {
             crate::log(&format!("the windows behind: {e}"));
         }
         if !before || s.picture.target != 1.0 {

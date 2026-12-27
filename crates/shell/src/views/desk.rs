@@ -376,7 +376,7 @@ fn sheet(ui: &mut Ui, b: &Band) {
     }
     // Clearer than any card: there is nothing to read on it, only to look through.
     let optics = Optics {
-        bezel: 26.0,
+        bezel: 15.0,
         refraction: t.desktop.refraction.max(1.15),
         dispersion: t.desktop.dispersion.max(0.40),
         frost: 0.02,

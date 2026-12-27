@@ -171,8 +171,8 @@ impl Theme {
         let g = &c.glass;
         let (panel, dock) = (optics(&g.panels, tints.1, 1.0), optics(&g.dock, tints.0, 1.0));
         let (bar, music) = (optics(&g.bar, tints.0 * 1.15, 0.6), optics(&g.music, tints.1, 1.0));
-        // Large panes have room for a thicker edge.
-        let mut window = optics(&g.windows, tints.1, 1.4);
+        // On a large pane a thick edge looks like a second frame inside of the first: it stays thin.
+        let mut window = optics(&g.windows, tints.1, 0.5);
         // And hold more to read.
         if g.windows.blur.or(all.blur).is_none() {
             window.frost += 0.08;

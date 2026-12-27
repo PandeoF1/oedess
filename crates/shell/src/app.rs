@@ -215,6 +215,8 @@ pub struct App {
     echo: bool,
     loader: Loader,
     winkey: Option<WinKey>,
+    /// When to go back before the hooks of others.
+    winkey_at: Option<Instant>,
     title_hook: Option<TitleHook>,
     /// When to look for a way to read the temperature of the processor again.
     heat_at: Instant,
@@ -458,6 +460,7 @@ impl App {
             echo: false,
             loader: Loader::new(ctl, WM_LOADED),
             winkey: None,
+            winkey_at: None,
             title_hook: None,
             heat_at: Instant::now(),
             dressed: HashSet::new(),
@@ -683,6 +686,7 @@ impl App {
             self.icons_at,
             self.pass_at,
             self.trim_at,
+            self.winkey_at,
             self.strips_at,
             self.switching.as_ref().and_then(Switching::next),
             self.probed.as_ref().map(|p| p.at),
@@ -866,6 +870,10 @@ impl App {
                     s.show_fixtures();
                 }
             }
+        }
+        if due(self.winkey_at) {
+            self.winkey_at = None;
+            self.winkey.iter().for_each(WinKey::renew);
         }
         if due(self.trim_at) {
             self.trim_at = None;

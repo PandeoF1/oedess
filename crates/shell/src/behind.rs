@@ -47,6 +47,8 @@ pub struct Behind {
     layers: Vec<Layer>,
     /// The part of the desktop that `picture` holds.
     pub area: RECT,
+    /// The part whose windows are in `layers`.
+    pub looked: RECT,
     pub picture: Option<Backdrop>,
     /// The wallpaper shows somewhere.
     pub open: bool,
@@ -158,6 +160,7 @@ impl Behind {
             device: unsafe { CreateDirect3D11DeviceFromDXGIDevice(&dxgi)? }.cast()?,
             layers: Vec::new(),
             area: RECT::default(),
+            looked: RECT::default(),
             picture: None,
             open: true,
             resting: false,
@@ -170,7 +173,7 @@ impl Behind {
 
     /// Lists the windows behind `me` again, that shows `area` of the desktop. `own` is the window itself.
     pub fn look(&mut self, me: HWND, own: RECT, area: RECT) -> Result<()> {
-        self.resting = false;
+        (self.resting, self.looked) = (false, area);
         unsafe {
             let mut above = GetWindow(me, GW_HWNDPREV).ok();
             while let Some(h) = above {
@@ -291,15 +294,21 @@ impl Behind {
         (self.area, self.stale) = (area, false);
         let into = self.picture.as_ref().unwrap();
         let place = |r: &RECT| [r.left - area.left, r.top - area.top, r.right - r.left, r.bottom - r.top].map(|v| v as f32);
-        // Also under a window that has not come yet: it would leave a hole.
-        if let Some((b, at)) = wall.filter(|_| self.open || !self.ready()) {
-            gfx.put(&b.sharp, &into.sharp, place(&at), false)?;
+        // Stands in for whatever has not come yet. A neighbour is a fair guess, seen through frosted glass; the bare wallpaper would
+        // be a flash of colour.
+        let guess = self.layers.iter().find_map(|l| l.frame.as_ref()).map(|(_, t)| t);
+        match (wall, guess) {
+            (Some((b, at)), _) if self.open || guess.is_none() => gfx.put(&b.sharp, &into.sharp, place(&at), false)?,
+            (_, Some(t)) if !holds(&self.looked, &area) => gfx.put(t, &into.sharp, place(&area), false)?,
+            _ => {}
         }
         for l in self.layers.iter().rev() {
             if let Some((_, t)) = &l.frame {
                 // Its picture may lag behind while it is being resized.
                 let r = RECT { right: l.at.left + t.w as i32, bottom: l.at.top + t.h as i32, ..l.at };
                 gfx.put(t, &into.sharp, place(&r), true)?;
+            } else if let Some(t) = guess {
+                gfx.put(t, &into.sharp, place(&l.at), true)?;
             }
         }
         into.blur(gfx, frost, Rect::new(0.0, 0.0, 1.0, 1.0))

@@ -438,24 +438,25 @@ if (Want 'edges') {
     Check 'and gives it back' ([Win]::WorkArea() -eq $area)
     Weigh 'widgets'
 
+    # The window of the test machine cannot be minimised: this is beside it.
     # With no icons at all the desktop is ours, and a rectangle of glass can be pulled out of it.
     Edit-Config '(?m)^icons = "windows"' 'icons = "none"'
     (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 2
-    function Patch { $b = New-Object System.Drawing.Bitmap 420, 320; $g = [System.Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(590, 390, 0, 0, $b.Size); $g.Dispose(); $b }
+    function Patch { $b = New-Object System.Drawing.Bitmap 420, 320; $g = [System.Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(1200, 450, 0, 0, $b.Size); $g.Dispose(); $b }
     function Apart($a, $b) { $sum = 0; for ($i = 0; $i -lt 420; $i += 6) { for ($j = 0; $j -lt 320; $j += 6) { $p1 = $a.GetPixel($i, $j); $p2 = $b.GetPixel($i, $j); if ([math]::Abs($p1.R - $p2.R) + [math]::Abs($p1.G - $p2.G) + [math]::Abs($p1.B - $p2.B) -gt 12) { $sum++ } } }; $sum }
-    [void][Win]::SetCursorPos(600, 400); Start-Sleep -Milliseconds 400
-    $before = Patch
+    [void][Win]::SetCursorPos(1210, 460); Start-Sleep -Milliseconds 400
+    $empty = Patch
     [Win]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
-    foreach ($n in 1..10) { [void][Win]::SetCursorPos(600 + 40 * $n, 400 + 30 * $n); Start-Sleep -Milliseconds 40 }
+    foreach ($n in 1..10) { [void][Win]::SetCursorPos(1210 + 38 * $n, 460 + 29 * $n); Start-Sleep -Milliseconds 40 }
     Start-Sleep 1
     $during = Patch; Shot '18-selection'
     [Win]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
     Start-Sleep 2
-    $after = Patch
-    $shown = Apart $before $during; $left = Apart $before $after
-    Write-Host "        points the selection changes: $shown while it is pulled, $left afterwards"
+    $again = Patch
+    $shown = Apart $empty $during; $traces = Apart $empty $again
+    Write-Host "        points the selection changes: $shown while it is pulled, $traces afterwards"
     Check 'a rectangle of glass follows the pointer on an empty desktop' ($shown -gt 300)
-    Check 'and leaves nothing behind' ($left -lt 40)
+    Check 'and leaves nothing behind' ($traces -lt 40)
     (New-Object -ComObject Shell.Application).UndoMinimizeALL(); Start-Sleep 1
     Edit-Config '(?m)^icons = "none"' 'icons = "windows"'
     $notepad = Start-Process notepad -PassThru
@@ -470,6 +471,31 @@ if (Want 'windows') {
     Check 'the Windows key opens the launcher' ((Surfaces '^(Launcher|Lanceur)$').Count -eq 1)
     [Win]::Tap(0x5B); Start-Sleep -Milliseconds 1200
     Check 'and closes it' ((Surfaces '^(Launcher|Lanceur)$').Count -eq 0)
+
+    # Some games make that key disappear, with a hook they set after ours.
+    $game = @'
+Add-Type -ReferencedAssemblies System.Windows.Forms -TypeDefinition 'using System; using System.Runtime.InteropServices; using System.Windows.Forms;
+public class Game : Form {
+    delegate IntPtr Proc(int c, IntPtr w, IntPtr l);
+    [DllImport("user32.dll")] static extern IntPtr SetWindowsHookEx(int id, Proc p, IntPtr m, uint t);
+    [DllImport("user32.dll")] static extern IntPtr CallNextHookEx(IntPtr h, int c, IntPtr w, IntPtr l);
+    [DllImport("kernel32.dll")] static extern IntPtr GetModuleHandle(string n);
+    static Proc keep = (c, w, l) => Marshal.ReadInt32(l) == 0x5B ? (IntPtr)1 : CallNextHookEx(IntPtr.Zero, c, w, l);
+    public Game() { Text = "Game"; TopMost = true; SetWindowsHookEx(13, keep, GetModuleHandle(null), 0); Shown += (s, e) => Activate(); }
+}'
+[System.Windows.Forms.Application]::Run((New-Object Game))
+'@
+    $played = Start-Process powershell.exe -PassThru -WindowStyle Minimized -ArgumentList '-NoProfile', '-EncodedCommand', ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($game)))
+    for ($i = 0; $i -lt 15 -and [Win]::Named('Game') -eq [IntPtr]::Zero; $i++) { Start-Sleep 1 }
+    [void][Win]::SetForegroundWindow([Win]::Named('Game'))
+    Start-Sleep 2
+    [Win]::Tap(0x5B); Start-Sleep -Milliseconds 1500
+    Shot '20-windows-key-over-a-game'
+    Check 'the Windows key works even if a game swallows it' ([Win]::Named('Game') -ne [IntPtr]::Zero -and (Surfaces '^(Launcher|Lanceur)$').Count -eq 1)
+    [Win]::Tap(0x5B); Start-Sleep -Milliseconds 1200
+    Check 'and closes the launcher again' ((Surfaces '^(Launcher|Lanceur)$').Count -eq 0)
+    $played | Stop-Process -Force
+    Start-Sleep 2
 
     # A maximised window gets the place of the dock, which comes back at the edge
     [void][Win]::SetCursorPos(960, 500)
@@ -619,7 +645,8 @@ foreach (`$r in @(200, 0, 1400, 850), @(200, 850, 1400, 230)) {
     # The widgets are part of what is behind it.
     Edit-Config '(\[widgets\]\s*enabled = )false' '${1}true'
     Start-Sleep 2
-    $card = (Find '^(Desktop|Bureau)$' 'RAM').Current.BoundingRectangle
+    # One that no window covers.
+    $card = (Find '^(Desktop|Bureau)$' 'New York').Current.BoundingRectangle
     # Next to the title there is nothing but glass.
     $x = [int]($card.X + $card.Width / 2); $y = [int]($card.Y + $card.Height / 2)
     [Win]::Put($h, $x - 32 - 460, $y - 32 - 35); Start-Sleep 2

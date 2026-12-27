@@ -287,7 +287,7 @@ float4 ps_glass(Varying i) : SV_Target
     float t = saturate(1 + e / bezel);
     float bend = lerp(1 - sqrt(saturate(1 - t * t)), t * t * t, 0.3);
     // Past 1 the edge, already wider, bends little more.
-    float2 pull = -m * bend * bezel * (min(i.p.z, 1) + 0.25 * max(i.p.z - 1, 0)) * 1.9;
+    float2 pull = -m * bend * bezel * (min(i.p.z, 1) + 0.25 * max(i.p.z - 1, 0)) * 1.5;
     // All of the slab magnifies too, though a long one no more than a short one.
     float2 lens = (i.rect.xy + i.rect.zw * 0.5 - i.px) * 0.045 * i.p.z * i.p.z;
     pull += i.aux.z > 0 ? 0 : lens / (1 + length(lens) / (56 * g_view.w));
@@ -308,7 +308,7 @@ float4 ps_glass(Varying i) : SV_Target
         float body = lerp(0.08, 2, saturate(haze));
         if (kind == LIGHT_CLEAR)
             body = lerp(clear, body, saturate(i.c1.y * 2 - 1));
-        float radius = lerp(body * WIDE, min(1.3 * g_view.w, body * WIDE), smoothstep(0.005, 0.22, bend));
+        float radius = lerp(body * WIDE, min(2.4 * g_view.w, body * WIDE), smoothstep(0.02, 0.60, bend));
         // Past what a few samples can cover, the picture blurred beforehand takes over.
         float far = saturate(radius / WIDE - 1);
         // Colours part slowly at first: a little of it is already a lot.
@@ -353,8 +353,6 @@ float4 ps_glass(Varying i) : SV_Target
             c = shine(c, aurora(at.x / 300 - 0.3), 0.55 * pow(saturate(-facing), 1.5) * t * t, night);
             c = shine(c, aurora(at.x / 400 + 0.15), 0.32 * bell(away / 105) * g_lamp.z, night);
         }
-        // Where the slab curves it is thicker to look through, and that gives it its volume.
-        c *= 1 - 0.16 * bell((t - 0.42) / 0.22) * saturate(i.q.x);
         c = saturate(c);
         // See `calmed` in style.rs. Colours keep their hue: only the brightness changes.
         const float legible = 0.56;
@@ -394,14 +392,9 @@ float4 ps_glass(Varying i) : SV_Target
         lit = 0.26 + 0.98 * pow(saturate(facing), 2.2) + 0.66 * pow(saturate(-facing), 2.2);
         light = (hairline * lerp(0.50, 0.80, smoothstep(0.02, 0.60, bright)) + edge * edge * 0.13) * lit * i.q.x;
     }
-    // The curve itself catches the light, inside of the outline: a crescent where it enters, and a wider, weaker one across,
-    // where it comes out.
-    float inner = dot(m, normalize(float2(-0.62, -0.78)));
-    light += (0.36 * pow(saturate(inner), 6) * bell((t - 0.80) / 0.14) + 0.22 * pow(saturate(-inner), 6) * bell((t - 0.66) / 0.22))
-        * i.q.x * i.c1.x;
     float near = kind == LIGHT_AURORA ? bell(away / 150) * g_lamp.z : 0;
     if (kind == LIGHT_AURORA)
-        light += (hairline * (0.42 + 0.30 * lit + 0.55 * near) + edge * edge * (0.12 * lit + 0.05 + 0.30 * near)) * i.q.x;
+        light = (hairline * (0.42 + 0.30 * lit + 0.55 * near) + edge * edge * (0.12 * lit + 0.05 + 0.30 * near)) * i.q.x;
     light = saturate(light);
     float3 hue = lerp(1, around / max(max(around.r, max(around.g, around.b)), 0.05), 0.30);
     if (kind == LIGHT_AURORA)

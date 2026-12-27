@@ -900,6 +900,8 @@ impl App {
                             self.screens.iter().for_each(Screen::to_front);
                         }
                         self.keep_dark();
+                        // A game sets its hook as it starts, or as it comes to the front: let it finish.
+                        self.winkey_at = Some(Instant::now() + Duration::from_millis(900));
                         self.refresh_at = Some(Instant::now());
                     }
                     EVENT_OBJECT_LOCATIONCHANGE if lp != self.front => return Ok(()),
@@ -922,8 +924,8 @@ impl App {
                 }
             }
             WM_HOTKEY if wp == HOTKEY_SWITCH || wp == HOTKEY_SWITCH + 1 => self.finish_switch()?,
-            WM_HOTKEY if wp == HOTKEY_WINDOWS && winkey::folders() => suite::open(suite::Kind::Files, ""),
-            WM_HOTKEY if wp == HOTKEY_LAUNCHER || wp == HOTKEY_WINDOWS => {
+            WM_HOTKEY if matches!(wp, HOTKEY_WINDOWS | HOTKEY_TITLE) && winkey::folders() => suite::open(suite::Kind::Files, ""),
+            WM_HOTKEY if matches!(wp, HOTKEY_LAUNCHER | HOTKEY_WINDOWS) || wp == HOTKEY_TITLE && winkey::tapped() => {
                 // Where the user is looking, not where the last window happens to be.
                 self.at = self.under_pointer();
                 if self.panel() != Some(PanelKind::Launcher) {
