@@ -104,16 +104,27 @@ impl Reveal {
 
     /// Draws the pane, whose content moves with it.
     pub fn pane(&mut self, ui: &mut Ui, r: Rect) {
+        let glass = ui.t.panel;
+        self.slab(ui, r, glass);
+    }
+
+    /// The same for a window that stays.
+    pub fn window(&mut self, ui: &mut Ui, r: Rect) {
+        let glass = ui.t.window;
+        self.slab(ui, r, glass);
+    }
+
+    fn slab(&mut self, ui: &mut Ui, r: Rect, glass: oedess_core::style::Optics) {
         let sweep = self.come(ui);
         let t = ui.t;
         // The curved edge of a large pane would leave nothing flat to read on in a small one.
-        let bezel = t.panel.bezel.min(r.w.min(r.h) * 0.14);
+        let bezel = glass.bezel.min(r.w.min(r.h) * 0.14);
         ui.d.glass(GlassSpec {
             rect: r,
             second: None,
             radius: t.panel_radius,
             reach: 0.0,
-            optics: oedess_core::style::Optics { sweep, bezel, ..t.panel },
+            optics: oedess_core::style::Optics { sweep, bezel, ..glass },
             picture: ui.picture,
             calm: 1.0,
             shadow: t.shadow,

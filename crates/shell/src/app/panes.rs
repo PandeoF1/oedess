@@ -22,17 +22,24 @@ impl Pane {
     }
 
     fn sees(&self) -> bool {
-        self.behind.ready() && self.behind.area.right > self.behind.area.left
+        self.behind.some() && self.has()
+    }
+
+    fn has(&self) -> bool {
+        self.behind.picture.is_some() && self.behind.area.right > self.behind.area.left
     }
 
     /// What to draw through the glass, and the part of the desktop that it holds.
     pub fn picture<'a>(panes: &'a mut [Self], s: &Surface, on: &'a Screen, gfx: &Gfx, frost: f32) -> Result<(RECT, Option<&'a Backdrop>)> {
         let wall = on.wallpaper.as_deref();
-        let Some(p) = panes.iter_mut().find(|p| p.hwnd == s.hwnd.0 as isize && p.sees()).filter(|_| s.picture.target > 0.0) else {
+        let Some(p) = panes.iter_mut().find(|p| p.hwnd == s.hwnd.0 as isize && p.has()).filter(|_| s.picture.target > 0.0) else {
             return Ok((on.at.rect, wall));
         };
-        // It may have moved since.
-        p.behind.compose(gfx, wall.map(|w| (w, on.at.rect)), reach(s, on), short(on), frost)?;
+        // It may have moved since. As long as none of the windows there has come, what was seen last does better than the bare
+        // wallpaper: that would be a flash of colour.
+        if p.sees() && !p.behind.resting {
+            p.behind.compose(gfx, wall.map(|w| (w, on.at.rect)), reach(s, on), short(on), frost)?;
+        }
         Ok((p.behind.area, p.behind.picture.as_ref()))
     }
 }
@@ -159,10 +166,14 @@ impl App {
             return;
         }
         let before = p.sees();
-        if !p.behind.take(&self.p.gfx) || !p.behind.ready() {
+        let changed = p.behind.take(&self.p.gfx);
+        if let Some(t) = p.behind.doubt() {
+            p.look_at = Some(p.look_at.map_or(t, |l| l.min(t)));
+        }
+        if !changed || !p.behind.some() {
             return;
         }
-        let frost = self.theme.dock.frost;
+        let frost = self.theme.frost;
         let Self { p, panes, screens, settings, tasks, probe, .. } = self;
         let mut all =
             settings.iter_mut().map(|s| &mut s.0).chain(tasks.iter_mut().map(|t| &mut t.0)).chain(probe.iter_mut().map(|t| &mut t.0));

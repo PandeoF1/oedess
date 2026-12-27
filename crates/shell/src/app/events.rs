@@ -776,7 +776,7 @@ impl App {
                         // An entry of the launcher: it keeps the generic picture.
                         Done::Missing { .. } => {}
                         Done::Wallpaper { image, screens } => {
-                            let b = Rc::new(Backdrop::from_image(&self.p.gfx, &image, self.theme.dock.frost)?);
+                            let b = Rc::new(Backdrop::from_image(&self.p.gfx, &image, self.theme.frost)?);
                             for s in self.screens.iter_mut().filter(|s| screens.contains(&s.at.monitor)) {
                                 s.wallpaper = Some(b.clone());
                             }
@@ -830,7 +830,7 @@ impl App {
                 }
                 if let Some(b) = &s.live_picture {
                     for a in &s.live_areas {
-                        b.blur(&self.p.gfx, self.theme.dock.frost, s.share(a))?;
+                        b.blur(&self.p.gfx, self.theme.frost, s.share(a))?;
                     }
                 }
                 if s.live.as_ref().is_some_and(crate::live::Live::served) && s.live_seen != s.live_areas {

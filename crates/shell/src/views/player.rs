@@ -11,7 +11,7 @@ use crate::gfx::GlassSpec;
 use crate::gfx::atlas::{TextStyle, Weight};
 use crate::gfx::draw::{Align, IconDraw};
 use crate::gfx::glyphs::Glyph;
-use crate::model::{Action, MediaOp, Model, Playing, Swap};
+use crate::model::{Action, Isle, MediaOp, Model, Playing, Swap};
 use crate::ui::{BODY, CAPTION, Node, OnSlide, Range, Role, STRONG, Ui, id};
 
 /// The room it takes in its panel.
@@ -257,6 +257,11 @@ pub fn card(ui: &mut Ui, r: Rect, radius: f32, m: &Model) {
     volume(ui, Rect::new(c.x, c.bottom() - 20.0, c.w, 18.0), p);
 }
 
+/// The players that are not on display, if they are wanted.
+pub(super) fn rest(m: &Model) -> &[Playing] {
+    if m.bar.island.is_some_and(|i| !i.others) { &[] } else { &m.others }
+}
+
 /// How wide the island is once open.
 pub const ISLAND: f32 = 380.0;
 const EDGE: f32 = 18.0;
@@ -270,7 +275,7 @@ fn island_lines(p: &Playing) -> (f32, f32) {
 
 pub fn island_height(m: &Model) -> f32 {
     let Some(p) = &m.playing else { return 2.0 * EDGE + FACE };
-    let n = m.others.len().min(MOST) as f32;
+    let n = rest(m).len().min(MOST) as f32;
     island_lines(p).1 + if n > 0.0 { 14.0 + n * OTHER + 10.0 } else { 8.0 }
 }
 
@@ -292,7 +297,7 @@ pub(super) fn waves(ui: &mut Ui, r: Rect, p: &Playing, pulse: Option<[f32; 3]>, 
 }
 
 /// The drop in the middle of the bar, grown into a panel: `a` once it is open.
-pub fn island(ui: &mut Ui, reveal: &mut Reveal, a: Rect, look: Island, p: &Playing, m: &Model) {
+pub fn island(ui: &mut Ui, reveal: &mut Reveal, a: Rect, isle: Isle, p: &Playing, m: &Model) {
     let (from, r, k) = reveal.grow(ui, a);
     let t = ui.t;
     let open = k.clamp(0.0, 1.0);
@@ -302,13 +307,13 @@ pub fn island(ui: &mut Ui, reveal: &mut Reveal, a: Rect, look: Island, p: &Playi
         second: None,
         radius,
         reach: 0.0,
-        optics: Optics { bezel: t.panel.bezel.min(r.h * 0.2), ..t.panel },
+        optics: Optics { bezel: t.music.bezel.min(r.w.min(r.h) * (0.5 - 0.36 * open)), ..t.music },
         picture: ui.picture,
         calm: 1.0,
         shadow: t.shadow * open,
         opacity: 1.0,
     });
-    match look {
+    match isle.open {
         Island::Glass => {}
         Island::Cover => ground(ui, r, radius, p),
         Island::Black => {
@@ -318,13 +323,27 @@ pub fn island(ui: &mut Ui, reveal: &mut Reveal, a: Rect, look: Island, p: &Playi
             ui.d.gradient(r, radius, Color::BLACK, foot);
         }
     }
+    // What the drop was made of clears up as it grows.
+    let left = (1.0 - 1.5 * open).max(0.0);
+    if isle.shut != isle.open && left > 0.0 {
+        let before = std::mem::replace(&mut ui.d.opacity, left);
+        match isle.shut {
+            Island::Glass => {}
+            Island::Cover => ground(ui, r, radius, p),
+            Island::Black => ui.d.fill(r, radius, Color::BLACK),
+        }
+        ui.d.opacity = before;
+    }
     // The cover and the sound were there before: they only move.
     let small = Rect::new(from.x + 8.0, from.y + 4.0, from.h - 8.0, from.h - 8.0);
     let big = Rect::new(a.x + EDGE, a.y + EDGE, FACE, FACE);
     let face = small.toward(&big, k);
     let bars = Rect::new(from.right() - 31.0, from.y + 6.0, 20.0, from.h - 12.0);
     let bars = bars.toward(&Rect::new(a.right() - EDGE - 32.0, a.y + EDGE + 13.0, 30.0, 26.0), k);
-    waves(ui, bars, p, m.pulse, if look == Island::Glass { t.text } else { vivid(p, t.accent) });
+    if isle.sound {
+        let ink = |look| if look == Island::Glass { t.text } else { vivid(p, t.accent) };
+        waves(ui, bars, p, m.pulse, ink(isle.shut).mix(ink(isle.open), open));
+    }
 
     // The rest keeps to what is there of the pane: each line comes in once there is room for it.
     let whole = ui.d.opacity;
@@ -370,11 +389,11 @@ pub fn island(ui: &mut Ui, reveal: &mut Reveal, a: Rect, look: Island, p: &Playi
         let label = ui.tr(s);
         ui.icon_button(id(("player", i)), b, g, size, label, Action::Media(op));
     }
-    let (volume_at, rest) = island_lines(p);
+    let (volume_at, end) = island_lines(p);
     ui.d.opacity = line(a.y + volume_at + 18.0);
     volume(ui, Rect::new(l.x + EDGE, a.y + volume_at, l.w - 2.0 * EDGE, 18.0), p);
-    let below = Rect::new(a.x + EDGE, a.y + rest, a.w - 2.0 * EDGE, 0.0);
-    if !m.others.is_empty() {
+    let below = Rect::new(a.x + EDGE, a.y + end, a.w - 2.0 * EDGE, 0.0);
+    if !rest(m).is_empty() {
         ui.d.opacity = whole * ((open - 0.9) / 0.1).max(0.0);
         others(ui, below, big, m, shown);
     }

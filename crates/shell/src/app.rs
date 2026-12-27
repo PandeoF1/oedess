@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 
 use oedess_core::calendar::Date;
 use oedess_core::config::{
-    self, Appearance, City, Config, DeskIcons, Edge, GlassMode, Island, Module, Motion, Screens, Visibility, Widget,
+    self, Appearance, City, Config, DeskIcons, Edge, Glass, GlassMode, Island, Knob, Module, Motion, Screens, Spot, Visibility, Widget,
 };
 use oedess_core::field::{Field, Go};
 use oedess_core::geom::Rect;
@@ -969,21 +969,21 @@ impl App {
 
         if let Some((s, view)) = self.settings.as_mut().filter(|(s, _)| s.dirty || s.moving) {
             let on = &self.screens[home(&self.screens, &s.screen_rect())];
-            let (part, picture) = panes::Pane::picture(&mut self.panes, s, on, &self.p.gfx, theme.dock.frost)?;
+            let (part, picture) = panes::Pane::picture(&mut self.panes, s, on, &self.p.gfx, theme.frost)?;
             s.paint(&mut self.p, part, env(theme, lang, pace, picture), |ui| view.draw(ui, cfg, model))?;
             moving |= s.moving;
         }
 
         if let Some((s, view)) = self.tasks.as_mut().filter(|(s, _)| s.dirty || s.moving) {
             let on = &self.screens[home(&self.screens, &s.screen_rect())];
-            let (part, picture) = panes::Pane::picture(&mut self.panes, s, on, &self.p.gfx, theme.dock.frost)?;
+            let (part, picture) = panes::Pane::picture(&mut self.panes, s, on, &self.p.gfx, theme.frost)?;
             s.paint(&mut self.p, part, env(theme, lang, pace, picture), |ui| view.draw(ui, model))?;
             moving |= s.moving;
         }
 
         if let Some((s, view)) = self.probe.as_mut().filter(|(s, _)| s.dirty || s.moving) {
             let on = &self.screens[home(&self.screens, &s.screen_rect())];
-            let (part, picture) = panes::Pane::picture(&mut self.panes, s, on, &self.p.gfx, theme.dock.frost)?;
+            let (part, picture) = panes::Pane::picture(&mut self.panes, s, on, &self.p.gfx, theme.frost)?;
             s.paint(&mut self.p, part, env(theme, lang, pace, picture), |ui| view.draw(ui))?;
             moving |= s.moving;
         }
@@ -994,8 +994,7 @@ impl App {
             let on = &self.screens[p.screen];
             let picture = on.live_picture.as_ref().filter(|_| p.surface.live).or(on.wallpaper.as_deref());
             // Black, or the cover: white is written on both.
-            let dark =
-                matches!(content, Content::Panel(PanelKind::Media)) && matches!(model.bar.island, Some(Island::Black | Island::Cover));
+            let dark = matches!(content, Content::Panel(PanelKind::Media)) && model.bar.island.is_some_and(|i| i.open != Island::Glass);
             let theme = if dark { &self.night } else { theme };
             p.surface.paint(&mut self.p, on.at.rect, env(theme, lang, pace, picture), |ui| match content {
                 Content::Menu { entries, armed } => menu::draw(ui, reveal, size, entries, *armed),
@@ -1108,7 +1107,7 @@ impl App {
     fn configure(&mut self, wallpaper: bool) -> Result<()> {
         self.theme = Theme::resolve(&self.cfg, &self.sys);
         self.night = Theme::resolve(&Config { appearance: Appearance::Dark, ..self.cfg.clone() }, &self.sys);
-        self.model.bar.island = self.cfg.bar.center.contains(&Module::Media).then_some(self.cfg.bar.island);
+        self.model.bar.island = self.cfg.bar.center.contains(&Module::Media).then(|| Isle::of(&self.cfg.bar));
         self.lang = Lang::pick(&self.cfg.language, &look::language());
         if suite::language() != self.lang {
             suite::speak(self.lang);
@@ -1127,12 +1126,12 @@ impl App {
         } else {
             for s in &self.screens {
                 if let Some(b) = &s.wallpaper {
-                    b.blur(&self.p.gfx, self.theme.dock.frost, Rect::new(0.0, 0.0, 1.0, 1.0))?;
+                    b.blur(&self.p.gfx, self.theme.frost, Rect::new(0.0, 0.0, 1.0, 1.0))?;
                 }
                 // Behind it, maybe nothing moves: no new picture would come to show the difference.
                 if let Some(b) = &s.live_picture {
                     for a in &s.live_areas {
-                        b.blur(&self.p.gfx, self.theme.dock.frost, s.share(a))?;
+                        b.blur(&self.p.gfx, self.theme.frost, s.share(a))?;
                     }
                 }
             }
@@ -1649,6 +1648,7 @@ impl App {
         let b = &self.cfg.bar;
         b.enabled
             && b.center.contains(&Module::Media)
+            && b.island_sound
             && self.cfg.motion.mode != Motion::Reduced
             && !(self.cfg.motion.mode == Motion::Auto && self.model.motionless)
             && !self.saver
@@ -2172,7 +2172,7 @@ impl App {
             {
                 // Glass on the move: what it comes to has been copied with the rest, but not blurred.
                 for a in &areas {
-                    let _ = b.blur(&self.p.gfx, self.theme.dock.frost, s.share(a));
+                    let _ = b.blur(&self.p.gfx, self.theme.frost, s.share(a));
                 }
             }
             s.live_areas = areas;

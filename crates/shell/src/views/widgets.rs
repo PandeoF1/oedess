@@ -5,7 +5,6 @@ use std::f32::consts::TAU;
 use oedess_core::color::Color;
 use oedess_core::config::Widget;
 use oedess_core::geom::Rect;
-use oedess_core::style::Optics;
 use oedess_core::text::{Lang, S, bytes, gigabytes, rate};
 
 use super::calendar::capital;
@@ -50,8 +49,7 @@ pub fn draw(ui: &mut Ui, r: Rect, w: Widget, m: &Model) {
         second: None,
         radius,
         reach: 0.0,
-        // They lie flat on the wallpaper. A panel that floats bends what is behind; so many lenses side by side only make smears.
-        optics: Optics { bezel: t.panel.bezel * 0.6, refraction: t.panel.refraction * 0.45, dispersion: 0.0, ..t.panel },
+        optics: t.desktop,
         // Nothing but the wallpaper can be behind them.
         picture: 1.0,
         calm: 1.0,

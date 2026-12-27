@@ -361,10 +361,10 @@ impl Suite {
 
     /// Draws what the settings say from now on.
     fn settle(&mut self) -> Result<()> {
-        let frost = std::mem::replace(&mut self.theme, Theme::resolve(&self.cfg, &self.sys)).panel.frost;
-        if frost != self.theme.panel.frost {
+        let frost = std::mem::replace(&mut self.theme, Theme::resolve(&self.cfg, &self.sys)).window.frost;
+        if frost != self.theme.window.frost {
             for b in self.walls.iter().filter_map(|w| w.picture.as_ref()) {
-                b.blur(&self.p.gfx, self.theme.panel.frost, Rect::new(0.0, 0.0, 1.0, 1.0))?;
+                b.blur(&self.p.gfx, self.theme.window.frost, Rect::new(0.0, 0.0, 1.0, 1.0))?;
             }
         }
         self.lang = Lang::pick(&self.cfg.language, &look::language());
@@ -778,7 +778,8 @@ impl Suite {
         let mut power = SYSTEM_POWER_STATUS::default();
         let saving = unsafe { GetSystemPowerStatus(&mut power) }.is_ok() && power.SystemStatusFlag == 1;
         let small = self.p.gfx.memory < 1 << 30;
-        let plain = self.p.gfx.software || saving || self.game || self.cfg.glass.mode == GlassMode::Solid || self.theme.panel.tint.a >= 1.0;
+        let plain =
+            self.p.gfx.software || saving || self.game || self.cfg.glass.mode == GlassMode::Solid || self.theme.window.tint.a >= 1.0;
         let clear = (self.wins[i].front || !small) && !self.wins[i].zoomed && !plain;
         let see = clear && !self.wins[i].hidden && !self.blind && self.cfg.glass.mode == GlassMode::Live;
         let w = &mut self.wins[i];
@@ -851,7 +852,7 @@ impl Suite {
         let whole = b.ready() && wall.is_none_or(|w| w.0.is_some());
         if b.take(&p.gfx) && whole {
             let wall = wall.and_then(|w| Some((w.0?, w.1)));
-            if let Err(e) = b.compose(&p.gfx, wall, area, short, theme.panel.frost) {
+            if let Err(e) = b.compose(&p.gfx, wall, area, short, theme.window.frost) {
                 crate::log(&format!("the windows behind: {e}"));
             }
             (w.s.dirty, w.s.stale) = (true, true);
@@ -878,7 +879,7 @@ impl Suite {
         while let Ok(d) = self.loader.rx.try_recv() {
             match d {
                 Done::Wallpaper { image, screens } => {
-                    let frost = self.theme.panel.frost;
+                    let frost = self.theme.window.frost;
                     for w in self.walls.iter_mut().filter(|w| screens.contains(&w.monitor)) {
                         w.picture = Backdrop::from_image(&self.p.gfx, &image, frost).ok();
                     }
@@ -1273,7 +1274,7 @@ impl Suite {
             // It may have moved since.
             let wall = known.and_then(|w| Some((w.picture.as_ref()?, w.rect)));
             if !b.open || wall.is_some() {
-                b.compose(&p.gfx, wall, area, short, theme.panel.frost)?;
+                b.compose(&p.gfx, wall, area, short, theme.window.frost)?;
             }
             (screen, backdrop) = (b.area, b.picture.as_ref());
         }

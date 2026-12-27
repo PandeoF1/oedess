@@ -8,6 +8,7 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use oedess_core::geom::Rect;
 use windows::Foundation::{TimeSpan, TypedEventHandler};
@@ -33,7 +34,9 @@ pub const WM_BEHIND: u32 = WM_APP + 33;
 /// Set on those of our windows that are windows like any other.
 pub const WINDOW: PCWSTR = w!("oedess.window");
 /// Past so many windows, whatever is still to be seen is left out.
-const DEEP: usize = 4;
+const DEEP: usize = 5;
+/// Some windows never show anything, whatever Windows says about them. They are not waited for any longer than this.
+const PATIENCE: Duration = Duration::from_millis(400);
 const FORMAT: DirectXPixelFormat = DirectXPixelFormat::B8G8R8A8UIntNormalized;
 
 pub struct Behind {
@@ -51,6 +54,8 @@ pub struct Behind {
     stale: bool,
     pending: Arc<AtomicBool>,
     tell: (isize, usize),
+    /// Windows that had nothing to show.
+    mute: Vec<isize>,
 }
 
 /// One window.
@@ -60,6 +65,7 @@ struct Layer {
     pool: Direct3D11CaptureFramePool,
     session: GraphicsCaptureSession,
     size: SizeInt32,
+    since: Instant,
     /// The latest picture. Kept, so that it can be looked at again from another place.
     frame: Option<(Direct3D11CaptureFrame, Texture)>,
     moves: HWINEVENTHOOK,
@@ -149,6 +155,7 @@ impl Behind {
             stale: true,
             pending: Arc::default(),
             tell: (tell.0 as isize, id),
+            mute: Vec::new(),
         })
     }
 
@@ -158,22 +165,43 @@ impl Behind {
         unsafe {
             let mut above = GetWindow(me, GW_HWNDPREV).ok();
             while let Some(h) = above {
+                // Those that let something through, as what appears while a window is being moved, do not hide it.
                 if let What::Window(r, true) = what(h)
                     && holds(&r, &own)
+                    && GetWindowLongPtrW(h, GWL_EXSTYLE) as u32 & WS_EX_LAYERED.0 == 0
                 {
                     self.resting = true;
                     self.layers.clear();
+                    self.stale = true;
                     return Ok(());
                 }
                 above = GetWindow(h, GW_HWNDPREV).ok();
             }
+            let old = &self.layers;
+            self.mute.retain(|h| IsWindow(Some(HWND(*h as _))).as_bool());
+            self.mute.extend(old.iter().filter(|l| l.frame.is_none() && l.since.elapsed() >= PATIENCE).map(|l| l.hwnd.0 as isize));
             let mut found: Vec<(HWND, RECT)> = Vec::new();
+            // What hides everything below, as far as it goes.
+            let mut hide: Vec<RECT> = Vec::new();
             self.open = true;
             let mut below = GetWindow(me, GW_HWNDNEXT).ok();
             while let Some(h) = below {
                 match what(h) {
                     What::Desktop => break,
-                    What::Window(r, whole) if overlap(&r, &area) => {
+                    What::Window(r, whole) if overlap(&r, &area) && !self.mute.contains(&(h.0 as isize)) => {
+                        let part = RECT {
+                            left: r.left.max(area.left),
+                            top: r.top.max(area.top),
+                            right: r.right.min(area.right),
+                            bottom: r.bottom.min(area.bottom),
+                        };
+                        if hide.iter().any(|a| holds(a, &part)) {
+                            below = GetWindow(h, GW_HWNDNEXT).ok();
+                            continue;
+                        }
+                        if whole {
+                            hide.push(r);
+                        }
                         found.push((h, r));
                         if whole && holds(&r, &area) {
                             self.open = false;
@@ -224,6 +252,16 @@ impl Behind {
         self.layers.iter().all(|l| l.frame.is_some())
     }
 
+    /// There is something to show: one window at least, or nothing but the wallpaper. The others may still be on their way.
+    pub fn some(&self) -> bool {
+        self.layers.is_empty() || self.layers.iter().any(|l| l.frame.is_some())
+    }
+
+    /// When to list the windows again because one of them shows nothing.
+    pub fn doubt(&self) -> Option<Instant> {
+        self.layers.iter().filter(|l| l.frame.is_none()).map(|l| l.since + PATIENCE).min()
+    }
+
     /// The wallpaper has changed, or how it is to be blurred.
     pub fn again(&mut self) {
         self.stale = true;
@@ -243,7 +281,8 @@ impl Behind {
         (self.area, self.stale) = (area, false);
         let into = self.picture.as_ref().unwrap();
         let place = |r: &RECT| [r.left - area.left, r.top - area.top, r.right - r.left, r.bottom - r.top].map(|v| v as f32);
-        if let Some((b, at)) = wall.filter(|_| self.open) {
+        // Also under a window that has not come yet: it would leave a hole.
+        if let Some((b, at)) = wall.filter(|_| self.open || !self.ready()) {
             gfx.put(&b.sharp, &into.sharp, place(&at), false)?;
         }
         for l in self.layers.iter().rev() {
@@ -286,7 +325,7 @@ impl Layer {
             let thread = GetWindowThreadProcessId(hwnd, Some(&mut pid));
             let e = EVENT_OBJECT_LOCATIONCHANGE;
             let moves = SetWinEventHook(e, e, None, Some(on_move), pid, thread, WINEVENT_OUTOFCONTEXT);
-            Ok(Self { hwnd, at, pool, session, size, frame: None, moves })
+            Ok(Self { hwnd, at, pool, session, size, since: Instant::now(), frame: None, moves })
         }
     }
 

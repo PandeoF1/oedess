@@ -3,6 +3,10 @@
 use super::*;
 
 impl App {
+    fn glass_spot(&self) -> Spot {
+        self.settings.as_ref().map_or(Spot::All, |s| s.1.spot)
+    }
+
     pub(super) fn act(&mut self, a: Action) -> Result<()> {
         match a {
             Action::Menu(_) | Action::Panel(_) | Action::DockMenu(_) | Action::DeskMenu(_) => {
@@ -314,11 +318,35 @@ impl App {
                 self.set(&format!("bar.apps.{program}"), Setting::Flag(on));
                 return Ok(());
             }
-            Action::ResetGlass => {
+            Action::GlassAt(spot) => {
+                if let Some((s, v)) = &mut self.settings {
+                    (v.tab, v.spot) = (Tab::Glass, spot);
+                    s.dirty = true;
+                }
+                return Ok(());
+            }
+            Action::GlassKnob(k, v) => {
+                let path = Glass::path(self.glass_spot(), k);
+                self.set(&path, Setting::Number((v * 100.0).round() / 100.0));
+                return Ok(());
+            }
+            Action::GlassTint(color) => {
+                let path = Glass::path(self.glass_spot(), Knob::TintColor);
+                self.set(&path, Setting::Text(color.into()));
+                return Ok(());
+            }
+            Action::GlassLike(recipe) => {
+                let spot = self.glass_spot();
                 self.edit(|src| {
-                    ["glass.refraction", "glass.blur", "glass.tint", "glass.dispersion"]
-                        .iter()
-                        .try_fold(src.to_owned(), |s, k| config::edit(&s, k, None))
+                    let mut numbers = recipe.into_iter().flatten();
+                    Knob::ALL.iter().try_fold(src.to_owned(), |s, k| {
+                        // The colour is another matter.
+                        if *k == Knob::TintColor && recipe.is_some() {
+                            return Ok(s);
+                        }
+                        let v = if *k == Knob::TintColor { None } else { numbers.next().map(|v| f64::from((v * 100.0).round()) / 100.0) };
+                        config::edit(&s, &Glass::path(spot, *k), v.map(Into::into))
+                    })
                 });
                 return Ok(());
             }

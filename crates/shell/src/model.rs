@@ -1,7 +1,7 @@
 //! What the views show. Filled by `sys` on a real desktop and by `preview` when rendering pictures.
 
 use oedess_core::calendar::Date;
-use oedess_core::config::{City, Island, Module, Widget};
+use oedess_core::config::{City, Island, Knob, Module, Spot, Widget};
 use oedess_core::field::Field;
 use oedess_core::history::History;
 use oedess_core::ics::Event;
@@ -98,7 +98,12 @@ pub enum Action {
     /// Show or hide a piece of the bar.
     Piece(Module),
     /// Forget every glass slider and follow the style again.
-    ResetGlass,
+    /// The place whose glass is being set, on the page of the settings.
+    GlassAt(Spot),
+    GlassKnob(Knob, f32),
+    GlassTint(&'static str),
+    /// A whole recipe there; without one, back to what it follows.
+    GlassLike(Option<&'static Recipe>),
     Tab(Tab),
     Autostart(bool),
     OpenConfig,
@@ -148,6 +153,9 @@ pub enum Setting {
     Number(f32),
     Flag(bool),
 }
+
+/// Refraction, blur, tint, dispersion, edge, shine, colours: see `Knob`.
+pub type Recipe = [f32; 7];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum MenuKind {
@@ -259,6 +267,7 @@ pub enum Tab {
     Glass,
     Dock,
     Bar,
+    Music,
     Widgets,
     Plugins,
     General,
@@ -375,6 +384,22 @@ impl TrayIcon {
     }
 }
 
+/// The drop with the music.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Isle {
+    pub shut: Island,
+    pub open: Island,
+    pub title: bool,
+    pub sound: bool,
+    pub others: bool,
+}
+
+impl Isle {
+    pub fn of(c: &oedess_core::config::Bar) -> Self {
+        Self { shut: c.island, open: c.island_open, title: c.island_title, sound: c.island_sound, others: c.island_others }
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Bar {
     pub app: String,
@@ -383,7 +408,7 @@ pub struct Bar {
     /// It has lent us its title bar: its buttons are ours to show.
     pub merged: bool,
     /// What the drop with the music is made of, when it is in the middle of the bar: its panel opens out of it.
-    pub island: Option<Island>,
+    pub island: Option<Isle>,
     pub has_window: bool,
     /// Titles of the application's own menus; empty when it has none that can be read.
     pub menus: Vec<String>,

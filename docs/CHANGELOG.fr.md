@@ -12,12 +12,15 @@ Des panneaux plus légers, la musique dans ses propres couleurs, et votre calend
 
 - **Centre de contrôle** en morceaux de verre séparés, avec la musique en cours dans un coin.
 - **Mémoire** sur le bureau, en liquide qui monte quand elle se remplit. À choisir dans Réglages, Bureau.
-- **La musique s'ouvre depuis sa pastille** en haut de l'écran, dès que la souris s'y pose. Noire, en verre ou sur sa pochette : à choisir dans Réglages, Verre.
+- **La musique s'ouvre depuis sa pastille** en haut de l'écran, dès que la souris s'y pose. Noire, en verre ou sur sa pochette, dans la barre et une fois ouverte : à choisir dans Réglages, Musique.
+- **Le verre, endroit par endroit** : dock, barre, panneaux, fenêtres, musique et bureau suivent le reste ou ont leur propre réglage. En plus : bord, éclat, couleurs, couleur de la teinte, types tout faits, et arrondi des coins.
 - **Outlook et Teams dans le calendrier** : connexion à Microsoft depuis les réglages, dans votre navigateur. Les réunions sont relues toutes les 15 minutes, et un clic rejoint celle de Teams.
 
 ### Mieux
 
 - La musique en cours s'écrit sur sa pochette, floutée : dans le centre de contrôle, dans son panneau et sur le bureau.
+- Le verre est plus clair et déforme davantage par défaut : moins de gris sur les fenêtres sombres, et la lumière se pose dans les coins.
+- Une fenêtre d'Œdess déplacée vite ne prend plus d'un coup les couleurs du fond d'écran.
 
 ## 0.2.0 - 2026-12-27
 

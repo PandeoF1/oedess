@@ -2,13 +2,14 @@ use oedess_core::color::Color;
 use oedess_core::config::{Island, Module};
 use oedess_core::geom::Rect;
 use oedess_core::style::BarShape;
+use oedess_core::style::Optics;
 use oedess_core::text::{S, percent};
 
 use crate::gfx::GlassSpec;
 use crate::gfx::atlas::{TextStyle, Weight};
 use crate::gfx::draw::{Align, IconDraw};
 use crate::gfx::glyphs::Glyph;
-use crate::model::{Action, Charge, Link, MenuKind, Model, PanelKind, Playing, TrayIcon, WindowOp};
+use crate::model::{Action, Charge, Isle, Link, MenuKind, Model, PanelKind, Playing, TrayIcon, WindowOp};
 use crate::ui::{BODY, BODY_MEDIUM, Id, Node, Role, STRONG, Touch, Ui, id};
 
 const PAD: f32 = 8.0;
@@ -201,7 +202,7 @@ impl BarView<'_> {
                 let title = wide(p);
                 let old = m.others.iter().find(|o| m.swap.as_ref().is_some_and(|s| s.left == o.track.source)).map_or(title, &mut wide);
                 let title = (old + (title - old) * super::player::swapped(ui, m)).ceil();
-                vec![Piece { what: What::Module(k), width: title + ISLAND + if m.others.is_empty() { 0.0 } else { DROP } }]
+                vec![Piece { what: What::Module(k), width: around(m, title) + if super::player::rest(m).is_empty() { 0.0 } else { DROP } }]
             }),
             Module::Media => m.playing.as_ref().map_or(vec![], |p| one(18.0 + 7.0 + ui.d.measure(&p.track.title, BODY, 150.0).ceil())),
             Module::Pads if m.bar.pads.is_empty() => vec![],
@@ -231,7 +232,7 @@ impl BarView<'_> {
         };
         let island_here = matches!(what, What::Module(Module::Media)) && self.center.contains(&Module::Media);
         // Next to the pill, a drop for the player that is not on display.
-        let (r, drop) = match m.others.first() {
+        let (r, drop) = match super::player::rest(m).first() {
             Some(o) if island_here => (Rect { w: r.w - DROP, ..r }, Some((Rect::new(r.right() - DROP + 4.0, r.y, r.h - 4.0, r.h), o))),
             _ => (r, None),
         };
@@ -252,8 +253,9 @@ impl BarView<'_> {
             if m.bar.island.is_some() && self.open.as_ref() == Some(&action) {
                 return;
             }
-            let look = m.bar.island.unwrap_or_default();
-            let home = island(ui, r, p, m.pulse, touch, k, look);
+            let isle = m.bar.island.unwrap_or_default();
+            let look = isle.shut;
+            let home = island(ui, r, p, m.pulse, touch, k, isle);
             if let Some((d, other)) = drop {
                 let there = other_player(ui, d, other, look);
                 let left = m.swap.as_ref().is_some_and(|s| s.left == other.track.source);
@@ -360,6 +362,13 @@ impl BarView<'_> {
 /// Room around the title of the island: the cover, the bars and the gaps.
 const ISLAND: f32 = 74.0;
 
+/// How wide the island is around a title.
+fn around(m: &Model, title: f32) -> f32 {
+    let i = m.bar.island.unwrap_or(Isle { title: true, sound: true, ..Default::default() });
+    // The bars and the gap before them, then the title and its own.
+    ISLAND - if i.sound { 0.0 } else { 28.0 } + if i.title { title } else { -8.0 }
+}
+
 /// Room for the player next to it.
 const DROP: f32 = 34.0;
 
@@ -396,7 +405,7 @@ fn drop_of(ui: &mut Ui, r: Rect, look: Island, p: &Playing) -> Color {
                 second: None,
                 radius: r.h * 0.5,
                 reach: 0.0,
-                optics: t.bar,
+                optics: Optics { bezel: t.music.bezel.min(r.h * 0.5), ..t.music },
                 picture: ui.picture,
                 calm: 1.0,
                 shadow: t.shadow * 0.4,
@@ -411,16 +420,22 @@ fn drop_of(ui: &mut Ui, r: Rect, look: Island, p: &Playing) -> Color {
 }
 
 /// What is playing, in the middle of the bar. Returns the place of its cover.
-fn island(ui: &mut Ui, r: Rect, p: &Playing, pulse: Option<[f32; 3]>, touch: Touch, k: f32, look: Island) -> Rect {
-    let r = r.inset_xy(0.0, 2.0);
+fn island(ui: &mut Ui, r: Rect, p: &Playing, pulse: Option<[f32; 3]>, touch: Touch, k: f32, isle: Isle) -> Rect {
+    let (r, look) = (r.inset_xy(0.0, 2.0), isle.shut);
     let ink = drop_of(ui, r, look, p);
     ui.wash(r, r.h * 0.5, touch, ink);
     let ink = ink.alpha(if p.track.playing { 1.0 } else { 0.62 });
     let s = r.h - 8.0;
     let c = Rect::new(r.x + 8.0, r.y + 4.0, s, s);
     let bars = Rect::new(r.right() - 31.0, r.y + 6.0, 20.0, r.h - 12.0);
-    let line = Rect::new(c.right() + 8.0, r.y, bars.x - c.right() - 16.0, r.h);
-    ui.d.text(&p.track.title, BODY_MEDIUM, line, Align::Center, ink.alpha(ink.a * k * k));
+    let end = if isle.sound { bars.x - 8.0 } else { r.right() - 12.0 };
+    if isle.title {
+        let line = Rect::new(c.right() + 8.0, r.y, end - c.right() - 8.0, r.h);
+        ui.d.text(&p.track.title, BODY_MEDIUM, line, Align::Center, ink.alpha(ink.a * k * k));
+    }
+    if !isle.sound {
+        return c;
+    }
     let c1 = if look == Island::Glass { ink } else { super::player::vivid(p, ui.t.accent).alpha(ink.a) };
     super::player::waves(ui, bars, p, pulse, c1);
     c

@@ -83,8 +83,8 @@ pub fn size(kind: PanelKind, m: &Model) -> (f32, f32) {
 
 pub fn draw(ui: &mut Ui, reveal: &mut Reveal, size: (f32, f32), kind: PanelKind, m: &Model) {
     let pane = Rect::new(MARGIN, MARGIN, size.0 - 2.0 * MARGIN, size.1 - 2.0 * MARGIN);
-    if let (PanelKind::Media, Some(look), Some(p)) = (kind, m.bar.island, &m.playing) {
-        return player::island(ui, reveal, pane, look, p, m);
+    if let (PanelKind::Media, Some(isle), Some(p)) = (kind, m.bar.island, &m.playing) {
+        return player::island(ui, reveal, pane, isle, p, m);
     }
     if kind == PanelKind::Control {
         // Many small panes rather than a large one.

@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 use oedess_core::calendar::Date;
 use oedess_core::color::Color;
-use oedess_core::config::{Appearance, City, Config, Edge, GlassMode, IconLook, Island, Style, Wide, Widget};
+use oedess_core::config::{Appearance, City, Config, Edge, GlassMode, IconLook, Island, Spot, Style, Wide, Widget};
 use oedess_core::geom::Rect;
 use oedess_core::listing::Item;
 use oedess_core::smbios::MemoryModule;
@@ -68,6 +68,8 @@ struct Args {
     swapped: Option<u64>,
     /// How far the island has opened.
     opening: Option<f32>,
+    /// The place whose glass is being set.
+    spot: Spot,
     tab: Tab,
     config: Config,
     lang: Lang,
@@ -84,6 +86,7 @@ fn parse(args: &[String]) -> std::result::Result<Args, String> {
         topped: false,
         swapped: None,
         opening: None,
+        spot: Spot::All,
         tab: Tab::Appearance,
         config: Config::default(),
         lang: Lang::Fr,
@@ -108,13 +111,19 @@ fn parse(args: &[String]) -> std::result::Result<Args, String> {
             }
             "--edge" => a.config.dock.position = *Edge::ALL.iter().find(|s| s.key() == v).ok_or("unknown edge")?,
             "--ultrawide" => a.config.bar.ultrawide = *Wide::ALL.iter().find(|s| s.key() == v).ok_or("edges or center")?,
-            "--refraction" => a.config.glass.refraction = Some(number()?),
-            "--blur" => a.config.glass.blur = Some(number()?),
-            "--tint" => a.config.glass.tint = Some(number()?),
-            "--dispersion" => a.config.glass.dispersion = Some(number()?),
+            "--refraction" => a.config.glass.all.refraction = Some(number()?),
+            "--blur" => a.config.glass.all.blur = Some(number()?),
+            "--tint" => a.config.glass.all.tint = Some(number()?),
+            "--dispersion" => a.config.glass.all.dispersion = Some(number()?),
             "--topped" => a.topped = v == "on",
             "--swapped" => a.swapped = Some(number()? as u64),
             "--island" => a.config.bar.island = *Island::ALL.iter().find(|s| s.key() == v).ok_or("black, glass or cover")?,
+            "--island-open" => a.config.bar.island_open = *Island::ALL.iter().find(|s| s.key() == v).ok_or("black, glass or cover")?,
+            "--edge-width" => a.config.glass.all.edge = Some(number()?),
+            "--shine" => a.config.glass.all.shine = Some(number()?),
+            "--vivid" => a.config.glass.all.vivid = Some(number()?),
+            "--tint-color" => a.config.glass.all.tint_color = Some(v.clone()),
+            "--spot" => a.spot = *Spot::ALL.iter().find(|s| s.key() == v).ok_or("unknown place")?,
             "--opening" => a.opening = Some(number()?),
             "--merged" => a.config.bar.merge_titles = v == "on",
             "--widgets" => a.config.widgets.enabled = v == "on",
@@ -129,6 +138,7 @@ fn parse(args: &[String]) -> std::result::Result<Args, String> {
                     "dock" => Tab::Dock,
                     "bar" => Tab::Bar,
                     "widgets" => Tab::Widgets,
+                    "music" => Tab::Music,
                     "plugins" => Tab::Plugins,
                     "general" => Tab::General,
                     _ => Tab::Appearance,
@@ -149,7 +159,7 @@ fn draw(a: &Args) -> Result<()> {
     let mut p = Painter::new(&a.config.font, 1.0)?;
     let mut model = demo(&mut p, a.lang)?;
     model.bar.merged = a.config.bar.merge_titles;
-    model.bar.island = Some(a.config.bar.island);
+    model.bar.island = Some(crate::model::Isle::of(&a.config.bar));
     if let Some(ms) = a.swapped {
         let at = std::time::Instant::now() - std::time::Duration::from_millis(ms);
         model.swap = Some(crate::model::Swap { at, from: Some(0), left: "Firefox".into() });
@@ -169,7 +179,7 @@ fn draw(a: &Args) -> Result<()> {
         Some(path) => image::load(path, (w, h), res, Fit::Fill, [0; 3]),
         None => Ok(wallpaper(res.0, res.1)),
     };
-    let backdrop = Backdrop::from_image(&p.gfx, &load(res)?, theme.dock.frost)?;
+    let backdrop = Backdrop::from_image(&p.gfx, &load(res)?, theme.frost)?;
     let canvas = p.gfx.texture(w, h, Some(&load((w, h))?.px), true)?;
     let rtv = canvas.rtv.clone().unwrap();
 
@@ -254,7 +264,7 @@ fn draw(a: &Args) -> Result<()> {
     shot.settle(at, Input { pointer, ..Default::default() }, |ui| dock.draw(ui, size, room, true))?;
 
     // Popups
-    if a.scene == "music" && a.config.bar.island != Island::Glass {
+    if a.scene == "music" && a.config.bar.island_open != Island::Glass {
         shot.theme = &night;
     }
     let popup = |shot: &mut Shot, kind: PanelKind, x: f32| -> Result<f32> {
@@ -367,7 +377,7 @@ fn draw(a: &Args) -> Result<()> {
         }
         "settings" => {
             let s = settings::size();
-            let mut v = SettingsView { reveal: Reveal::done(), tab: a.tab, ..Default::default() };
+            let mut v = SettingsView { reveal: Reveal::done(), tab: a.tab, spot: a.spot, ..Default::default() };
             let r = Rect::new((a.size.0 - s.0) * 0.5, (a.size.1 - s.1) * 0.42, s.0, s.1);
             shot.settle(r, Input::default(), |ui| v.draw(ui, &a.config, &model))?;
         }

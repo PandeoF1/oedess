@@ -2,7 +2,8 @@ use std::collections::HashMap;
 
 use oedess_core::color::Color;
 use oedess_core::config::{
-    Appearance, City, Config, DeskIcons, Edge, GlassMode, IconLook, Island, Module, Motion, Screens, Style, Visibility, Wide, Widget,
+    Appearance, City, Config, DeskIcons, Edge, GlassMode, IconLook, Island, Knob, Module, Motion, Screens, Spot, Style, Visibility, Wide,
+    Widget,
 };
 use oedess_core::field::Field;
 use oedess_core::geom::Rect;
@@ -14,7 +15,7 @@ use oedess_core::text::S;
 use super::{MARGIN, Reveal};
 use crate::gfx::draw::Align;
 use crate::gfx::glyphs::Glyph;
-use crate::model::{Action, Model, Setting, SystemOp, Tab, TrayIcon};
+use crate::model::{Action, Model, Recipe, Setting, SystemOp, Tab, TrayIcon};
 use crate::ui::{BODY, BODY_MEDIUM, CAPTION, CAPTION_BOLD, Id, Node, Range, Role, TITLE, Ui, id};
 
 pub const WIDTH: f32 = 720.0;
@@ -28,6 +29,8 @@ pub const GRIP: f32 = 56.0;
 pub struct SettingsView {
     pub reveal: Reveal,
     pub tab: Tab,
+    /// The place whose glass is being set.
+    pub spot: Spot,
     pub thumbs: HashMap<&'static str, Spring>,
     /// What is being written, and where.
     pub edit: Option<(Written, Field)>,
@@ -44,11 +47,12 @@ pub fn size() -> (f32, f32) {
     (WIDTH + 2.0 * MARGIN, HEIGHT + 2.0 * MARGIN)
 }
 
-const TABS: [(Tab, Glyph, S); 7] = [
+const TABS: [(Tab, Glyph, S); 8] = [
     (Tab::Appearance, Glyph::Palette, S::Appearance),
     (Tab::Glass, Glyph::Drop, S::Glass),
     (Tab::Dock, Glyph::DockShape, S::Dock),
     (Tab::Bar, Glyph::BarShape, S::MenuBar),
+    (Tab::Music, Glyph::Play, S::Music),
     (Tab::Widgets, Glyph::Grid, S::WidgetsLabel),
     (Tab::Plugins, Glyph::Plug, S::Plugins),
     (Tab::General, Glyph::Gear, S::General),
@@ -72,7 +76,7 @@ fn text(path: &'static str, v: &str) -> Action {
 impl SettingsView {
     pub fn draw(&mut self, ui: &mut Ui, c: &Config, m: &Model) {
         let pane = Rect::new(MARGIN, MARGIN, WIDTH, HEIGHT);
-        self.reveal.pane(ui, pane);
+        self.reveal.window(ui, pane);
         let t = ui.t;
 
         // Sidebar
@@ -120,7 +124,8 @@ impl SettingsView {
         let mut p = Page { a: area, y: area.y + GRIP + 10.0, thumbs: &mut self.thumbs };
         match self.tab {
             Tab::Appearance => appearance(ui, &mut p, c, m),
-            Tab::Glass => glass(ui, &mut p, c),
+            Tab::Glass => glass(ui, &mut p, c, self.spot),
+            Tab::Music => music(ui, &mut p, c),
             Tab::Dock => dock(ui, &mut p, c),
             Tab::Bar => bar(ui, &mut p, c, m),
             Tab::Widgets => widgets(ui, &mut p, c, self.edit.as_ref()),
@@ -172,6 +177,38 @@ impl Page<'_> {
         let (r, s) = self.row(ui, g, i, label, 300.0);
         ui.d.text(&shown, BODY, Rect::new(r.x, r.y, 52.0, r.h), Align::Right, ui.t.text_dim);
         ui.slider(id(("slide", s)), Rect::new(r.x + 66.0, r.y, r.w - 70.0, r.h), s, range, on);
+    }
+
+    /// A row of colours, the first of which is chosen by itself.
+    fn colors(&self, ui: &mut Ui, g: Rect, i: usize, label: S, now: &str, auto: Color, act: fn(&'static str) -> Action) {
+        let (r, _) = self.row(ui, g, i, label, 9.0 * 28.0);
+        for (n, (key, color)) in std::iter::once(("auto", None)).chain(ACCENTS.map(|(k, v)| (k, Some(Color::hex(v))))).enumerate() {
+            let b = Rect::new(r.x + n as f32 * 28.0 + 4.0, r.y + (ROW - 20.0) * 0.5, 20.0, 20.0);
+            let on = now.eq_ignore_ascii_case(key);
+            let nid = id((label, n));
+            let label = if key == "auto" { ui.tr(S::Auto) } else { key };
+            ui.node(Node {
+                id: nid,
+                rect: b.inset(-4.0),
+                role: Role::Choice,
+                label: label.into(),
+                action: Some(act(key)),
+                alt: None,
+                checked: Some(on),
+                range: None,
+            });
+            match color {
+                Some(c) => ui.d.fill(b, 10.0, c),
+                None => {
+                    ui.d.stroke(b, 10.0, 2.0, auto);
+                    ui.d.text("A", crate::ui::CAPTION_BOLD, b, Align::Center, ui.t.text);
+                }
+            }
+            if on {
+                ui.d.stroke(b.inset(-3.5), 13.5, 2.0, ui.t.text);
+            }
+            ui.focus_ring(nid, b.inset(-1.5), 11.5);
+        }
     }
 
     /// A card of names to switch on and off, as many per line as fit.
@@ -312,7 +349,9 @@ fn appearance(ui: &mut Ui, p: &mut Page, c: &Config, m: &Model) {
         ui.focus_ring(nid, r, 14.0);
     }
     p.y += 280.0;
-    let g = p.group(ui, 3);
+    let g = p.group(ui, 4);
+    let round = c.roundness.unwrap_or(0.5);
+    p.slide(ui, g, 3, S::Roundness, unit(round), pct(round), |v| Action::Set("roundness", Setting::Number((v * 100.0).round() / 100.0)));
     let theme = |s, v: Appearance| (s, c.appearance == v, text("appearance", v.key()));
     p.choice(
         ui,
@@ -323,35 +362,8 @@ fn appearance(ui: &mut Ui, p: &mut Page, c: &Config, m: &Model) {
         270.0,
         vec![theme(S::Auto, Appearance::Auto), theme(S::Light, Appearance::Light), theme(S::Dark, Appearance::Dark)],
     );
-    let (r, _) = p.row(ui, g, 1, S::Accent, 9.0 * 28.0);
     let auto = ui.t.accent;
-    for (i, (key, color)) in std::iter::once(("auto", None)).chain(ACCENTS.map(|(k, v)| (k, Some(Color::hex(v))))).enumerate() {
-        let b = Rect::new(r.x + i as f32 * 28.0 + 4.0, r.y + (ROW - 20.0) * 0.5, 20.0, 20.0);
-        let on = c.accent.eq_ignore_ascii_case(key);
-        let nid = id(("accent", i));
-        let label = if key == "auto" { ui.tr(S::Auto) } else { key };
-        ui.node(Node {
-            id: nid,
-            rect: b.inset(-4.0),
-            role: Role::Choice,
-            label: label.into(),
-            action: Some(text("accent", key)),
-            alt: None,
-            checked: Some(on),
-            range: None,
-        });
-        match color {
-            Some(c) => ui.d.fill(b, 10.0, c),
-            None => {
-                ui.d.stroke(b, 10.0, 2.0, auto);
-                ui.d.text("A", crate::ui::CAPTION_BOLD, b, Align::Center, ui.t.text);
-            }
-        }
-        if on {
-            ui.d.stroke(b.inset(-3.5), 13.5, 2.0, ui.t.text);
-        }
-        ui.focus_ring(nid, b.inset(-1.5), 11.5);
-    }
+    p.colors(ui, g, 1, S::Accent, &c.accent, auto, |v| text("accent", v));
     let motion = |s, v: Motion| (s, c.motion.mode == v, text("motion.mode", v.key()));
     p.choice(
         ui,
@@ -422,41 +434,101 @@ fn unit(v: f32) -> Range {
     Range { value: v, min: 0.0, max: 1.0 }
 }
 
-fn glass(ui: &mut Ui, p: &mut Page, c: &Config) {
+/// Whole recipes, besides the one of the style.
+const CLEAR: Recipe = [0.55, 0.10, 0.03, 0.30, 0.60, 0.65, 0.60];
+const FROSTED: Recipe = [0.35, 0.80, 0.14, 0.05, 0.45, 0.45, 0.50];
+const SMOKED: Recipe = [0.55, 0.40, 0.55, 0.20, 0.55, 0.60, 0.45];
+
+fn glass(ui: &mut Ui, p: &mut Page, c: &Config, spot: Spot) {
+    let name = |s: &Spot| match s {
+        Spot::All => S::Everywhere,
+        Spot::Dock => S::Dock,
+        Spot::Bar => S::Bar,
+        Spot::Panels => S::Panels,
+        Spot::Windows => S::Windows,
+        Spot::Music => S::Music,
+        Spot::Desktop => S::WidgetsLabel,
+    };
+    let spots: Vec<(&str, bool, Action)> = Spot::ALL.iter().map(|s| (name(s).get(ui.lang), *s == spot, Action::GlassAt(*s))).collect();
+    ui.segmented("glass-spot", Rect::new(p.a.x, p.y, p.a.w, 34.0), &spots, p.thumbs);
+    p.y += 46.0;
+
+    let own = c.glass.at(spot);
+    let numbers = || Knob::ALL.iter().filter(|k| **k != Knob::TintColor).map(|k| own.number(*k));
+    let like = |r: &'static Recipe| numbers().eq(r.iter().map(|v| Some(*v)));
+    let plain = numbers().all(|n| n.is_none());
+    let looks = vec![
+        (if spot == Spot::All { S::Liquid } else { S::Follows }, plain, Action::GlassLike(None)),
+        (S::Clear, like(&CLEAR), Action::GlassLike(Some(&CLEAR))),
+        (S::Frosted, like(&FROSTED), Action::GlassLike(Some(&FROSTED))),
+        (S::Smoked, like(&SMOKED), Action::GlassLike(Some(&SMOKED))),
+    ];
     let g = p.group(ui, 1);
-    let mode = |s, v: GlassMode| (s, c.glass.mode == v, text("glass.mode", v.key()));
-    p.choice(
-        ui,
-        g,
-        0,
-        S::Background,
-        "glass",
-        300.0,
-        vec![mode(S::Hybrid, GlassMode::Hybrid), mode(S::Live, GlassMode::Live), mode(S::Solid, GlassMode::Solid)],
-    );
-    let hint = ui.tr(match c.glass.mode {
-        GlassMode::Hybrid => S::HybridHint,
-        GlassMode::Live => S::LiveHint,
-        GlassMode::Solid => S::SolidHint,
-    });
-    let h = ui.d.paragraph(hint, CAPTION, p.a.x + 14.0, p.y - 4.0, p.a.w - 28.0, ui.t.text_dim);
-    ui.label(id("glass-hint"), Rect::new(p.a.x, p.y, p.a.w, h), hint.into());
-    p.y += h + 10.0;
-    let o = ui.t.dock;
-    let g = p.group(ui, 4);
-    p.slide(ui, g, 0, S::Refraction, unit(o.refraction * 0.5), pct(o.refraction * 0.5), |v| {
-        Action::Set("glass.refraction", Setting::Number(v))
-    });
-    p.slide(ui, g, 1, S::Frost, unit(o.frost), pct(o.frost), |v| Action::Set("glass.blur", Setting::Number(v)));
-    p.slide(ui, g, 2, S::Tint, unit(o.tint.a), pct(o.tint.a), |v| Action::Set("glass.tint", Setting::Number(v)));
-    p.slide(ui, g, 3, S::Dispersion, unit(o.dispersion), pct(o.dispersion), |v| Action::Set("glass.dispersion", Setting::Number(v)));
-    p.link(ui, S::Reset, Action::ResetGlass);
-    p.y += 10.0;
+    p.choice(ui, g, 0, S::GlassLook, "glass-look", 372.0, looks);
+
+    let o = *ui.t.optics(spot);
+    let all = &c.glass.all;
+    let half = |k: Knob| own.number(k).or(all.number(k)).unwrap_or(0.5);
+    let g = p.group(ui, 8);
+    let rows: [(S, f32, crate::ui::OnSlide); 7] = [
+        (S::Refraction, o.refraction * 0.5, |v| Action::GlassKnob(Knob::Refraction, v)),
+        (S::Frost, o.frost, |v| Action::GlassKnob(Knob::Blur, v)),
+        (S::EdgeWidth, half(Knob::Edge), |v| Action::GlassKnob(Knob::Edge, v)),
+        (S::Shine, half(Knob::Shine), |v| Action::GlassKnob(Knob::Shine, v)),
+        (S::Dispersion, o.dispersion, |v| Action::GlassKnob(Knob::Dispersion, v)),
+        (S::Vivid, half(Knob::Vivid), |v| Action::GlassKnob(Knob::Vivid, v)),
+        (S::Tint, o.tint.a, |v| Action::GlassKnob(Knob::Tint, v)),
+    ];
+    for (i, (label, v, on)) in rows.into_iter().enumerate() {
+        p.slide(ui, g, i, label, unit(v.clamp(0.0, 1.0)), pct(v), on);
+    }
+    let hue = own.tint_color.as_deref().or(all.tint_color.as_deref()).unwrap_or("auto");
+    let grey = o.tint.alpha(1.0);
+    p.colors(ui, g, 7, S::TintColor, hue, grey, Action::GlassTint);
+
+    match spot {
+        Spot::All => {
+            let g = p.group(ui, 1);
+            let mode = |s, v: GlassMode| (s, c.glass.mode == v, text("glass.mode", v.key()));
+            let modes = vec![mode(S::Hybrid, GlassMode::Hybrid), mode(S::Live, GlassMode::Live), mode(S::Solid, GlassMode::Solid)];
+            p.choice(ui, g, 0, S::Background, "glass", 300.0, modes);
+            p.hint(
+                ui,
+                match c.glass.mode {
+                    GlassMode::Hybrid => S::HybridHint,
+                    GlassMode::Live => S::LiveHint,
+                    GlassMode::Solid => S::SolidHint,
+                },
+            );
+        }
+        Spot::Windows => p.hint(ui, S::WindowsHint),
+        Spot::Bar if ui.t.bar_shape == BarShape::Clear => p.hint(ui, S::BarGlassHint),
+        _ => p.hint(ui, S::FollowsHint),
+    }
+}
+
+fn music(ui: &mut Ui, p: &mut Page, c: &Config) {
+    let b = &c.bar;
     let g = p.group(ui, 2);
-    let look = |s, v: Island| (s, c.bar.island == v, text("bar.island", v.key()));
-    let looks = vec![look(S::Black, Island::Black), look(S::Glass, Island::Glass), look(S::IslandCover, Island::Cover)];
-    p.choice(ui, g, 0, S::IslandLook, "island", 270.0, looks);
-    p.switch(ui, g, 1, S::IslandHover, c.bar.island_hover, Action::Set("bar.island_hover", Setting::Flag(!c.bar.island_hover)));
+    for (i, label, key, path, now) in
+        [(0, S::IslandShut, "island", "bar.island", b.island), (1, S::IslandOpen, "island-open", "bar.island_open", b.island_open)]
+    {
+        let look = |s, v: Island| (s, now == v, text(path, v.key()));
+        let looks = vec![look(S::Black, Island::Black), look(S::Glass, Island::Glass), look(S::IslandCover, Island::Cover)];
+        p.choice(ui, g, i, label, key, 270.0, looks);
+    }
+    let g = p.group(ui, 4);
+    let rows = [
+        (S::IslandHover, "bar.island_hover", b.island_hover),
+        (S::IslandTitle, "bar.island_title", b.island_title),
+        (S::IslandSound, "bar.island_sound", b.island_sound),
+        (S::IslandOthers, "bar.island_others", b.island_others),
+    ];
+    for (i, (label, path, on)) in rows.into_iter().enumerate() {
+        p.switch(ui, g, i, label, on, Action::Set(path, Setting::Flag(!on)));
+    }
+    p.hint(ui, if b.center.contains(&Module::Media) { S::MusicHint } else { S::MusicAway });
+    p.link(ui, S::MusicGlass, Action::GlassAt(Spot::Music));
 }
 
 fn dock(ui: &mut Ui, p: &mut Page, c: &Config) {
