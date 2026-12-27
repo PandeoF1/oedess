@@ -525,6 +525,13 @@ if (Want 'live') {
     [void][Win]::SetCursorPos(960, 1079); Start-Sleep -Milliseconds 300
     [void][Win]::SetCursorPos(962, 1079)
     Check 'then the glass is live again' (Until 8 { [Win]::Hidden($dock) })
+    if (-not [Win]::Hidden($dock)) {
+        # On whose account?
+        Shot '26-not-live'
+        $front = [System.Windows.Automation.AutomationElement]::FocusedElement.Current
+        Write-Host "        dock on screen: $([Win]::IsWindowVisible($dock)), focus: $($front.ClassName) of $((Get-Process -Id $front.ProcessId).Name)"
+        Get-Process SnippingTool, ScreenClippingHost -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "        still there: $($_.Name)" }
+    }
     [void][Win]::SetCursorPos(960, 500)
     Check 'and rests once the dock has left' (Until 5 { -not [Win]::Hidden($dock) })
     $cpu = Measure-Idle 'after live glass' 5
