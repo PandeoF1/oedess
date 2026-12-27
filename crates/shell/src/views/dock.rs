@@ -81,6 +81,8 @@ pub struct DockView {
     edge: Edge,
     /// Extent of the glass along the edge, and how far it reaches from it.
     span: (f32, f32, f32),
+    /// The same at rest, on the screen.
+    rest: (f32, f32, f32),
 }
 
 pub struct Drag {
@@ -107,6 +109,7 @@ impl Default for DockView {
             drag: None,
             edge: Edge::Bottom,
             span: (0.0, 0.0, 0.0),
+            rest: (0.0, 0.0, 0.0),
         }
     }
 }
@@ -240,6 +243,13 @@ impl DockView {
         self.frame(surface).rect(from, to - from, 0.0, top)
     }
 
+    /// Where the dock is when it is there and nobody touches it. Whether a window is in its way must depend on neither the wave
+    /// nor the slide: a dock that has left would find its place free, come back, be in the way, and so on.
+    pub fn rest_area(&self, surface: (f32, f32)) -> Rect {
+        let (from, to, top) = self.rest;
+        self.frame(surface).rect(from, to - from, 0.0, top)
+    }
+
     pub fn hovering(&self) -> bool {
         self.hover.target > 0.0
     }
@@ -322,7 +332,9 @@ impl DockView {
         dock::layout(&self.widths, t.icon_gap, center, wave, &mut self.layout);
 
         // Remember resting places; a slot that moved starts from where it was.
-        let mut x = center - dock::rest_width(&self.widths, t.icon_gap) * 0.5;
+        let half = dock::rest_width(&self.widths, t.icon_gap) * 0.5;
+        self.rest = (center - half - t.dock_pad, center + half + t.dock_pad, t.dock_margin + bar_h);
+        let mut x = center - half;
         for (c, cw) in cells.iter().zip(&self.widths) {
             if let Cell::Item(i) = *c {
                 let s = &mut self.slots[i];

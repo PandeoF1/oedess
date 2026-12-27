@@ -48,6 +48,17 @@ public static class Win {
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
     [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint c);
     public static void Topmost(IntPtr h) { SetWindowPos(h, new IntPtr(-1), 0, 0, 0, 0, 3); }
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr h, uint m, IntPtr w, string l);
+    // Keeps a window busy, as real ones are, and counts how often the dock comes or goes meanwhile.
+    public static int Restless(IntPtr h, IntPtr dock, int ms) {
+        var c = System.Diagnostics.Stopwatch.StartNew(); int turns = 0, n = 0; bool there = Catches(dock) > 4;
+        while (c.ElapsedMilliseconds < ms) {
+            if (n++ % 10 == 0) SendMessage(h, 12, IntPtr.Zero, "Busy " + n);
+            System.Threading.Thread.Sleep(15);
+            bool now = Catches(dock) > 4; if (now != there) { turns++; there = now; }
+        }
+        return turns;
+    }
     public static bool Above(IntPtr a, IntPtr b) { for (IntPtr h = GetWindow(a, 2); h != IntPtr.Zero; h = GetWindow(h, 2)) if (h == b) return true; return false; }
     // PowerShell cannot pass a null string.
     public static IntPtr Named(string title) { return FindWindowEx(IntPtr.Zero, IntPtr.Zero, null, title); }
@@ -308,6 +319,8 @@ $notepad.Refresh()
 Shot '21-maximised'
 Write-Host "the dock catches $([Win]::Catches($dock)) px"
 Check 'the dock leaves when a window is maximised' ([Win]::Catches($dock) -in 1..4)
+$turns = [Win]::Restless($notepad.MainWindowHandle, $dock, 4000)
+Check "and does not come and go while the window lives its life ($turns times)" ($turns -eq 0)
 [void][Win]::SetCursorPos(960, 1079); Start-Sleep -Milliseconds 300
 [void][Win]::SetCursorPos(962, 1079); Start-Sleep -Milliseconds 900
 Shot '22-dock-called'
@@ -316,6 +329,7 @@ Check 'and comes back at the edge' ([Win]::Catches($dock) -gt 40)
 Check 'then leaves again' ([Win]::Catches($dock) -in 1..4)
 [void][Win]::ShowWindow($notepad.MainWindowHandle, 9); Start-Sleep 1
 Check 'and stays once there is room' ([Win]::Catches($dock) -gt 40)
+Check 'without flickering either' ([Win]::Restless($notepad.MainWindowHandle, $dock, 2000) -eq 0)
 
 # A game
 $game = @'

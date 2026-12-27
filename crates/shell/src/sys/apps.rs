@@ -136,7 +136,7 @@ fn app_of(h: HWND) -> Option<String> {
                 return Some(format!("{APPS_FOLDER}{}", from_wide(&buf)));
             }
         }
-        Some(key_of(&exe))
+        Some(key_of(&newest(&exe).unwrap_or(exe)))
     }
 }
 
@@ -144,6 +144,32 @@ fn app_of(h: HWND) -> Option<String> {
 pub fn is_host(key: &str) -> bool {
     const HOSTS: [&str; 8] = ["java.exe", "javaw.exe", "python.exe", "pythonw.exe", "electron.exe", "node.exe", "mshta.exe", "love.exe"];
     key.rsplit('\\').next().is_some_and(|n| HOSTS.contains(&n))
+}
+
+/// What `Update.exe --processStart Discord.exe` starts.
+fn updated(updater: &Path, arguments: &str) -> Option<PathBuf> {
+    if !updater.file_name()?.eq_ignore_ascii_case("update.exe") {
+        return None;
+    }
+    let mut words = arguments.split_whitespace();
+    words.find(|w| w.trim_start_matches('-').eq_ignore_ascii_case("processStart"))?;
+    latest(updater.parent()?, words.next()?.trim_matches('"'))
+}
+
+/// The same program in its latest version, for those that keep each one in a folder `app-1.2.3`. An application stays the same
+/// icon when it updates.
+fn newest(exe: &Path) -> Option<PathBuf> {
+    let folder = exe.parent()?;
+    folder.file_name()?.to_str()?.strip_prefix("app-")?;
+    latest(folder.parent()?, exe.file_name()?.to_str()?)
+}
+
+fn latest(dir: &Path, name: &str) -> Option<PathBuf> {
+    let version =
+        |p: &Path| -> Option<Vec<u32>> { p.file_name()?.to_str()?.strip_prefix("app-")?.split('.').map(|n| n.parse().ok()).collect() };
+    let all = std::fs::read_dir(dir).ok()?.flatten().map(|e| e.path());
+    let with = all.filter_map(|p| Some((version(&p)?, p.join(name)))).filter(|(_, exe)| exe.is_file());
+    with.max().map(|(_, exe)| exe)
 }
 
 pub fn key_of(p: &Path) -> String {
@@ -285,7 +311,11 @@ fn shortcut_target(lnk: &Path) -> Option<PathBuf> {
         let mut b = [0u16; MAX_PATH as usize];
         link.GetPath(&mut b, std::ptr::null_mut(), 0).ok()?;
         let s = from_wide(&b);
-        (!s.is_empty()).then(|| PathBuf::from(s))
+        let exe = (!s.is_empty()).then(|| PathBuf::from(s))?;
+        // Discord, Slack and others point to their updater, which starts the latest version.
+        let mut b = [0u16; 512];
+        let _ = link.GetArguments(&mut b);
+        Some(updated(&exe, &from_wide(&b)).unwrap_or(exe))
     }
 }
 
@@ -362,5 +392,23 @@ mod tests {
     fn packaged_ids_are_normalised() {
         let p = resolve("SHELL:appsfolder\\Vendor.App_1!Main").unwrap();
         assert_eq!(p.key, "shell:AppsFolder\\Vendor.App_1!Main");
+    }
+
+    #[test]
+    fn a_program_that_updates_itself_is_found_in_its_latest_version() {
+        let dir = std::env::temp_dir().join(format!("oedess-test-{}", std::process::id()));
+        for v in ["app-1.0.9", "app-1.0.10", "app-1.0.11"] {
+            std::fs::create_dir_all(dir.join(v)).unwrap();
+        }
+        // The last one is still being unpacked.
+        for v in ["app-1.0.9", "app-1.0.10"] {
+            std::fs::write(dir.join(v).join("Chat.exe"), "").unwrap();
+        }
+        let want = Some(dir.join("app-1.0.10").join("Chat.exe"));
+        assert_eq!(updated(&dir.join("Update.exe"), "--processStart Chat.exe"), want);
+        assert_eq!(newest(&dir.join("app-1.0.9").join("Chat.exe")), want);
+        assert_eq!(updated(&dir.join("Chat.exe"), "--processStart Chat.exe"), None);
+        assert_eq!(newest(Path::new("C:\\Windows\\notepad.exe")), None);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

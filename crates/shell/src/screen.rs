@@ -253,10 +253,10 @@ impl Screen {
         v == Visibility::AutoHide || v == Visibility::Smart && self.crowded
     }
 
-    /// Where the glass of the dock is when it is there.
+    /// Where the dock is when it is there, whether it is or not.
     pub fn dock_rect(&self) -> Option<RECT> {
         let d = self.dock.as_ref()?;
-        let r = self.dock_view.hot_area(d.size(), false).scale(d.scale);
+        let r = self.dock_view.rest_area(d.size()).scale(d.scale);
         let (left, top) = (d.pos.0 + r.x as i32, d.pos.1 + r.y as i32);
         (r.w > 0.0).then_some(RECT { left, top, right: left + r.w as i32, bottom: top + r.h as i32 })
     }

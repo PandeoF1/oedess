@@ -1166,11 +1166,10 @@ impl App {
             if let Some(b) = &mut s.bar {
                 judge(b, inner(b), live);
             }
-            if let Some(d) = &mut s.dock {
-                // The surface is much larger than the dock it holds.
-                let g = s.dock_view.glass.scale(d.scale);
-                let (left, top) = (d.pos.0 + g.x as i32, d.pos.1 + g.y as i32);
-                judge(d, RECT { left, top, right: left + g.w as i32, bottom: top + g.h as i32 }, live);
+            // The surface is much larger than the dock it holds. Where the dock rests, not where it is on its way in: it would
+            // arrive over a window with the picture of the wallpaper.
+            if let (Some(r), Some(d)) = (s.dock_rect(), &mut s.dock) {
+                judge(d, r, live);
             }
             if let Some(w) = &s.widgets {
                 let r = inner(w);
