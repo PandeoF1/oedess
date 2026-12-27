@@ -437,6 +437,27 @@ if (Want 'edges') {
     for ($i = 0; $i -lt 12 -and [Win]::WorkArea() -ne $area; $i++) { Start-Sleep -Milliseconds 500 }
     Check 'and gives it back' ([Win]::WorkArea() -eq $area)
     Weigh 'widgets'
+
+    # With no icons at all the desktop is ours, and a rectangle of glass can be pulled out of it.
+    Edit-Config '(?m)^icons = "windows"' 'icons = "none"'
+    (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 2
+    function Patch { $b = New-Object System.Drawing.Bitmap 420, 320; $g = [System.Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(590, 390, 0, 0, $b.Size); $g.Dispose(); $b }
+    function Apart($a, $b) { $sum = 0; for ($i = 0; $i -lt 420; $i += 6) { for ($j = 0; $j -lt 320; $j += 6) { $p1 = $a.GetPixel($i, $j); $p2 = $b.GetPixel($i, $j); if ([math]::Abs($p1.R - $p2.R) + [math]::Abs($p1.G - $p2.G) + [math]::Abs($p1.B - $p2.B) -gt 12) { $sum++ } } }; $sum }
+    [void][Win]::SetCursorPos(600, 400); Start-Sleep -Milliseconds 400
+    $before = Patch
+    [Win]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
+    foreach ($n in 1..10) { [void][Win]::SetCursorPos(600 + 40 * $n, 400 + 30 * $n); Start-Sleep -Milliseconds 40 }
+    Start-Sleep 1
+    $during = Patch; Shot '18-selection'
+    [Win]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+    Start-Sleep 2
+    $after = Patch
+    $shown = Apart $before $during; $left = Apart $before $after
+    Write-Host "        points the selection changes: $shown while it is pulled, $left afterwards"
+    Check 'a rectangle of glass follows the pointer on an empty desktop' ($shown -gt 300)
+    Check 'and leaves nothing behind' ($left -lt 40)
+    (New-Object -ComObject Shell.Application).UndoMinimizeALL(); Start-Sleep 1
+    Edit-Config '(?m)^icons = "none"' 'icons = "windows"'
     $notepad = Start-Process notepad -PassThru
     Start-Sleep 2
 }

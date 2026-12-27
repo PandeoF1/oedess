@@ -12,6 +12,7 @@ Lighter panels, music in its own colours, and your work calendar by itself.
 
 - **Control centre** in separate pieces of glass, with what is playing in the corner.
 - **Memory** on the desktop, as a liquid that rises when it fills up. Choose it in Settings, Desktop.
+- **Selecting on the desktop** pulls out a sheet of liquid glass, even when there are no icons, on every monitor.
 - **Music opens out of its drop** at the top of the screen, as soon as the pointer stays on it. Black, glass, or its cover, in the bar and once open: choose in Settings, Music.
 - **Glass, place by place**: dock, bar, panels, windows, music and desktop each follow the rest or have their own. New: edge, shine, colors, tint color, ready-made kinds, and round corners.
 - **Outlook and Teams in the calendar**: sign in to Microsoft from the settings, in your browser. Meetings are read every 15 minutes, and a click joins the one in Teams.

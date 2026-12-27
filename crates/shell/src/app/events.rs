@@ -425,7 +425,7 @@ impl App {
             return Ok(());
         }
         if let Gesture::Band { .. } = gesture {
-            self.screens.iter_mut().for_each(|s| s.desk.band = None);
+            // It goes by itself: see `DeskView::advance`.
             self.redraw_desk();
             return Ok(());
         }

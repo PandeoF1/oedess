@@ -5,11 +5,13 @@ use std::collections::HashMap;
 use oedess_core::color::Color;
 use oedess_core::config::{IconLook, Widget};
 use oedess_core::geom::Rect;
+use oedess_core::motion::Spring;
+use oedess_core::style::Optics;
 
 use super::dock::draw_icon;
 use super::widgets;
 use crate::gfx::atlas::{TextStyle, Weight};
-use crate::gfx::draw::IconDraw;
+use crate::gfx::draw::{GlassSpec, IconDraw};
 use crate::gfx::glyphs::Glyph;
 use crate::model::{Action, DeskFile, FileOp, Model};
 use crate::ui::{Node, Role, Ui, id};
@@ -41,7 +43,48 @@ pub struct Carry {
     at: (f32, f32),
 }
 
-/// The card in the hand of the user is made of glass too: it is drawn last, over a picture of all the rest.
+/// The rectangle that selects: a sheet of glass pulled out by a corner, that runs back into a drop when it is let go.
+pub struct Band {
+    from: (f32, f32),
+    /// The pointer. The corner of the glass is on a spring behind it.
+    to: (f32, f32),
+    corner: (Spring, Spring),
+    /// 1 while it is held, then down to 0.
+    life: Spring,
+}
+
+impl Band {
+    /// Across, once it is no more than a drop.
+    const DROP: f32 = 30.0;
+
+    pub fn new(from: (f32, f32), to: (f32, f32)) -> Self {
+        let mut me = Self {
+            from,
+            to,
+            corner: (Spring::new(from.0, 0.24, 0.62), Spring::new(from.1, 0.24, 0.62)),
+            life: Spring::new(1.0, 0.34, 1.0),
+        };
+        me.pull(to);
+        me
+    }
+
+    pub fn pull(&mut self, to: (f32, f32)) {
+        self.to = to;
+        (self.corner.0.target, self.corner.1.target) = to;
+    }
+
+    /// What is drawn, and the radius of its corners.
+    fn shape(&self) -> (Rect, f32) {
+        let k = self.life.value.clamp(0.0, 1.0);
+        let r = between(self.from, (self.corner.0.value, self.corner.1.value));
+        let half = Self::DROP * 0.5;
+        let mix = |drop: f32, whole: f32| drop + (whole - drop) * k;
+        let r = Rect::new(mix(self.to.0 - half, r.x), mix(self.to.1 - half, r.y), mix(Self::DROP, r.w), mix(Self::DROP, r.h));
+        (r, mix(half, 16.0).min(r.w.min(r.h) * 0.5))
+    }
+}
+
+/// The card in the hand of the user is made of glass too, and so is what selects: it is drawn last, over a picture of all the rest.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Layer {
     Lying,
@@ -52,8 +95,7 @@ pub enum Layer {
 pub struct DeskView {
     pub spots: Vec<Spot>,
     pub carry: Option<Carry>,
-    /// Two corners of the rectangle that selects.
-    pub band: Option<((f32, f32), (f32, f32))>,
+    pub band: Option<Band>,
     area: Rect,
 }
 
@@ -149,6 +191,34 @@ impl DeskView {
         Some(s.rect.translate(c.at.0 - c.from.0, c.at.1 - c.from.1))
     }
 
+    /// What floats over all the rest, if something does.
+    pub fn floating(&self) -> Option<Rect> {
+        self.held_card().or_else(|| self.band.as_ref().map(|b| b.shape().0))
+    }
+
+    /// Moves the rectangle that selects by `dt` seconds. `held`: the button is still down. Returns whether it goes on by itself.
+    pub fn advance(&mut self, dt: f32, still: bool, held: bool) -> bool {
+        let Some(b) = &mut self.band else { return false };
+        b.life.target = held as u8 as f32;
+        if still {
+            for s in [&mut b.corner.0, &mut b.corner.1, &mut b.life] {
+                s.jump(s.target);
+            }
+        }
+        let moving = b.corner.0.step(dt) | b.corner.1.step(dt) | b.life.step(dt);
+        // The end of the spring is long, and there is nothing left to see.
+        if !held && b.life.value < 0.02 {
+            self.band = None;
+            return false;
+        }
+        moving
+    }
+
+    /// Shows it as it is on its way out, for a picture of it.
+    pub fn let_go(&mut self, life: f32) {
+        self.band.iter_mut().for_each(|b| b.life.jump(life));
+    }
+
     /// The folder what is held would fall into.
     pub fn under<'a>(&self, files: &'a [DeskFile]) -> Option<&'a DeskFile> {
         let c = self.carry.as_ref().filter(|_| self.held_card().is_none())?;
@@ -161,8 +231,8 @@ impl DeskView {
 
     /// The files under the rectangle that selects.
     pub fn banded(&self) -> Vec<String> {
-        let Some((a, b)) = self.band else { return Vec::new() };
-        let r = between(a, b);
+        let Some(b) = &self.band else { return Vec::new() };
+        let r = between(b.from, b.to);
         let touched = |s: &&Spot| matches!(s.what, Thing::File(_)) && overlap(&s.rect.inset_xy(16.0, 8.0), &r);
         self.spots.iter().filter(touched).map(|s| s.key.clone()).collect()
     }
@@ -288,12 +358,43 @@ impl DeskView {
                 }
             }
         }
-        if let (Some((a, b)), Layer::Lying) = (self.band, layer) {
-            let r = between(a, b);
-            ui.d.fill(r, 5.0, ui.t.accent.alpha(0.20));
-            ui.d.stroke(r, 5.0, 1.0, ui.t.accent.alpha(0.85));
+        if let (Some(b), Layer::Held) = (&self.band, layer) {
+            sheet(ui, b);
         }
     }
+}
+
+fn sheet(ui: &mut Ui, b: &Band) {
+    let (r, radius) = b.shape();
+    if r.w < 1.0 || r.h < 1.0 {
+        return;
+    }
+    let (t, seen) = (ui.t, (b.life.value * 2.5).clamp(0.0, 1.0));
+    if t.high_contrast || t.desktop.tint.a >= 1.0 {
+        ui.d.fill(r, radius, t.accent.alpha(0.20 * seen));
+        return ui.d.stroke(r, radius, if t.high_contrast { 2.0 } else { 1.0 }, t.accent.alpha(0.85 * seen));
+    }
+    // Clearer than any card: there is nothing to read on it, only to look through.
+    let optics = Optics {
+        bezel: 26.0,
+        refraction: t.desktop.refraction.max(1.15),
+        dispersion: t.desktop.dispersion.max(0.40),
+        frost: 0.02,
+        tint: t.accent.alpha(0.10),
+        rim: t.desktop.rim.max(0.9),
+        ..t.desktop
+    };
+    ui.d.glass(GlassSpec {
+        rect: r,
+        second: None,
+        radius,
+        reach: 0.0,
+        optics,
+        picture: 1.0,
+        calm: 0.0,
+        shadow: t.shadow * 0.6,
+        opacity: seen,
+    });
 }
 
 fn file(ui: &mut Ui, r: Rect, f: &DeskFile, m: &Model) {
@@ -389,6 +490,30 @@ mod tests {
     }
 
     #[test]
+    fn what_selects_follows_the_pointer_and_runs_out() {
+        let mut v = DeskView::default();
+        v.arrange(&[], &files(3), &HashMap::new(), AREA);
+        let all = (AREA.x, AREA.y);
+        v.band = Some(Band::new(all, (all.0 + 60.0, all.1 + 60.0)));
+        // What is chosen does not wait for the glass.
+        assert_eq!(v.banded(), ["f0"]);
+        assert!(v.advance(0.016, false, true));
+        if let Some(b) = &mut v.band {
+            b.pull((all.0 + 90.0, all.1 + 320.0));
+        }
+        assert_eq!(v.banded().len(), 3);
+        assert!((0..300).any(|_| !v.advance(0.016, false, true)), "it never rests while the pointer does");
+        let r = v.floating().unwrap();
+        assert!((r.w - 90.0).abs() < 0.5 && (r.h - 320.0).abs() < 0.5);
+        assert!((0..120).any(|_| !v.advance(0.016, false, false)), "it never goes");
+        assert!(v.band.is_none() && v.floating().is_none());
+        // Without animations, at once.
+        v.band = Some(Band::new((0.0, 0.0), (50.0, 50.0)));
+        assert!(!v.advance(0.016, true, true) && v.floating().unwrap().w == 50.0);
+        assert!(!v.advance(0.016, true, false) && v.band.is_none());
+    }
+
+    #[test]
     fn everything_finds_a_place_of_its_own() {
         let mut v = DeskView::default();
         v.arrange(Widget::ALL, &files(40), &HashMap::new(), AREA);
@@ -414,7 +539,7 @@ mod tests {
     fn several_icons_travel_together() {
         let (mut v, f) = (DeskView::default(), files(6));
         v.arrange(&[], &f, &HashMap::new(), AREA);
-        v.band = Some(((AREA.x, AREA.y), (AREA.x + 60.0, AREA.y + 3.0 * CELL.1)));
+        v.band = Some(Band::new((AREA.x, AREA.y), (AREA.x + 60.0, AREA.y + 3.0 * CELL.1)));
         let picked = v.banded();
         assert_eq!(picked, ["f0", "f1", "f2"]);
         // One cell down: they push nobody away, and nobody is lost.

@@ -658,6 +658,18 @@ impl Surface {
         }
     }
 
+    /// See `Level::Bare`: gives one something to draw on for a while, then takes it back.
+    pub fn wake(&mut self, gfx: &Gfx, on: bool) -> Result<()> {
+        if self.bare != on {
+            return Ok(());
+        }
+        let (w, h) = if on { self.px } else { (1, 1) };
+        let swap = swap_chain(gfx, w, h)?;
+        (self.rtv, self.under, self.kept) = (None, None, None);
+        (self.swap, self.bare, self.dirty, self.moving) = (swap, !on, on, false);
+        self.bind()
+    }
+
     /// Moves and resizes, in pixels. Does nothing when already there.
     pub fn place(&mut self, [x, y, w, h]: [i32; 4]) -> Result<()> {
         let px = (w.max(1) as u32, h.max(1) as u32);

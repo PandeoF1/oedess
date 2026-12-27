@@ -29,7 +29,7 @@ use crate::sys::gpu::Card;
 use crate::sys::player::Track;
 use crate::ui::{Fades, Input, Ui};
 use crate::views::bar::BarView;
-use crate::views::desk::{DeskView, Layer};
+use crate::views::desk::{Band, DeskView, Layer};
 use crate::views::dock::DockView;
 use crate::views::files::{FilesView, Folder, Place, State};
 use crate::views::frame::{self, Frame, STRIP};
@@ -263,6 +263,14 @@ fn draw(a: &Args) -> Result<()> {
         let mut desk = DeskView::default();
         desk.arrange(Widget::ALL, &model.files, &Default::default(), area);
         shot.surface(Rect::new(0.0, 0.0, a.size.0, a.size.1), Input::default(), |ui| desk.draw(ui, &model, Layer::Lying))?;
+        if a.scene == "band" {
+            let (from, to) = ((a.size.0 * 0.22, a.size.1 * 0.24), (a.size.0 * 0.56, a.size.1 * 0.72));
+            desk.band = Some(Band::new(from, to));
+            desk.advance(0.0, true, true);
+            let life = a.opening.unwrap_or(1.0);
+            desk.let_go(life);
+            shot.surface(Rect::new(0.0, 0.0, a.size.0, a.size.1), Input::default(), |ui| desk.draw(ui, &model, Layer::Held))?;
+        }
     }
     shot.settle(at, Input { pointer, ..Default::default() }, |ui| dock.draw(ui, size, room, true))?;
 

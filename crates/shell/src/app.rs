@@ -929,6 +929,7 @@ impl App {
 
         // Monitors whose desktop has changed under some glass.
         let mut fresh = Vec::new();
+        let banding = if let Gesture::Band { surface, .. } = self.gesture { surface } else { 0 };
         for (i, s) in self.screens.iter_mut().enumerate() {
             // Glass with a window behind it looks at the captured screen instead of the wallpaper.
             let (wallpaper, live) = (s.wallpaper.as_deref(), s.live_picture.as_ref());
@@ -971,17 +972,28 @@ impl App {
                 s.clip_all(&view.catch_area(size, cfg.dock.visibility, s.moving));
             }
             let covered = s.widgets_covered;
+            let held = s.widgets.as_ref().is_some_and(|w| w.hwnd.0 as isize == banding);
+            let (had, pulled) = (s.desk.band.is_some(), s.desk.advance(dt, still, held));
+            // The other monitors only have something to draw on as long as it is there.
+            if had
+                && s.desk.band.is_none()
+                && !s.at.primary
+                && let Some(w) = &mut s.widgets
+            {
+                w.wake(&self.p.gfx, false)?;
+            }
             let (view, scene) = (&s.desk, &mut s.scene);
             if let Some(s) = s.widgets.as_mut().filter(|s| !covered && (s.dirty || s.moving)) {
                 let e = env(theme, lang, pace, wallpaper);
                 let mut held = |ui: &mut Ui| view.draw(ui, model, Layer::Held);
-                match view.held_card() {
+                match view.floating().filter(|_| wallpaper.is_some()) {
                     Some(r) => s.paint_over(&mut self.p, screen, e, |ui| view.draw(ui, model, Layer::Lying), Some((r, &mut held)))?,
                     None => s.paint(&mut self.p, screen, e, |ui| {
                         view.draw(ui, model, Layer::Lying);
                         held(ui)
                     })?,
                 }
+                s.moving |= pulled;
                 moving |= s.moving;
                 if view.carry.is_some() || cfg.desktop.icons != DeskIcons::Windows {
                     s.clip_all(&[Rect::new(0.0, 0.0, s.size().0, s.size().1)]);

@@ -12,6 +12,7 @@ Des panneaux plus légers, la musique dans ses propres couleurs, et votre calend
 
 - **Centre de contrôle** en morceaux de verre séparés, avec la musique en cours dans un coin.
 - **Mémoire** sur le bureau, en liquide qui monte quand elle se remplit. À choisir dans Réglages, Bureau.
+- **Sélectionner sur le bureau** étire une feuille de verre liquide, même sans aucune icône, sur tous les écrans.
 - **La musique s'ouvre depuis sa pastille** en haut de l'écran, dès que la souris s'y pose. Noire, en verre ou sur sa pochette, dans la barre et une fois ouverte : à choisir dans Réglages, Musique.
 - **Le verre, endroit par endroit** : dock, barre, panneaux, fenêtres, musique et bureau suivent le reste ou ont leur propre réglage. En plus : bord, éclat, couleurs, couleur de la teinte, types tout faits, et arrondi des coins.
 - **Outlook et Teams dans le calendrier** : connexion à Microsoft depuis les réglages, dans votre navigateur. Les réunions sont relues toutes les 15 minutes, et un clic rejoint celle de Teams.
