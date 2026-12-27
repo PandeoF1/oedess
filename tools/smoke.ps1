@@ -270,16 +270,19 @@ Edit-Config '(\[widgets\]\s*enabled = )false' '${1}true'
 Check 'widgets show up on the desktop' ($null -ne (Find '^Widgets$' 'Memory|M.moire'))
 $notepad | Stop-Process -ErrorAction SilentlyContinue
 Edit-Config '(?m)^visibility = "smart"' 'visibility = "always"'
-Edit-Config '(?m)^position = "bottom"' 'position = "left"'
-Start-Sleep 1
+# Explorer sometimes loses a strip that replaces another. It must be asked again within seconds, every time.
+foreach ($n in 1..3) {
+    Edit-Config '(?m)^position = "(bottom|right)"' 'position = "left"'
+    for ($i = 0; $i -lt 12 -and [int]([Win]::WorkArea() -split ',')[0] -le 40; $i++) { Start-Sleep -Milliseconds 500 }
+    Write-Host "work area: $area -> $([Win]::WorkArea()), settled after $($i / 2 + 2) s"
+    Check "a dock on the left reserves the left, try $n" ([int]([Win]::WorkArea() -split ',')[0] -gt 40)
+    if ($n -lt 3) { Edit-Config '(?m)^position = "left"' 'position = "right"' }
+}
 Shot '18-left-dock-widgets'
-$side = [Win]::WorkArea()
-Write-Host "work area: $area -> $side"
-Check 'a dock on the left reserves the left' ([int]($side -split ',')[0] -gt 40)
 Edit-Config '(?m)^position = "left"' 'position = "bottom"'
 Edit-Config '(?m)^visibility = "always"' 'visibility = "smart"'
 Edit-Config '(\[widgets\]\s*enabled = )true' '${1}false'
-Start-Sleep 1
+for ($i = 0; $i -lt 12 -and [Win]::WorkArea() -ne $area; $i++) { Start-Sleep -Milliseconds 500 }
 Check 'and gives it back' ([Win]::WorkArea() -eq $area)
 Weigh 'widgets'
 $notepad = Start-Process notepad -PassThru

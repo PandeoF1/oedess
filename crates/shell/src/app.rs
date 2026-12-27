@@ -127,6 +127,8 @@ pub struct App {
     /// When to check that a new Explorer has honoured our strips, and how often to insist.
     strips_at: Option<Instant>,
     strips_tries: u32,
+    /// Thickness of the bar, side and thickness of the dock, for each monitor, as last asked.
+    strips: Vec<[u32; 3]>,
     /// Our own `TaskbarCreated` broadcast is about to reach us.
     echo: bool,
     loader: Loader,
@@ -274,6 +276,7 @@ impl App {
             explorer: Default::default(),
             strips_at: None,
             strips_tries: 0,
+            strips: Vec::new(),
             echo: false,
             loader: Loader::new(ctl, WM_LOADED),
             winkey: None,
@@ -448,7 +451,8 @@ impl App {
             if self.taskbar_state.is_some() {
                 taskbar::rehide();
             }
-            if self.strips_tries > 0 && !self.screens.iter().all(Screen::space_is_right) {
+            let gone = self.taskbar_state.is_some();
+            if gone && self.strips_tries > 0 && !self.screens.iter().all(Screen::space_is_right) {
                 self.strips_tries -= 1;
                 self.renew_strips()?;
             }
@@ -749,6 +753,17 @@ impl App {
             } else {
                 s.widgets = None;
             }
+        }
+
+        // Now and then Explorer loses a strip that replaces another one. Look again in a moment.
+        let thick = |s: &Option<taskbar::Strip>| s.as_ref().map_or(0, |s| s.thickness as u32);
+        let strips =
+            self.screens.iter().map(|s| [thick(&s.bar_strip), s.dock_strip.as_ref().map_or(0, |s| s.edge()), thick(&s.dock_strip)]);
+        let strips: Vec<_> = strips.collect();
+        if strips != self.strips {
+            self.strips = strips;
+            self.strips_tries = 3;
+            self.strips_at = Some(Instant::now() + Duration::from_millis(700));
         }
 
         if self.cfg.launcher.windows_key != self.winkey.is_some() {
