@@ -1019,6 +1019,12 @@ impl App {
                 if let Some(b) = &s.wallpaper {
                     b.blur(&self.p.gfx, self.theme.dock.frost, Rect::new(0.0, 0.0, 1.0, 1.0))?;
                 }
+                // Behind it, maybe nothing moves: no new picture would come to show the difference.
+                if let Some(b) = &s.live_picture {
+                    for a in &s.live_areas {
+                        b.blur(&self.p.gfx, self.theme.dock.frost, s.share(a))?;
+                    }
+                }
             }
         }
 

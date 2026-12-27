@@ -429,7 +429,9 @@ fn glass(ui: &mut Ui, p: &mut Page, c: &Config) {
     p.y += h + 10.0;
     let o = ui.t.dock;
     let g = p.group(ui, 4);
-    p.slide(ui, g, 0, S::Refraction, unit(o.refraction), pct(o.refraction), |v| Action::Set("glass.refraction", Setting::Number(v)));
+    p.slide(ui, g, 0, S::Refraction, unit(o.refraction * 0.5), pct(o.refraction * 0.5), |v| {
+        Action::Set("glass.refraction", Setting::Number(v))
+    });
     p.slide(ui, g, 1, S::Frost, unit(o.frost), pct(o.frost), |v| Action::Set("glass.blur", Setting::Number(v)));
     p.slide(ui, g, 2, S::Tint, unit(o.tint.a), pct(o.tint.a), |v| Action::Set("glass.tint", Setting::Number(v)));
     p.slide(ui, g, 3, S::Dispersion, unit(o.dispersion), pct(o.dispersion), |v| Action::Set("glass.dispersion", Setting::Number(v)));

@@ -16,10 +16,10 @@ font = "Segoe UI Variable Text"
 # solid:  no transparency.
 mode = "live"
 screenshots = true          # step into the picture when a screenshot is taken (Print Screen, Win+Shift+S)
-# refraction = 1.0          # 0..1
-# blur = 0.25               # 0..1
+# refraction = 0.5          # 0..1: past 0.5, all of the glass is a lens
+# blur = 0.53               # 0..1: 0 is clear, 0.5 enough to read on it, 1 a fog
 # tint = 0.12               # 0..1
-# dispersion = 0.25         # 0..1
+# dispersion = 0.20         # 0..1
 
 [motion]
 mode = "auto"               # auto (follows Windows) | full | reduced

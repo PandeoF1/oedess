@@ -19,11 +19,11 @@ pub enum Light {
 pub struct Optics {
     /// Width of the curved edge that bends light.
     pub bezel: f32,
-    /// How far the edge pulls the background, relative to the bezel.
+    /// How far the edge pulls the background, relative to the bezel. Past 1, the whole slab is a lens.
     pub refraction: f32,
     /// Colour fringing at the edge, 0..=1.
     pub dispersion: f32,
-    /// Blur of the flat part, 0..=1.
+    /// Blur of the flat part: 0 is a clear pane, 0.5 enough to read on it, 1 a fog.
     pub frost: f32,
     pub saturation: f32,
     pub tint: Color,
@@ -112,23 +112,29 @@ impl Theme {
         let base = if dark { Color::hex(0x1a1d23) } else { Color::hex(0xf4f6f9) };
 
         // (bezel, refraction, dispersion, frost, tint of the dock and of what holds text, rim)
-        let (bezel, refraction, dispersion, frost, tints, rim) = match c.style {
-            Style::Onde => (26.0, 1.0, 0.25, 0.25, (0.12, 0.20), 1.0),
-            Style::Cupertino => (20.0, 0.85, 0.10, 0.30, (0.18, 0.26), 0.90),
-            Style::Ilots => (9.0, 0.35, 0.0, 0.85, (0.50, 0.62), 0.30),
-            Style::Cristal => (28.0, 1.0, 0.18, 0.12, (0.04, 0.16), 1.1),
-            Style::Aurore => (28.0, 1.0, 0.45, 0.25, (0.08, 0.18), 1.1),
+        let (bezel, refraction, dispersion, frost, tints, rim): (f32, f32, f32, f32, (f32, f32), f32) = match c.style {
+            Style::Onde => (26.0, 1.0, 0.20, 0.53, (0.12, 0.20), 1.0),
+            Style::Cupertino => (20.0, 0.85, 0.10, 0.54, (0.18, 0.26), 0.90),
+            Style::Ilots => (9.0, 0.35, 0.0, 0.66, (0.50, 0.62), 0.30),
+            Style::Cristal => (28.0, 1.0, 0.15, 0.50, (0.04, 0.16), 1.1),
+            Style::Aurore => (28.0, 1.0, 0.32, 0.53, (0.08, 0.18), 1.1),
         };
         let light = match c.style {
             Style::Cristal => Light::Clear,
             Style::Aurore => Light::Aurora,
             _ => Light::Plain,
         };
-        let optics = |tint: f32, k_tint: f32, k_bezel: f32| {
-            let t = c.glass.tint.map_or(tint, |t| (t * k_tint).min(1.0));
+        // The settings go from nothing to twice what a style asks for: there is room on both sides.
+        let refraction = c.glass.refraction.map_or(refraction, |r| r * 2.0);
+        // A stronger lens is a thicker one: more of it is curved.
+        let bezel = bezel * (1.0 + 1.2 * (refraction - 1.0).max(0.0));
+        let optics = |tint: f32, k_bezel: f32| {
+            // What holds text is as many layers of the same tint as the style wants, and only solid when the dock is.
+            let layers = ((1.0 - tint).ln() / (1.0 - tints.0).ln()).clamp(1.0, 3.0);
+            let t = c.glass.tint.map_or(tint, |t| 1.0 - (1.0 - t).powf(layers));
             Optics {
                 bezel: bezel * k_bezel,
-                refraction: c.glass.refraction.unwrap_or(refraction),
+                refraction,
                 dispersion: c.glass.dispersion.unwrap_or(dispersion),
                 frost: c.glass.blur.unwrap_or(frost),
                 saturation: 1.6,
@@ -179,9 +185,9 @@ impl Theme {
                 0.10
             }),
             shadow: if dark { 0.38 } else { 0.22 },
-            panel: optics(tints.1, 1.4, 1.0),
-            dock: optics(tints.0, 1.0, 1.0),
-            bar: optics(tints.0 * 1.15, 1.15, 0.6),
+            panel: optics(tints.1, 1.0),
+            dock: optics(tints.0, 1.0),
+            bar: optics(tints.0 * 1.15, 0.6),
 
             bar_shape: if islands { BarShape::Islands } else { BarShape::Clear },
             bar_height: c.bar.height.unwrap_or(if islands { 34.0 } else { 30.0 }),
@@ -261,5 +267,22 @@ mod tests {
         (c.dock.icon_size, c.dock.icons, c.glass.tint) = (Some(64.0), Some(IconLook::Natural), Some(0.0));
         let t = Theme::resolve(&c, &System::default());
         assert_eq!((t.icon_size, t.icon_look, t.dock.tint.a), (64.0, IconLook::Natural, 0.0));
+    }
+
+    #[test]
+    fn every_setting_of_the_glass_has_room_on_both_sides() {
+        for (c, s) in all() {
+            let with = |v: f32| {
+                let mut c = c.clone();
+                (c.glass.refraction, c.glass.blur, c.glass.tint) = (Some(v), Some(v), Some(v));
+                Theme::resolve(&c, &s)
+            };
+            let (none, own, full) = (with(0.0), Theme::resolve(&c, &s), with(1.0));
+            for of in [|t: &Theme| t.panel, |t: &Theme| t.dock] {
+                let (a, b, c) = (of(&none), of(&own), of(&full));
+                assert!(a.refraction < b.refraction && b.refraction < c.refraction && b.bezel < c.bezel, "{own:?}");
+                assert!(a.frost < b.frost && b.frost < c.frost && a.tint.a < b.tint.a && b.tint.a < c.tint.a, "{own:?}");
+            }
+        }
     }
 }

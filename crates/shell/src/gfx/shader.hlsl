@@ -8,7 +8,7 @@ cbuffer Frame : register(b0)
 {
     float4 g_view;      // xy: 2 / size of the target, z: seconds, w: device pixels per DIP
     float4 g_backdrop;  // uv = pixel * zw + xy
-    float4 g_lamp;      // the pointer: xy = pixel, z = strength
+    float4 g_lamp;      // the pointer: xy = pixel, z = strength. w: how frosted the glass is, 0.5 = enough to read on it
     float4 g_accent;
 };
 
@@ -167,7 +167,8 @@ float4 ps_ui(Varying i) : SV_Target
 // fall between the letters, or on them, and that shows as a pattern.
 float3 hazy(float2 px, float radius)
 {
-    const int TAPS = 28;
+    // A narrow disc is covered with fewer.
+    int TAPS = radius < 4 ? 12 : 28;
     float reduced = smoothstep(4, 9, radius);
     float3 sum = 0;
     float weight = 0;
@@ -229,7 +230,11 @@ float4 ps_glass(Varying i) : SV_Target
     float bezel = max(min(i.p.y, min(i.rect.z, i.rect.w) * 0.5), 0.5);
     float t = saturate(1 + d / bezel);
     float bend = lerp(1 - sqrt(saturate(1 - t * t)), t * t * t, 0.3);
-    float2 pull = -n * bend * bezel * i.p.z * 1.5;
+    // Past 1 the edge, already wider, bends little more.
+    float2 pull = -n * bend * bezel * (min(i.p.z, 1) + 0.25 * max(i.p.z - 1, 0)) * 1.5;
+    // All of the slab magnifies too, though a long one no more than a short one.
+    float2 lens = (i.rect.xy + i.rect.zw * 0.5 - i.px) * 0.045 * i.p.z * i.p.z;
+    pull += i.aux.z > 0 ? 0 : lens / (1 + length(lens) / (56 * g_view.w));
 
     // What surrounds this point, at large. The glass answers to it, so that it looks the same over night and over snow.
     float3 around = i.c1.x > 0 ? t_blur.SampleLevel(s_linear, i.px * g_backdrop.zw + g_backdrop.xy, 0).rgb : 0.35;
@@ -242,16 +247,22 @@ float4 ps_glass(Varying i) : SV_Target
         const float WIDE = 10 * g_view.w;
         // Never quite sharp: letters bent this much would show the pixels they are made of, and their coloured edges.
         // Clear glass is hardly frosted, unless there is something to read on it.
-        float body = kind == LIGHT_CLEAR ? lerp(0.45, 2, saturate(i.c1.y * 2 - 1)) : 2;
-        float radius = lerp(body * WIDE, 3.2 * g_view.w, smoothstep(0.02, 0.60, bend));
+        float haze = g_lamp.w * 2;
+        float clear = haze < 1 ? lerp(0.08, 0.45, haze) : lerp(0.45, 2, haze - 1);
+        float body = lerp(0.08, 2, saturate(haze));
+        if (kind == LIGHT_CLEAR)
+            body = lerp(clear, body, saturate(i.c1.y * 2 - 1));
+        float radius = lerp(body * WIDE, min(3.2 * g_view.w, body * WIDE), smoothstep(0.02, 0.60, bend));
         // Past what a few samples can cover, the picture blurred beforehand takes over.
         float far = saturate(radius / WIDE - 1);
-        float3 spread = 1 + float3(-0.16, 0, 0.16) * i.p.w;
+        // Colours part slowly at first: a little of it is already a lot.
+        float part = 0.16 * i.p.w * (1 + 2 * i.p.w);
+        float3 spread = 1 + float3(-1, 0, 1) * part;
         if (far < 1)
         {
             float wide = min(radius, 2 * WIDE);
             c = hazy(i.px + pull, wide);
-            [branch] if (length(pull) * i.p.w * 0.16 > 0.4)
+            [branch] if (length(pull) * part > 0.4)
             {
                 c.r = hazy(i.px + pull * spread.r, wide).r;
                 c.b = hazy(i.px + pull * spread.b, wide).b;
@@ -379,7 +390,7 @@ float4 ps_blur(Screen i) : SV_Target
     }
     float3 sum = t_sharp.SampleLevel(s_linear, i.uv, 0).rgb;
     float weight = 1;
-    [loop] for (int k = 1; k <= 16; k++)
+    [loop] for (int k = 1; k <= 40; k++)
     {
         float w = exp(-0.5 * k * k / max(g_blur.z * g_blur.z, 0.0001));
         if (w < 0.004)

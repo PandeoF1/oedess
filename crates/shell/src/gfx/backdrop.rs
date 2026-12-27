@@ -69,9 +69,9 @@ impl Backdrop {
 
     /// Recomputes the blurred picture inside `area` (0..=1).
     pub fn blur(&self, gfx: &Gfx, frost: f32, area: Rect) -> Result<()> {
-        // From 1.6 to 3.4 % of the monitor's short side: about 17 to 36 px on a 1080p screen. This is what lies behind text: any
-        // less, and the lines of a document underneath stay lines.
-        let sigma = (0.016 + 0.018 * frost.clamp(0.0, 1.0)) * self.soft.w.min(self.soft.h) as f32;
+        // From 1.8 to 6 % of the monitor's short side: about 19 to 65 px on a 1080p screen. This is what lies behind text: any
+        // less, and the lines of a document underneath stay lines. Clearer glass looks at the sharper pictures instead.
+        let sigma = (0.018 + 0.042 * (frost * 2.0 - 1.0).clamp(0.0, 1.0)) * self.soft.w.min(self.soft.h) as f32;
         let margin = 3.0 * sigma / self.soft.w as f32;
         let wide = area.inset_xy(-margin, -margin * self.soft.w as f32 / self.soft.h as f32);
         gfx.shrink(&self.sharp, &self.mid, wide)?;

@@ -94,6 +94,10 @@ fn parse(args: &[String]) -> std::result::Result<Args, String> {
             }
             "--edge" => a.config.dock.position = *Edge::ALL.iter().find(|s| s.key() == v).ok_or("unknown edge")?,
             "--ultrawide" => a.config.bar.ultrawide = *Wide::ALL.iter().find(|s| s.key() == v).ok_or("edges or center")?,
+            "--refraction" => a.config.glass.refraction = Some(number()?),
+            "--blur" => a.config.glass.blur = Some(number()?),
+            "--tint" => a.config.glass.tint = Some(number()?),
+            "--dispersion" => a.config.glass.dispersion = Some(number()?),
             "--topped" => a.topped = v == "on",
             "--widgets" => a.config.widgets.enabled = v == "on",
             "--font" => a.config.font = v.clone(),

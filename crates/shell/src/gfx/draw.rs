@@ -98,6 +98,8 @@ pub struct Draw<'a> {
     pub offset: (f32, f32),
     /// The light the pointer carries: where, and how strong. For glass that has an eye for it.
     pub lamp: [f32; 3],
+    /// See `Optics::frost`.
+    pub frost: f32,
     pub accent: Color,
 }
 
@@ -114,6 +116,7 @@ impl<'a> Draw<'a> {
             opacity: 1.0,
             offset: (0.0, 0.0),
             lamp: [0.0; 3],
+            frost: 0.5,
             accent: Color::WHITE,
         }
     }
@@ -305,7 +308,7 @@ impl<'a> Draw<'a> {
         let of = |t: fn(&Backdrop) -> &Texture| backdrop.map(|b| t(b).srv.clone());
         let views = [of(|b| &b.sharp), of(|b| &b.soft), Some(self.atlas.srv()), self.icons.srv(), of(|b| &b.mid)];
         let ([x, y, strength], a) = (self.lamp, self.accent);
-        let light = [x * self.scale, y * self.scale, strength, 0.0, a.r, a.g, a.b, 0.0];
+        let light = [x * self.scale, y * self.scale, strength, self.frost, a.r, a.g, a.b, 0.0];
         self.gfx.submit(target, light, &self.insts, &self.runs, views)
     }
 }

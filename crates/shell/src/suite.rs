@@ -330,7 +330,10 @@ impl Suite {
 
     /// Draws what the settings say from now on.
     fn settle(&mut self) -> Result<()> {
-        self.theme = Theme::resolve(&self.cfg, &self.sys);
+        let frost = std::mem::replace(&mut self.theme, Theme::resolve(&self.cfg, &self.sys)).panel.frost;
+        if frost != self.theme.panel.frost {
+            self.walls.clear();
+        }
         self.lang = Lang::pick(&self.cfg.language, &look::language());
         self.still = match self.cfg.motion.mode {
             Motion::Auto => !self.sys.animations,
