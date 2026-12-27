@@ -4,6 +4,14 @@ What changed for the people who use oedess, version by version. [En français](d
 
 The dates are those of the work. What can be downloaded is on the [releases page](https://github.com/PandeoF1/oedess/releases).
 
+## 0.3.4 - 2026-12-27
+
+Glass that comes back at once after a screenshot.
+
+### Fixed
+
+- The launcher and the panels were grey when opened within four seconds of a screenshot.
+
 ## 0.3.3 - 2026-12-27
 
 Firefox in glass.

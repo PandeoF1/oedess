@@ -159,6 +159,9 @@ enum Gesture {
     },
 }
 
+/// How long the glass stands still for a screenshot.
+const SHOT: Duration = Duration::from_secs(4);
+
 pub struct App {
     ctl: HWND,
     comp: Composition,
@@ -1383,8 +1386,15 @@ impl App {
 
     /// A screenshot is being taken. Our glass must be on it: the live picture freezes while we are visible to captures.
     fn photograph(&mut self) {
-        self.shot_until = Some(Instant::now() + Duration::from_secs(4));
+        self.shot_until = Some(Instant::now() + SHOT);
         self.covered();
+    }
+
+    /// Something of ours opens. The screenshot was taken well before: it would only get the grey blur of the system.
+    fn photographed(&mut self) {
+        if self.shot_until.is_some_and(|t| t.saturating_duration_since(Instant::now()) + Duration::from_millis(700) < SHOT) {
+            self.shot_until = None;
+        }
     }
 
     fn surfaces(&mut self) -> impl Iterator<Item = &mut Surface> {

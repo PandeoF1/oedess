@@ -603,9 +603,16 @@ if (Want 'live') {
     Start-Sleep 1
     Check 'and keeps answering' ([Win]::Answers())
     [Win]::Tap(0x2C)
+    $since = [Diagnostics.Stopwatch]::StartNew()
     Check 'a screenshot has the dock on it' (Until 2 { -not [Win]::Hidden($dock) })
     # The capture tool of Windows covers everything until one is done with it, and the dock leaves meanwhile.
     Start-Sleep 1; Send '{ESC}'
+    # Left alone, the glass stands still for four seconds.
+    [Win]::Tap(0x5B)
+    $live = Until 2 { @('Launcher', 'Lanceur' | ForEach-Object { [Win]::Ours($_) } | Where-Object { $_ -ne [IntPtr]::Zero -and [Win]::Hidden($_) }).Count -gt 0 }
+    Write-Host ("        live again after {0:N1} s" -f $since.Elapsed.TotalSeconds)
+    Check 'what opens after a screenshot is live at once' ($live -and $since.Elapsed.TotalSeconds -lt 3.8)
+    Send '{ESC}'
     [void][Win]::SetCursorPos(960, 900); Start-Sleep 1
     [void][Win]::SetCursorPos(960, 1079); Start-Sleep -Milliseconds 300
     [void][Win]::SetCursorPos(962, 1079)

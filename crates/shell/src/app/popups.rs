@@ -12,6 +12,7 @@ pub(super) fn recents_file() -> PathBuf {
 impl App {
     pub(super) fn open(&mut self, source: Action, content: Content, anchor: Anchor) -> Result<()> {
         self.close_popup(false);
+        self.photographed();
         let screen = self.at.min(self.screens.len() - 1);
         let s = &self.screens[screen];
         let k = s.at.scale;
