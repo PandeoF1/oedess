@@ -8,6 +8,10 @@ The dates are those of the work. What can be downloaded is on the [releases page
 
 Glass that comes back at once after a screenshot.
 
+### Better
+
+- The glass reflects the pointer, bent and coloured by its edge like the rest, over the wallpaper as well.
+
 ### Fixed
 
 - The launcher and the panels were grey when opened within four seconds of a screenshot.

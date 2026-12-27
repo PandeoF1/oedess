@@ -8,6 +8,10 @@ Les dates sont celles du travail. Ce qui peut être téléchargé se trouve sur 
 
 Le verre revient tout de suite après une capture.
 
+### Mieux
+
+- Le verre reflète la souris, déformée et colorée par son bord comme le reste, au-dessus du fond d'écran aussi.
+
 ### Corrigé
 
 - Le lanceur et les panneaux étaient gris quand on les ouvrait dans les quatre secondes après une capture d'écran.

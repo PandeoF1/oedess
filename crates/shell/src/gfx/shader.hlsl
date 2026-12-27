@@ -279,6 +279,33 @@ float3 shine(float3 c, float3 hue, float k, bool night) { return night ? c + hue
 
 float bell(float x) { return exp(-x * x); }
 
+// Distance to the arrow of the pointer, in DIPs from its tip.
+float arrow(float2 p)
+{
+    const float2 v[7] = { float2(0, 0), float2(0, 16.5), float2(3.8, 12.9), float2(6.3, 18.6), float2(8.7, 17.5), float2(6.2, 12), float2(11.4, 12) };
+    float d = dot(p - v[0], p - v[0]);
+    float s = 1;
+    [unroll] for (int i = 0, j = 6; i < 7; j = i, i++)
+    {
+        float2 e = v[j] - v[i];
+        float2 w = p - v[i];
+        float2 b = w - e * saturate(dot(w, e) / dot(e, e));
+        d = min(d, dot(b, b));
+        bool3 c = bool3(p.y >= v[i].y, p.y < v[j].y, e.x * w.y > e.y * w.x);
+        if (all(c) || !any(c))
+            s = -s;
+    }
+    return s * sqrt(d);
+}
+
+// The pointer, as the glass shows it from there: how much of it, and how bright. x, y: with the blur of what is around.
+float2 pointer(float2 px, float blur)
+{
+    float d = arrow((px - g_lamp.xy) / g_view.w);
+    float soft = max(blur / g_view.w, 0.7);
+    return float2(saturate(0.5 - d / (2 * soft)) * g_lamp.z, saturate(0.5 - (d + 1.1) / (2 * soft)));
+}
+
 // p: radius, bezel, refraction, how frosted (steps of 0.5 %, 0.5 = enough to read on it) + dispersion
 // q: rim, saturation, reach of the neck, kind. c0: tint. c1: how much of the picture to draw, calm, opacity, which light + how far the gleam is
 float4 ps_glass(Varying i) : SV_Target
@@ -354,6 +381,13 @@ float4 ps_glass(Varying i) : SV_Target
         {
             float3 soft = t_blur.SampleLevel(s_linear, (i.px + pull) * g_backdrop.zw + g_backdrop.xy, 0).rgb;
             c = lerp(c, soft, far);
+        }
+        // The pointer is above the glass, and no picture of what is behind has it. It is reflected as if they did.
+        [branch] if (g_lamp.z > 0 && length(i.px + pull - g_lamp.xy) < 60 * g_view.w)
+        {
+            float blur = radius * 0.45;
+            float2 r = pointer(i.px + pull * spread.r, blur), g = pointer(i.px + pull, blur), b = pointer(i.px + pull * spread.b, blur);
+            c = lerp(c, float3(r.y, g.y, b.y), float3(r.x, g.x, b.x));
         }
         c = saturate(lerp(luma(c), c, i.q.y));
         // A thick edge also mirrors what lies next to it.

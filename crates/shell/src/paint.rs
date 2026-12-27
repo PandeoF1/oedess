@@ -1,6 +1,6 @@
 //! Everything needed to turn a view into pixels, on a window or on a plain texture.
 
-use oedess_core::style::{Light, Theme};
+use oedess_core::style::Theme;
 use oedess_core::text::Lang;
 use windows::core::Result;
 
@@ -51,7 +51,7 @@ impl Painter {
         let Env { backdrop, theme, lang, input, fades, mut dt, still, lamp, picture } = env;
         let mut moving = false;
         // Only for glass that answers to it: any other would be drawn again for nothing.
-        let lit = lamp && theme.panel.light == Light::Aurora;
+        let lit = lamp && !theme.high_contrast && theme.panel.tint.a < 1.0;
         let lamp = fades.lamp(input.pointer.filter(|_| lit), dt, still, &mut moving);
         // The atlas may fill up halfway through a frame; what was laid out before that points to erased glyphs. Start over
         // once: a single frame never needs more than a fraction of the atlas.
