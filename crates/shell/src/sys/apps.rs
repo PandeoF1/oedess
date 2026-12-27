@@ -1,7 +1,7 @@
 //! Open windows, the applications they belong to, and the icons pinned to the dock.
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf, Prefix};
 
 use oedess_core::search;
 use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, MAX_PATH};
@@ -146,11 +146,8 @@ pub fn is_host(key: &str) -> bool {
     key.rsplit('\\').next().is_some_and(|n| HOSTS.contains(&n))
 }
 
-/// What `Update.exe --processStart Discord.exe` starts.
+/// What `Update.exe --processStart Discord.exe` starts. The updater may also bear the name of the program.
 fn updated(updater: &Path, arguments: &str) -> Option<PathBuf> {
-    if !updater.file_name()?.eq_ignore_ascii_case("update.exe") {
-        return None;
-    }
     let mut words = arguments.split_whitespace();
     words.find(|w| w.trim_start_matches('-').eq_ignore_ascii_case("processStart"))?;
     latest(updater.parent()?, words.next()?.trim_matches('"'))
@@ -205,12 +202,20 @@ fn shell_name(key: &str) -> Option<String> {
     unsafe { taken(item(key)?.GetDisplayName(SIGDN_NORMALDISPLAY).ok()?) }
 }
 
-/// Key of the executable behind an entry of the applications folder; packaged ones have none.
-fn link_target(i: &IShellItem) -> Option<String> {
+/// The executable behind an entry of the applications folder; packaged ones have none.
+fn link_program(i: &IShellItem) -> Option<PathBuf> {
     unsafe {
         let p = i.cast::<IShellItem2>().ok()?.GetString(&PKEY_Link_TargetParsingPath).ok()?;
-        taken(p).filter(|p| p.to_ascii_lowercase().ends_with(".exe")).map(|p| key_of(Path::new(&p)))
+        taken(p).filter(|p| p.to_ascii_lowercase().ends_with(".exe")).map(PathBuf::from)
     }
+}
+
+/// Whether a program was removed and left its shortcut behind. One on a disk that is not plugged in may come back, and asking
+/// the network would take too long.
+fn gone(exe: &Path) -> bool {
+    let Some(Component::Prefix(p)) = exe.components().next() else { return false };
+    let Prefix::Disk(letter) = p.kind() else { return false };
+    matches!(exe.try_exists(), Ok(false)) && Path::new(&format!("{}:\\", letter as char)).exists()
 }
 
 /// Whether the shell shows this item with the picture of any program at all.
@@ -282,7 +287,7 @@ pub fn installed() -> Vec<Program> {
             let clutter = lower.starts_with("http")
                 || [".chm", ".url", ".txt", ".html", ".htm", ".pdf", ".rtf"].iter().any(|e| lower.ends_with(e))
                 || ["uninstall", "desinstaller"].iter().any(|w| folded.contains(w));
-            if !clutter && !out.iter().any(|p| p.name == name) {
+            if !clutter && !out.iter().any(|p| p.name == name) && !link_program(&i).is_some_and(|p| gone(&p)) {
                 out.push(Program { name, target: format!("{APPS_FOLDER}{id}"), folded });
             }
         }
@@ -330,7 +335,7 @@ pub fn resolve(entry: &str) -> Option<Pin> {
     if entry.to_ascii_lowercase().starts_with(&APPS_FOLDER.to_ascii_lowercase()) {
         let target = format!("{APPS_FOLDER}{}", &entry[APPS_FOLDER.len()..]);
         // A classic program listed there still shows windows that belong to its executable.
-        let key = item(&target).and_then(|i| link_target(&i)).unwrap_or_else(|| target.clone());
+        let key = item(&target).and_then(|i| link_program(&i)).map(|p| key_of(&p)).unwrap_or_else(|| target.clone());
         return Some(Pin { name: shell_name(&target), key, target });
     }
     let path = PathBuf::from(expand(entry));
@@ -437,6 +442,15 @@ mod tests {
     }
 
     #[test]
+    fn a_program_that_was_removed_is_told_from_one_on_an_absent_disk() {
+        assert!(!gone(&std::env::current_exe().unwrap()));
+        assert!(gone(&std::env::temp_dir().join("oedess-nowhere\\nothing.exe")));
+        assert!(!gone(Path::new("\\\\server\\share\\nothing.exe")));
+        let absent = (b'D'..=b'Z').map(|l| format!("{}:\\", l as char)).find(|r| !Path::new(r).exists());
+        assert!(absent.is_none_or(|r| !gone(&Path::new(&r).join("nothing.exe"))));
+    }
+
+    #[test]
     fn packaged_ids_are_normalised() {
         let p = resolve("SHELL:appsfolder\\Vendor.App_1!Main").unwrap();
         assert_eq!(p.key, "shell:AppsFolder\\Vendor.App_1!Main");
@@ -455,7 +469,8 @@ mod tests {
         let want = Some(dir.join("app-1.0.10").join("Chat.exe"));
         assert_eq!(updated(&dir.join("Update.exe"), "--processStart Chat.exe"), want);
         assert_eq!(newest(&dir.join("app-1.0.9").join("Chat.exe")), want);
-        assert_eq!(updated(&dir.join("Chat.exe"), "--processStart Chat.exe"), None);
+        assert_eq!(updated(&dir.join("Chat.exe"), "--processStart Chat.exe"), want);
+        assert_eq!(updated(&dir.join("Update.exe"), "--uninstall"), None);
         assert_eq!(newest(Path::new("C:\\Windows\\notepad.exe")), None);
         std::fs::remove_dir_all(dir).unwrap();
     }
