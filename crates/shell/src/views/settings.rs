@@ -518,9 +518,10 @@ fn widgets(ui: &mut Ui, p: &mut Page, c: &Config, edit: Option<&(Written, Field)
 }
 
 fn bar(ui: &mut Ui, p: &mut Page, c: &Config, m: &Model) {
-    let g = p.group(ui, 5);
-    let heat = c.monitor.temperatures;
-    p.switch(ui, g, 4, S::ShowHeat, heat, Action::Set("monitor.temperatures", Setting::Flag(!heat)));
+    let g = p.group(ui, 6);
+    let (cpu, gpu) = (c.monitor.cpu_temperature, c.monitor.gpu_temperature);
+    p.switch(ui, g, 4, S::ShowCpuHeat, cpu, Action::Set("monitor.cpu_temperature", Setting::Flag(!cpu)));
+    p.switch(ui, g, 5, S::ShowGpuHeat, gpu, Action::Set("monitor.gpu_temperature", Setting::Flag(!gpu)));
     p.switch(ui, g, 3, S::BarSolid, c.bar.solid, Action::Set("bar.solid", Setting::Flag(!c.bar.solid)));
     p.switch(ui, g, 0, S::ShowBar, c.bar.enabled, Action::Set("bar.enabled", Setting::Flag(!c.bar.enabled)));
     p.switch(ui, g, 1, S::HideTaskbar, c.bar.hide_taskbar, Action::Set("bar.hide_taskbar", Setting::Flag(!c.bar.hide_taskbar)));
@@ -625,6 +626,11 @@ fn plugins(ui: &mut Ui, p: &mut Page, c: &Config, m: &Model, edit: Option<&(Writ
     let g = p.group(ui, 1);
     p.switch(ui, g, 0, S::Prism, on, Action::Set("plugins.prism", Setting::Flag(!on)));
     p.hint(ui, if m.prism { S::PrismHint } else { S::PrismMissing });
+    if let Some(on) = m.stats.cpu_own {
+        let g = p.group(ui, 1);
+        p.switch(ui, g, 0, S::OwnHeat, on, Action::OwnHeat(!on));
+        p.hint(ui, S::OwnHeatHint);
+    }
     let g = p.group(ui, 1);
     let writing = edit.filter(|e| e.0 == Written::Agenda).map(|e| &e.1);
     // Whoever reads it over a shoulder could read the calendar: only where it comes from.

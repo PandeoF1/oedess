@@ -1,14 +1,18 @@
 //! The temperature of the processor. Windows only lets drivers read it, so it takes a program that has one: those people
-//! install for that share what they read, and we look over their shoulder. Nothing here needs more rights than ours.
+//! install for that share what they read, and we look over their shoulder. Nothing here needs more rights than ours. For our own
+//! reader, see `thermometer`.
 
 use windows::Win32::Foundation::CloseHandle;
 use windows::Win32::System::Memory::*;
 use windows::core::{HSTRING, PCWSTR};
 
+use super::thermometer;
+
 type Reader = fn(&[u8]) -> Option<f32>;
 
 /// The programs we know, with the name of what they share.
-const SOURCES: [(&str, &str, Reader); 3] = [
+const SOURCES: [(&str, &str, Reader); 4] = [
+    ("oedess", thermometer::SHARED, thermometer::shared),
     ("MSI Afterburner", "MAHMSharedMemory", afterburner),
     ("HWiNFO", "Global\\HWiNFO_SENS_SM2", hwinfo),
     ("Core Temp", "CoreTempMappingObjectEx", core_temp),

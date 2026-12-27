@@ -238,7 +238,7 @@ fn system(ui: &mut Ui, a: Rect, m: &Model) {
     ];
     if let Some(c) = m.stats.card {
         rings.push((Glyph::Graphics, "GPU", c.load, "%", Some(PanelKind::Gpu)));
-        rings.extend(c.heat.map(|h| (Glyph::Heat, "GPU °C", h / 100.0, "°", Some(PanelKind::Gpu))));
+        rings.extend(m.stats.gpu_heat_shown().map(|h| (Glyph::Heat, "GPU °C", h / 100.0, "°", Some(PanelKind::Gpu))));
     }
     if rings.len() < 4 {
         rings.push((Glyph::Disk, ui.tr(S::Storage), disk, "%", None));

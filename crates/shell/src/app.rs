@@ -56,7 +56,8 @@ use crate::sys::tray::Tray;
 use crate::sys::weather::{self, Forecast};
 use crate::sys::winkey::{self, PHANTOM, WinKey};
 use crate::sys::{
-    about, agenda, clipboard, commands, config_dir, heat, helper, look, menus, net, pads, pictures, prism, stats, taskbar, wallpaper,
+    about, agenda, clipboard, commands, config_dir, heat, helper, look, menus, net, pads, pictures, prism, stats, taskbar, thermometer,
+    wallpaper,
 };
 use crate::ui::{Id, Input, Node, Role, Ui};
 use crate::views::bar::BarView;
@@ -199,6 +200,8 @@ pub struct App {
     loader: Loader,
     winkey: Option<WinKey>,
     title_hook: Option<TitleHook>,
+    /// When to look for a way to read the temperature of the processor again.
+    heat_at: Instant,
     /// Java, Python and the like whose window has given its own icon.
     dressed: HashSet<String>,
     audio: Option<Audio>,
@@ -407,6 +410,7 @@ impl App {
             loader: Loader::new(ctl, WM_LOADED),
             winkey: None,
             title_hook: None,
+            heat_at: Instant::now(),
             dressed: HashSet::new(),
             audio: Audio::new(ctl, WM_AUDIO).ok(),
             tray: None,
@@ -808,7 +812,6 @@ impl App {
                 let picture = pick(s);
                 let mut view = BarView {
                     solid: 0.0,
-                    heat: cfg.monitor.temperatures,
                     left: &cfg.bar.left,
                     center: &cfg.bar.center,
                     right: &cfg.bar.right,
@@ -1146,6 +1149,7 @@ impl App {
 
         let (tap, shots) = (self.cfg.launcher.windows_key, self.may_live() && self.cfg.glass.screenshots);
         self.model.motionless = !self.sys.animations;
+        self.model.stats.heat_shown = [self.cfg.monitor.cpu_temperature, self.cfg.monitor.gpu_temperature];
         let switch = self.cfg.apps.switcher;
         winkey::listen(self.ctl, tap, shots, switch);
         if (tap || shots || switch) != self.winkey.is_some() {
@@ -2011,8 +2015,14 @@ impl App {
         (s.mem_used, s.mem_total) = (used, total);
         s.cpu_heat = heat::processor().map(|h| h.0);
         s.cpu_heats.push(s.cpu_heat.unwrap_or(0.0) / 100.0);
-        if detail && s.cpu_heat.is_none() && s.cpu_reader.is_none() {
+        if s.cpu_heat.is_none() && self.heat_at <= Instant::now() {
+            // Our own reader comes with us, and comes back if it is stopped.
+            self.heat_at = Instant::now() + Duration::from_secs(60);
+            s.cpu_own = thermometer::state();
             s.cpu_reader = heat::installed();
+            if s.cpu_own == Some(true) {
+                thermometer::start();
+            }
         }
         s.card = self.gpu.as_mut().map(Gpu::sample);
         if let Some(c) = s.card {

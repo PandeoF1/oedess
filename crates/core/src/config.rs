@@ -300,8 +300,9 @@ pub struct Widgets {
 pub struct Monitor {
     /// Seconds between two samples while no panel is open.
     pub interval: f32,
-    /// Show the temperature of the graphics card in the bar.
-    pub temperatures: bool,
+    /// Show their temperature in the bar and on the desktop.
+    pub cpu_temperature: bool,
+    pub gpu_temperature: bool,
 }
 
 /// How monitors are turned off for a while.
@@ -434,7 +435,7 @@ impl Default for Widgets {
 
 impl Default for Monitor {
     fn default() -> Self {
-        Self { interval: 3.0, temperatures: true }
+        Self { interval: 3.0, cpu_temperature: true, gpu_temperature: true }
     }
 }
 

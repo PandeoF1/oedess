@@ -802,6 +802,12 @@ impl App {
             }
             WM_DAWN => self.dawn(wp),
             WM_TURNED => self.displays_turned(),
+            WM_HEAT => {
+                self.model.stats.cpu_own = thermometer::state();
+                self.sample_at = Instant::now();
+                self.redraw_popup();
+                self.redraw_settings();
+            }
             WM_SWITCH => {
                 if let Some(t) = winkey::Turn::from(wp) {
                     self.turn(t)?;

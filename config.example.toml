@@ -79,7 +79,8 @@ cities = ["new-york", "london", "dubai", "tokyo"]
 
 [monitor]
 interval = 3.0              # seconds between samples while no panel is open
-temperatures = true         # of the graphics card, in the bar
+cpu_temperature = true      # in the bar and on the desktop
+gpu_temperature = true
 
 [plugins]
 prism = true                # the Minecraft instances of Prism Launcher, in the search and in the dock

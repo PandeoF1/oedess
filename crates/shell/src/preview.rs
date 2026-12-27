@@ -121,7 +121,7 @@ pub fn run(args: &[String]) -> std::result::Result<(), String> {
 
 fn draw(a: &Args) -> Result<()> {
     let mut p = Painter::new(&a.config.font, 1.0)?;
-    let model = demo(&mut p)?;
+    let mut model = demo(&mut p)?;
     let (w, h) = ((a.size.0 * a.scale) as u32, (a.size.1 * a.scale) as u32);
     let theme = Theme::resolve(&a.config, &System { accent: Color::hex(0x3d8bff), ..Default::default() });
 
@@ -148,9 +148,14 @@ fn draw(a: &Args) -> Result<()> {
         solid: a.config.glass.mode == GlassMode::Solid,
     };
 
+    if a.scene == "cold" {
+        // Nobody reads the temperature yet.
+        (model.stats.cpu_heat, model.stats.cpu_own) = (None, Some(false));
+    }
+
     // Menu bar
     let open = match a.scene.as_str() {
-        "desktop" | "cpu" => Some(Action::Panel(PanelKind::Cpu)),
+        "desktop" | "cpu" | "cold" => Some(Action::Panel(PanelKind::Cpu)),
         "memory" => Some(Action::Panel(PanelKind::Memory)),
         "tray" => Some(Action::Panel(PanelKind::Tray)),
         "menu" => Some(Action::Menu(MenuKind::Edit)),
@@ -168,7 +173,6 @@ fn draw(a: &Args) -> Result<()> {
         zone: if a.config.bar.ultrawide == Wide::Center { ((a.size.0 - middle) * 0.5, (a.size.0 + middle) * 0.5) } else { (0.0, a.size.0) },
         backdrop: under,
         solid: 0.0,
-        heat: true,
         open: open.clone(),
     };
     let bar_h = theme.bar_height + 2.0 * theme.bar_margin + 10.0;
@@ -214,7 +218,7 @@ fn draw(a: &Args) -> Result<()> {
             let x = popup(&mut shot, PanelKind::Cpu, anchor(&Action::Panel(PanelKind::Cpu)))?;
             popup(&mut shot, PanelKind::Memory, x - 312.0 - 28.0 - 12.0)?;
         }
-        "cpu" => {
+        "cpu" | "cold" => {
             popup(&mut shot, PanelKind::Cpu, anchor(&Action::Panel(PanelKind::Cpu)))?;
         }
         "memory" => {
@@ -437,6 +441,8 @@ fn demo(p: &mut Painter) -> Result<Model> {
         ],
         card: Some(Card { load: 0.34, heat: Some(58.0), power: Some(0.41), fan: Some(1180), used: 5 << 30, total: 12 << 30 }),
         cpu_heat: Some(52.0),
+        cpu_own: Some(true),
+        heat_shown: [true; 2],
         card_name: "GeForce RTX 5070".into(),
         modules: ["G.Skill", "G.Skill"].map(|v| MemoryModule { vendor: v.into(), size_mb: 32768, speed: 6000, kind: "DDR5" }).to_vec(),
         ..Default::default()

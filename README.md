@@ -104,8 +104,11 @@ Démarrer), `Ctrl+Alt+D` va au dock, `Ctrl+Alt+B` à la barre. Ensuite flèches,
 | `hybrid` | Le fond d'écran. Les fenêtres derrière sont floutées par Windows. | Rien au repos |
 | `solid` | Rien | Le minimum |
 
-Windows ne donne la température du processeur qu'aux pilotes. Oedess la lit donc chez un programme qui en a un, s'il tourne :
-MSI Afterburner, HWiNFO (option « Shared Memory Support ») ou Core Temp.
+Windows ne donne la température du processeur qu'aux pilotes. Avec un processeur Intel et le pilote [PawnIO](https://pawnio.eu)
+(installé par CapFrameX, FanControl et d'autres), oedess la lit lui-même : panneau du processeur ou Réglages → Extensions. Windows
+demande l'accord une fois, car il faut des droits d'administrateur. Seul un petit lecteur les reçoit, dans `Program Files`, lancé et
+arrêté avec oedess ; le reste garde les droits ordinaires. Sinon, elle vient d'un programme ouvert qui la partage : MSI Afterburner,
+HWiNFO (option « Shared Memory Support ») ou Core Temp.
 
 Sans carte graphique, ou en économie d'énergie, `live` se comporte comme `hybrid`.
 

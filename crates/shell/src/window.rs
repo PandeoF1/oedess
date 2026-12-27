@@ -56,6 +56,8 @@ pub const WM_AGENDA: u32 = WM_APP + 14;
 pub const WM_DAWN: u32 = WM_APP + 16;
 /// Monitors have been turned off or on.
 pub const WM_TURNED: u32 = WM_APP + 17;
+/// Windows was asked whether we may read the temperature of the processor.
+pub const WM_HEAT: u32 = WM_APP + 18;
 /// A key of Alt+Tab. See `winkey::Turn`.
 pub const WM_SWITCH: u32 = WM_APP + 15;
 pub const WM_WINEVENT: u32 = WM_APP + 8;

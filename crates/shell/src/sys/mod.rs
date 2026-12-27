@@ -24,6 +24,7 @@ pub mod player;
 pub mod prism;
 pub mod stats;
 pub mod taskbar;
+pub mod thermometer;
 pub mod title;
 pub mod tray;
 pub mod wallpaper;

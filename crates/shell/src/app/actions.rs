@@ -432,6 +432,7 @@ impl App {
             }
             Action::TurnDisplay(device) => self.turn_display(&device),
             Action::TurnOthers => self.turn_others(),
+            Action::OwnHeat(on) => thermometer::ask(self.ctl.0 as isize, on),
             Action::OpenProbe => self.open_probe()?,
             Action::CloseProbe => {
                 if let Some((s, v)) = &mut self.probe {

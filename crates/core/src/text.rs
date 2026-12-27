@@ -243,13 +243,19 @@ strings! {
     ChargeMedium: "Battery half full", "Batterie à moitié";
     ChargeFull: "Battery full", "Batterie pleine";
     Temperature: "Temperature", "Température";
+    HeatOnce: "Windows will ask for your permission, once.", "Windows demandera votre accord, une seule fois.";
+    HeatOwn: "Show the temperature", "Afficher la température";
+    OwnHeat: "Read the processor temperature", "Lire la température du processeur";
+    OwnHeatHint: "A small reader with administrator rights, in Program Files. It runs only while oedess does. Windows asks before adding or removing it.",
+        "Un petit lecteur avec des droits d’administrateur, dans Program Files. Il ne tourne qu’avec oedess. Windows demande avant de l’ajouter ou de le retirer.";
     HeatAdvice: "Windows keeps it to itself: another program must read it.", "Windows ne la donne pas : il faut un programme qui la lise.";
     Launch: "Open", "Ouvrir";
     VideoMemory: "Video memory", "Mémoire vidéo";
     Power: "Power", "Puissance";
     Fan: "Fan", "Ventilateur";
     FanAtRest: "at rest", "à l’arrêt";
-    ShowHeat: "Temperatures in the bar", "Températures dans la barre";
+    ShowCpuHeat: "Show the processor temperature", "Afficher la température du processeur";
+    ShowGpuHeat: "Show the graphics card temperature", "Afficher la température de la carte graphique";
     BarPieces: "In the bar", "Dans la barre";
     DragHint: "Drag anything on the right side of the bar to move it. Drop an application on the arrows to hide it.",
         "Glisser un élément à droite de la barre pour le déplacer. Lâcher une application sur les flèches la masque.";

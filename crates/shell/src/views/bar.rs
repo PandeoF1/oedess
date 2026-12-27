@@ -30,8 +30,6 @@ pub struct BarView<'a> {
     pub backdrop: f32,
     /// 1 = a plain strip: a maximised window ends right below, and a ribbon of wallpaper would look like a gap.
     pub solid: f32,
-    /// Show the temperature of the graphics card.
-    pub heat: bool,
     /// Popup currently open, kept highlighted.
     pub open: Option<Action>,
 }
@@ -149,8 +147,7 @@ impl BarView<'_> {
     }
 
     fn heat(&self, k: Module, m: &Model) -> Option<f32> {
-        let of = if k == Module::Cpu { m.stats.cpu_heat } else { m.stats.card.and_then(|c| c.heat) };
-        of.filter(|_| self.heat)
+        if k == Module::Cpu { m.stats.cpu_heat_shown() } else { m.stats.gpu_heat_shown() }
     }
 
     fn measure(&self, ui: &mut Ui, k: Module, m: &Model) -> Vec<Piece> {
@@ -416,12 +413,12 @@ fn describe(ui: &Ui, k: Module, m: &Model) -> String {
         Module::App | Module::Menus => m.bar.app.clone(),
         Module::Tray => S::HiddenIcons.get(l).into(),
         Module::Cpu => {
-            let heat = m.stats.cpu_heat.map_or(String::new(), |h| format!(", {}", super::panel::degrees(h, l)));
+            let heat = m.stats.cpu_heat_shown().map_or(String::new(), |h| format!(", {}", super::panel::degrees(h, l)));
             format!("{} {}{heat}", S::Processor.get(l), percent(m.stats.cpu.last(), l))
         }
         Module::Memory => format!("{} {}", S::Memory.get(l), percent(m.stats.mem.last(), l)),
         Module::Gpu => {
-            let heat = m.stats.card.and_then(|c| c.heat).map_or(String::new(), |h| format!(", {}", super::panel::degrees(h, l)));
+            let heat = m.stats.gpu_heat_shown().map_or(String::new(), |h| format!(", {}", super::panel::degrees(h, l)));
             format!("{} {}{heat}", S::Graphics.get(l), percent(m.stats.gpu.last(), l))
         }
         Module::Media => m.playing.as_ref().map_or(String::new(), |p| format!("{}, {}", p.track.title, p.track.artist)),

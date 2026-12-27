@@ -41,10 +41,12 @@ pub fn size(kind: PanelKind, m: &Model) -> (f32, f32) {
     let (w, h) = match kind {
         PanelKind::Cpu => {
             let rows = m.stats.cores.len().max(1).div_ceil(CORES_PER_ROW) as f32;
-            let heat = match (m.stats.cpu_heat, &m.stats.cpu_reader) {
-                (Some(_), _) => GAP + HEAT,
-                (_, Some(_)) => GAP + ADVICE,
-                _ => 0.0,
+            let heat = if m.stats.cpu_heat.is_some() {
+                GAP + HEAT
+            } else if advice(m, Lang::En).is_some() {
+                GAP + ADVICE
+            } else {
+                0.0
             };
             (W, hero + heat + GAP + list(TOP) + GAP + HEAD + rows * (CORE_H + 8.0) + 4.0)
         }
@@ -205,15 +207,13 @@ fn cpu(ui: &mut Ui, a: Rect, m: &Model) {
     let mut y = hero(ui, a, h, s.cpu.iter());
     if let Some(h) = s.cpu_heat {
         y = heat(ui, a, y + GAP, h, s.cpu_heats.iter());
-    } else if let Some((who, path)) = &s.cpu_reader {
+    } else if let Some((why, label, action)) = advice(m, l) {
         let title = ui.tr(S::Temperature);
         let c = card(ui, a, y + GAP, ADVICE, title);
-        let why = ui.tr(S::HeatAdvice);
         ui.d.text(why, CAPTION, Rect::new(c.x, c.y - 3.0, c.w, 16.0), Align::Left, ui.t.text_dim);
-        let label = format!("{} {who}", ui.tr(S::Launch));
         let nid = id("reader");
         let r = Rect::new(c.x - 8.0, c.y + 14.0, c.w + 16.0, LINK);
-        let touch = ui.button(nid, r, &label, Action::Open(path.clone()));
+        let touch = ui.button(nid, r, &label, action);
         ui.wash(r, 9.0, touch, ui.t.text);
         ui.d.text(&label, BODY_MEDIUM, r.inset_xy(8.0, 0.0), Align::Left, ui.t.text);
         ui.focus_ring(nid, r, 9.0);
@@ -253,6 +253,16 @@ fn memory(ui: &mut Ui, a: Rect, m: &Model) {
 
 const HEAT: f32 = 84.0;
 const ADVICE: f32 = 76.0;
+
+/// How to get the temperature of the processor: why, what to press, and what that does.
+fn advice(m: &Model, l: Lang) -> Option<(&'static str, String, Action)> {
+    let s = &m.stats;
+    if s.cpu_own == Some(false) {
+        return Some((S::HeatOnce.get(l), S::HeatOwn.get(l).into(), Action::OwnHeat(true)));
+    }
+    let (who, path) = s.cpu_reader.as_ref()?;
+    Some((S::HeatAdvice.get(l), format!("{} {who}", S::Launch.get(l)), Action::Open(path.clone())))
+}
 const FACT: f32 = 40.0;
 
 /// Name, value, and share of what it could be.

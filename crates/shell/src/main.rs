@@ -74,6 +74,16 @@ mod imp {
 
     pub fn main() {
         let args: Vec<String> = std::env::args().skip(1).collect();
+        // With more rights than ours: nothing else happens there.
+        let done = match args.first().map(String::as_str) {
+            Some("--heat") => Some(sys::thermometer::serve().is_ok()),
+            Some("--heat-on") => Some(args.get(1).is_some_and(|sid| sys::thermometer::install(sid))),
+            Some("--heat-off") => Some(sys::thermometer::remove()),
+            _ => None,
+        };
+        if let Some(done) = done {
+            std::process::exit(!done as i32);
+        }
         unsafe {
             let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         }

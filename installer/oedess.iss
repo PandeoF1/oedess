@@ -106,6 +106,15 @@ begin
   Result := WasRunning and WizardSilent;
 end;
 
+{ The reader of the temperature is not in the user's folders: Windows asks before it goes. }
+procedure CurUninstallStepChanged(Step: TUninstallStep);
+var
+  Code: Integer;
+begin
+  if (Step = usUninstall) and FileExists(ExpandConstant('{commonpf}\oedess\oedess-temperature.exe')) then
+    ShellExec('runas', ExpandConstant('{app}\oedess.exe'), '--heat-off', '', SW_HIDE, ewWaitUntilTerminated, Code);
+end;
+
 function InitializeUninstall: Boolean;
 begin
   Result := Leave(ExpandConstant('{app}\oedess.exe'));

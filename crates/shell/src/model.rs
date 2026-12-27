@@ -104,6 +104,8 @@ pub enum Action {
     TurnOthers,
     /// What oedess itself is doing.
     OpenProbe,
+    /// Read the temperature of the processor ourselves, or no longer.
+    OwnHeat(bool),
     CloseProbe,
     CopyProbe,
     OpenLog,
@@ -395,6 +397,21 @@ pub struct Stats {
     pub cpu_heats: History<SAMPLES>,
     /// Otherwise one that could, and where it is.
     pub cpu_reader: Option<(&'static str, String)>,
+    /// See `thermometer::state`.
+    pub cpu_own: Option<bool>,
+    /// Whether the temperatures of the processor and of the graphics card show in the bar and on the desktop.
+    pub heat_shown: [bool; 2],
+}
+
+impl Stats {
+    /// The temperature of the processor, where one may not want it.
+    pub fn cpu_heat_shown(&self) -> Option<f32> {
+        self.cpu_heat.filter(|_| self.heat_shown[0])
+    }
+
+    pub fn gpu_heat_shown(&self) -> Option<f32> {
+        self.card?.heat.filter(|_| self.heat_shown[1])
+    }
 }
 
 /// Slow things, answered by a helper thread while a panel that shows them is open.
