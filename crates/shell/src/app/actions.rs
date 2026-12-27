@@ -350,7 +350,19 @@ impl App {
                 });
                 return Ok(());
             }
+            Action::Firefox(on) => {
+                let done = firefox::dress(on);
+                if let Err(e) = &done {
+                    crate::log(&format!("the theme of Firefox: {e}"));
+                }
+                (self.model.firefox, self.model.firefox_failed) = (firefox::present(), done.is_err());
+                self.redraw_settings();
+                return Ok(());
+            }
             Action::Tab(t) => {
+                if t == Tab::Plugins {
+                    (self.model.firefox, self.model.firefox_failed) = (firefox::present(), false);
+                }
                 if let Some((s, v)) = &mut self.settings {
                     v.tab = t;
                     s.dirty = true;

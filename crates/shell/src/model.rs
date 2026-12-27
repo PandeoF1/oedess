@@ -3,6 +3,7 @@
 use oedess_core::calendar::Date;
 use oedess_core::config::{City, Island, Knob, Module, Spot, Widget};
 use oedess_core::field::Field;
+use oedess_core::firefox::State;
 use oedess_core::history::History;
 use oedess_core::ics::Event;
 use oedess_core::listing::Sort;
@@ -70,6 +71,8 @@ pub enum Action {
     EditAgenda,
     /// Sign in to Microsoft, or out.
     Outlook(bool),
+    /// Our theme, in Firefox.
+    Firefox(bool),
     /// A day of the calendar.
     Day(Date),
     /// Of the program that plays, 0..=1.
@@ -816,6 +819,10 @@ pub struct Model {
     pub autostart: bool,
     /// Prism Launcher is installed.
     pub prism: bool,
+    /// How our theme stands in Firefox, if there is one on this PC.
+    pub firefox: Option<State>,
+    /// It could not be put on or taken off.
+    pub firefox_failed: bool,
     /// Windows is set to show no animations.
     pub motionless: bool,
     pub config_error: Option<String>,

@@ -7,6 +7,7 @@ pub mod color;
 pub mod config;
 pub mod dock;
 pub mod field;
+pub mod firefox;
 pub mod geom;
 pub mod history;
 pub mod icon;

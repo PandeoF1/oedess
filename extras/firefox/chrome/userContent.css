@@ -1,0 +1,58 @@
+/* Œdess glass for Firefox: the new tab page. No other page is touched. */
+
+@import url("glass.css");
+
+@-moz-document url("about:newtab"), url("about:home") {
+  @media (not (forced-colors)) and (not (prefers-contrast)) {
+    :root {
+      --background-color-canvas: transparent !important;
+      --background-color-box: var(--glass-card) !important;
+      --card-background-color: var(--glass-card) !important;
+      --newtab-background-color-secondary: var(--glass-card) !important;
+      --input-background-color: var(--glass-card) !important;
+      --text-color: var(--glass-text) !important;
+      --newtab-text-primary-color: var(--glass-text) !important;
+      --color-accent-primary: var(--glass-accent) !important;
+
+      /* A page cannot see the desktop: these are lamps of the accent colour behind the glass. */
+      background:
+        radial-gradient(60% 70% at 12% 0%, color-mix(in srgb, AccentColor 34%, transparent), transparent),
+        radial-gradient(55% 65% at 92% 100%, color-mix(in srgb, AccentColor 24%, transparent), transparent),
+        var(--glass-base) !important;
+      background-attachment: fixed !important;
+    }
+
+    /* What opens over the page: more tint, and a blur of its own. */
+    :root {
+      --popup-background-color: light-dark(rgb(244 246 249 / 0.96), rgb(38 42 50 / 0.96)) !important;
+      --panel-background-color: var(--popup-background-color) !important;
+    }
+
+    panel-list {
+      --panel-list-background-color: var(--popup-background-color) !important;
+    }
+
+    .customize-menu {
+      --customize-menu-bg: var(--popup-background-color) !important;
+      background: var(--glass-float) !important;
+      backdrop-filter: blur(28px) saturate(1.8) !important;
+      box-shadow: var(--glass-rim) !important;
+    }
+
+    .urlbar[popover-open] {
+      --urlbar-background-color: var(--glass-float) !important;
+      --urlbar-background-color-focus: var(--glass-float) !important;
+    }
+
+    .urlbar[popover-open] > .urlbar-background,
+    .urlbar .urlbarView-background {
+      backdrop-filter: blur(28px) saturate(1.8) !important;
+    }
+
+    @media -moz-pref("browser.tabs.allow_transparent_browser") {
+      :root {
+        background: transparent !important;
+      }
+    }
+  }
+}

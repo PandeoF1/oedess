@@ -6,6 +6,7 @@ use oedess_core::config::{
     Wide, Widget,
 };
 use oedess_core::field::Field;
+use oedess_core::firefox::State;
 use oedess_core::geom::Rect;
 use oedess_core::motion::Spring;
 use oedess_core::outlook::Trouble;
@@ -740,6 +741,20 @@ fn plugins(ui: &mut Ui, p: &mut Page, c: &Config, m: &Model, edit: Option<&(Writ
     let g = p.group(ui, 1);
     p.switch(ui, g, 0, S::Prism, on, Action::Set("plugins.prism", Setting::Flag(!on)));
     p.hint(ui, if m.prism { S::PrismHint } else { S::PrismMissing });
+    if let Some(state) = m.firefox {
+        let on = state == State::On;
+        let g = p.group(ui, 1);
+        p.button(ui, (g, 0), S::Firefox, if on { S::TakeOff } else { S::Apply }, Action::Firefox(!on));
+        p.hint(
+            ui,
+            match state {
+                _ if m.firefox_failed => S::FirefoxFailed,
+                State::On => S::FirefoxOn,
+                State::Leaving => S::FirefoxLeaving,
+                State::Off => S::FirefoxHint,
+            },
+        );
+    }
     if let Some(on) = m.stats.cpu_own {
         let g = p.group(ui, 1);
         p.switch(ui, g, 0, S::OwnHeat, on, Action::OwnHeat(!on));

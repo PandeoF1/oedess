@@ -328,6 +328,16 @@ strings! {
     Prism: "Prism Launcher", "Prism Launcher";
     PrismHint: "Minecraft instances in the search, by name or by version, and each with its own icon in the dock. Right-click one there to pin it.",
         "Les instances Minecraft dans la recherche, par nom ou par version, et chacune avec sa propre icône dans le dock. Un clic droit dessus dans la recherche l’épingle.";
+    Firefox: "Glass theme for Firefox", "Thème de verre pour Firefox";
+    FirefoxHint: "Tabs, address bar, menus and new tab page, light or dark as Windows is. One click takes it off.",
+        "Onglets, barre d’adresse, menus et nouvel onglet, en clair ou en sombre comme Windows. Un clic le retire.";
+    FirefoxOn: "In place. Firefox shows it once restarted.", "En place. Firefox le montre une fois redémarré.";
+    FirefoxLeaving: "Taken off. Firefox looks like itself again once restarted.",
+        "Retiré. Firefox retrouve son apparence une fois redémarré.";
+    FirefoxFailed: "A file of the Firefox profile could not be read or written.",
+        "Un fichier du profil de Firefox n’a pas pu être lu ou écrit.";
+    Apply: "Apply", "Appliquer";
+    TakeOff: "Take off", "Retirer";
     PrismMissing: "Prism Launcher is not installed on this PC.", "Prism Launcher n’est pas installé sur ce PC.";
     Theme: "Theme", "Thème";
     Auto: "Auto", "Auto";

@@ -819,6 +819,8 @@ fn demo(p: &mut Painter, lang: Lang) -> Result<Model> {
         ],
         disable: false,
         prism: true,
+        firefox: Some(oedess_core::firefox::State::Off),
+        firefox_failed: false,
         motionless: true,
         dock,
         bar: Bar {

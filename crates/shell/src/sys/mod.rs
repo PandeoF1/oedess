@@ -11,6 +11,7 @@ pub mod commands;
 pub mod desktop;
 pub mod displays;
 pub mod files;
+pub mod firefox;
 pub mod gpu;
 pub mod heat;
 pub mod helper;
