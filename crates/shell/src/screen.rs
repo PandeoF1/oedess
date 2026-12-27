@@ -17,6 +17,7 @@ use windows::core::{BOOL, Result};
 use crate::gfx::Backdrop;
 use crate::live::Live;
 use crate::sys::taskbar::Strip;
+use crate::views::desk::DeskView;
 use crate::views::dock::DockView;
 use crate::window::Surface;
 
@@ -95,9 +96,9 @@ pub struct Screen {
     pub bar_solid: Spring,
     pub dock: Option<Surface>,
     pub dock_view: DockView,
+    /// The desktop: widgets and files.
     pub widgets: Option<Surface>,
-    /// How many of the configured widgets fit.
-    pub widgets_fit: usize,
+    pub desk: DeskView,
     /// A window covers them entirely: no need to keep them up to date.
     pub widgets_covered: bool,
     pub widgets_raised: bool,
@@ -137,7 +138,7 @@ impl Screen {
             dock: None,
             dock_view: DockView::default(),
             widgets: None,
-            widgets_fit: 0,
+            desk: DeskView::default(),
             widgets_covered: false,
             widgets_raised: false,
             wallpaper: None,
@@ -187,6 +188,26 @@ impl Screen {
     /// Height taken by the menu bar.
     pub fn bar_height(&self, t: &Theme) -> f32 {
         if self.bar.is_some() { t.bar_height + t.bar_margin } else { 0.0 }
+    }
+
+    /// What the bar and the dock leave of the monitor, in device-independent pixels.
+    pub fn free_area(&self, t: &Theme) -> Rect {
+        let (w, h) = self.size();
+        let top = self.bar_height(t);
+        let dock = if self.dock.is_some() { crate::app::dock_thickness(t) } else { 0.0 };
+        let r = Rect::new(0.0, top, w, h - top);
+        match t.dock_edge {
+            Edge::Bottom => Rect { h: r.h - dock, ..r },
+            Edge::Left => Rect { x: dock, w: r.w - dock, ..r },
+            Edge::Right => Rect { w: r.w - dock, ..r },
+        }
+    }
+
+    /// What a maximised window covers, in pixels of the desktop.
+    pub fn work_area(&self) -> RECT {
+        let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let known = unsafe { GetMonitorInfoW(HMONITOR(self.at.monitor as _), &mut i) }.as_bool();
+        if known { i.rcWork } else { self.at.rect }
     }
 
     /// Length of the edge the dock may use.
@@ -247,6 +268,8 @@ impl Screen {
         if let Some(s) = self.widgets.as_mut().filter(|s| !s.shown()) {
             s.dirty = true;
             s.show(false);
+            // Showing a window brings it to the front of its kind.
+            s.raise(self.widgets_raised);
         }
     }
 

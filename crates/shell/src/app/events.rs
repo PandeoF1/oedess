@@ -166,6 +166,18 @@ impl App {
             self.gesture = Gesture::Arrange { surface: h, what };
             let _ = from;
         }
+        if self.is_desk(h) {
+            if let Some((from, _)) = gesture.filter(|(from, _)| (at.0 - from.0).hypot(at.1 - from.1) > 6.0) {
+                self.gesture = Gesture::Carry { surface: h };
+                self.screens.iter_mut().for_each(|s| s.desk.grab(from, at));
+            }
+            if let Gesture::Carry { surface } = self.gesture
+                && surface == h
+            {
+                self.screens.iter_mut().for_each(|s| s.desk.carry_to(at));
+                return Ok(());
+            }
+        }
         if let Gesture::Arrange { surface, what } = &self.gesture
             && *surface == h
         {
@@ -194,12 +206,24 @@ impl App {
 
     pub(super) fn pointer_down(&mut self, h: isize, right: bool) {
         let popup = self.popup.as_ref().is_some_and(|p| p.surface.hwnd.0 as isize == h);
+        let desk = self.is_desk(h);
+        if desk {
+            self.close_popup(false);
+        }
         let Some(s) = self.surface(h) else { return };
         let Some(at) = s.input.pointer else { return };
         s.dirty = true;
         let hit = s.nodes.iter().find(|n| (n.action.is_some() || n.range.is_some()) && n.rect.contains(at.0, at.1)).cloned();
         let size = s.size();
         let origin = s.pos;
+        // Writing the city ends with a click anywhere else.
+        if !matches!(&hit, Some(n) if n.action == Some(Action::EditCity)) {
+            self.keep_city();
+        }
+        if desk && !matches!(&hit, Some(n) if matches!(n.action, Some(Action::DeskPick(_)))) {
+            self.model.picked = None;
+        }
+        let Some(s) = self.surface(h) else { return };
         match hit {
             Some(n) => {
                 s.input.pressed = Some(n.id);
@@ -209,6 +233,11 @@ impl App {
                     let _ = self.slide(h, n.id, at.0);
                 } else {
                     self.gesture = Gesture::Click { surface: h, id: n.id, right, at };
+                }
+            }
+            None if desk => {
+                if !right {
+                    self.gesture = Gesture::Click { surface: h, id: 0, right, at };
                 }
             }
             None if popup => {
@@ -234,6 +263,17 @@ impl App {
         s.input.pressed = None;
         s.dirty = true;
         let at = s.input.pointer.unwrap_or_default();
+        if let Gesture::Carry { .. } = gesture {
+            for s in &mut self.screens {
+                self.places.extend(s.desk.drop());
+            }
+            // What was deleted long ago has no place any more.
+            let files = &self.model.files;
+            self.places.retain(|k, _| !k.contains('\\') || files.is_empty() || files.iter().any(|f| f.path == *k));
+            desktop::save_places(&self.places);
+            self.arrange_desk();
+            return Ok(());
+        }
         if let Gesture::Arrange { what, .. } = gesture {
             let arrows = s.nodes.iter().any(|n| n.action == Some(Action::Panel(PanelKind::Tray)) && n.rect.contains(at.0, at.1));
             self.save_bar();
@@ -259,7 +299,7 @@ impl App {
         } else if right
             && matches!(gesture, Gesture::None)
             && !s.nodes.iter().any(|n| n.action.is_some() && n.rect.contains(at.0, at.1))
-            && let Some(i) = self.screens.iter().position(|s| s.holds(h))
+            && let Some(i) = self.screens.iter().position(|s| s.holds(h) || s.widgets.as_ref().is_some_and(|w| w.hwnd.0 as isize == h))
         {
             self.at = i;
             self.act(Action::Menu(MenuKind::Quick))?;
@@ -299,6 +339,10 @@ impl App {
             self.extras.sort_by_key(|e| order.iter().position(|k| k == e));
         }
         self.save_pins();
+    }
+
+    fn is_desk(&self, h: isize) -> bool {
+        self.screens.iter().any(|s| s.widgets.as_ref().is_some_and(|w| w.hwnd.0 as isize == h))
     }
 
     /// Files dropped on the dock stay in it.
@@ -398,6 +442,9 @@ impl App {
 
     pub(super) fn key(&mut self, h: isize, vk: u16) -> Result<()> {
         if self.popup.as_ref().is_some_and(|p| p.surface.hwnd.0 as isize == h) && self.launcher_key(VIRTUAL_KEY(vk))? {
+            return Ok(());
+        }
+        if self.city_key(h, VIRTUAL_KEY(vk)) {
             return Ok(());
         }
         let shift = unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;
@@ -532,6 +579,17 @@ impl App {
             WM_LOADED => {
                 while let Ok(d) = self.loader.rx.try_recv() {
                     match d {
+                        Done::Icon { key, px } if key.starts_with(DESK) => {
+                            let path = &key[DESK.len()..];
+                            // It may have been deleted meanwhile.
+                            if self.model.files.iter().any(|f| f.path == path) {
+                                let id = self.p.icons.insert(&self.p.gfx, &px)?;
+                                if let Some(old) = self.model.desk_icons.insert(path.to_owned(), id) {
+                                    self.p.icons.remove(old);
+                                }
+                                self.screens.iter_mut().for_each(Screen::redraw_widgets);
+                            }
+                        }
                         // The window has already given a better one.
                         Done::Icon { key, .. } if self.dressed.contains(&key) => {}
                         Done::Icon { key, px } => self.icon_found(key, &px)?,
@@ -606,6 +664,8 @@ impl App {
                 self.surfaces().filter(|s| s.live).for_each(|s| s.dirty = true);
             }
             WM_SHOT => self.photograph(),
+            WM_PLAYER => self.track_came()?,
+            WM_WEATHER => self.weather_came(),
             WM_LAYOUT => {
                 self.read_layout();
                 self.layout_at = Some(Instant::now() + Duration::from_millis(250));
@@ -758,6 +818,9 @@ impl App {
         }
         self.tray = None;
         self.helper = None;
+        if !self.desktops.is_empty() {
+            desktop::show_explorers();
+        }
         for s in &mut self.screens {
             s.stop_live();
             (s.bar_strip, s.dock_strip) = (None, None);

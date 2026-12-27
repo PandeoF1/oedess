@@ -4,11 +4,13 @@ mod about;
 pub mod bar;
 pub mod calendar;
 pub mod control;
+pub mod desk;
 pub mod dock;
 pub mod launcher;
 pub mod menu;
 pub mod network;
 pub mod panel;
+pub mod player;
 pub mod settings;
 pub mod widgets;
 

@@ -25,6 +25,8 @@ pub struct SettingsView {
     pub reveal: Reveal,
     pub tab: Tab,
     pub thumbs: HashMap<&'static str, Spring>,
+    /// The name of the city while it is being written.
+    pub edit: Option<String>,
 }
 
 pub fn size() -> (f32, f32) {
@@ -109,7 +111,7 @@ impl SettingsView {
             Tab::Glass => glass(ui, &mut p, c),
             Tab::Dock => dock(ui, &mut p, c),
             Tab::Bar => bar(ui, &mut p, c, m),
-            Tab::Widgets => widgets(ui, &mut p, c),
+            Tab::Widgets => widgets(ui, &mut p, c, self.edit.as_deref()),
             Tab::General => general(ui, &mut p, c, m),
         }
     }
@@ -393,8 +395,9 @@ fn screens(path: &'static str, now: Screens) -> Vec<(S, bool, Action)> {
     [(S::ScreenAll, Screens::All), (S::ScreenPrimary, Screens::Primary)].map(|(s, v)| (s, now == v, text(path, v.key()))).to_vec()
 }
 
-fn widgets(ui: &mut Ui, p: &mut Page, c: &Config) {
-    let g = p.group(ui, 1);
+fn widgets(ui: &mut Ui, p: &mut Page, c: &Config, edit: Option<&str>) {
+    let g = p.group(ui, 2);
+    p.switch(ui, g, 1, S::DeskIcons, c.desktop.icons, Action::Set("desktop.icons", Setting::Flag(!c.desktop.icons)));
     p.switch(ui, g, 0, S::ShowWidgets, c.widgets.enabled, Action::Set("widgets.enabled", Setting::Flag(!c.widgets.enabled)));
     let g = p.group(ui, Widget::ALL.len());
     for (i, &w) in Widget::ALL.iter().enumerate() {
@@ -402,9 +405,47 @@ fn widgets(ui: &mut Ui, p: &mut Page, c: &Config) {
             Widget::Clock => S::WidgetClock,
             Widget::Calendar => S::WidgetCalendar,
             Widget::System => S::WidgetSystem,
+            Widget::Dial => S::WidgetDial,
+            Widget::Weather => S::WidgetWeather,
+            Widget::Media => S::WidgetMedia,
         };
         p.switch(ui, g, i, s, c.widgets.items.contains(&w), Action::Widget(w));
     }
+    let g = p.group(ui, 1);
+    let (r, label) = p.row(ui, g, 0, S::City, 220.0);
+    let f = r.inset_xy(0.0, 7.0);
+    let nid = id("city");
+    let shown = edit.unwrap_or(&c.weather.city);
+    let touch = ui.node(Node {
+        id: nid,
+        rect: f,
+        role: Role::Field,
+        label: format!("{label}: {shown}"),
+        action: Some(Action::EditCity),
+        alt: None,
+        checked: None,
+        range: None,
+    });
+    ui.d.fill(f, 9.0, ui.t.track.fade(0.75));
+    ui.wash(f, 9.0, touch, ui.t.text);
+    let line = f.inset_xy(12.0, 0.0);
+    let mut w = 0.0;
+    if shown.is_empty() && edit.is_none() {
+        let s = ui.tr(S::CityNone);
+        ui.d.text(s, BODY, line, Align::Left, ui.t.text_dim);
+    } else {
+        w = ui.d.text(shown, BODY, line, Align::Left, ui.t.text);
+    }
+    if edit.is_some() {
+        ui.d.stroke(f, 9.0, 1.5, ui.t.accent);
+        ui.d.fill(Rect::new(line.x + w + 1.0, f.y + 7.0, 1.5, f.h - 14.0), 0.7, ui.t.accent);
+    }
+    ui.focus_ring(nid, f, 9.0);
+    let hint = ui.tr(S::DeskHint);
+    let h = ui.d.paragraph(hint, CAPTION, p.a.x + 14.0, p.y - 4.0, p.a.w - 28.0, ui.t.text_dim);
+    ui.label(id("desk-hint"), Rect::new(p.a.x, p.y, p.a.w, h), hint.into());
+    p.y += h + 8.0;
+    p.link(ui, S::ResetPlaces, Action::TidyDesk);
 }
 
 fn bar(ui: &mut Ui, p: &mut Page, c: &Config, m: &Model) {
@@ -496,6 +537,7 @@ fn piece(k: Module) -> (Glyph, S) {
         Module::Memory => (Glyph::Memory, S::Memory),
         Module::Gpu => (Glyph::Graphics, S::Graphics),
         Module::Pads => (Glyph::Gamepad, S::Gamepads),
+        Module::Media => (Glyph::Music, S::NowPlaying),
         Module::Volume => (Glyph::Speaker3, S::Volume),
         Module::Network => (Glyph::Wifi3, S::Network),
         Module::Battery => (Glyph::Bolt, S::Battery),

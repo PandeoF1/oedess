@@ -66,12 +66,14 @@ choice!(
         Center = "center",
     }
 );
-choice!(Widget { Clock = "clock", Calendar = "calendar", System = "system" });
+choice!(Widget {
+    Clock = "clock", Dial = "dial", Weather = "weather", Media = "music", System = "system", Calendar = "calendar",
+});
 choice!(Motion { Auto = "auto", Full = "full", Reduced = "reduced" });
 choice!(
     /// Pieces of the menu bar.
     Module {
-        Logo = "logo", App = "app", Menus = "menus", Tray = "tray", Cpu = "cpu", Memory = "memory", Gpu = "gpu", Pads = "gamepads", Volume = "volume",
+        Logo = "logo", App = "app", Menus = "menus", Media = "music", Tray = "tray", Cpu = "cpu", Memory = "memory", Gpu = "gpu", Pads = "gamepads", Volume = "volume",
         Network = "network", Battery = "battery", Input = "input", Search = "search", Control = "control", Clock = "clock",
     }
 );
@@ -91,7 +93,9 @@ pub struct Config {
     pub dock: Dock,
     pub bar: Bar,
     pub launcher: Launcher,
+    pub desktop: Desktop,
     pub widgets: Widgets,
+    pub weather: Weather,
     pub monitor: Monitor,
 }
 
@@ -164,6 +168,20 @@ pub struct Launcher {
     pub windows_key: bool,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Desktop {
+    /// Show the files of the desktop ourselves, instead of Explorer.
+    pub icons: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Weather {
+    /// Nothing is asked to anybody while it is empty.
+    pub city: String,
+}
+
 /// Cards on the desktop, below every window.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(default)]
@@ -194,7 +212,9 @@ impl Default for Config {
             dock: Dock::default(),
             bar: Bar::default(),
             launcher: Launcher::default(),
+            desktop: Desktop::default(),
             widgets: Widgets::default(),
+            weather: Weather::default(),
             monitor: Monitor::default(),
         }
     }
@@ -245,7 +265,7 @@ impl Default for Bar {
             time: "HH:mm".into(),
             left: vec![Logo, App, Menus],
             center: vec![],
-            right: vec![Tray, Memory, Cpu, Gpu, Pads, Volume, Network, Battery, Input, Search, Control, Clock],
+            right: vec![Media, Tray, Memory, Cpu, Gpu, Pads, Volume, Network, Battery, Input, Search, Control, Clock],
             order: vec![],
             apps: BTreeMap::new(),
         }
@@ -260,7 +280,7 @@ impl Default for Launcher {
 
 impl Default for Widgets {
     fn default() -> Self {
-        Self { enabled: false, items: Widget::ALL.to_vec() }
+        Self { enabled: false, items: vec![Widget::Clock, Widget::Weather, Widget::Media, Widget::System, Widget::Calendar] }
     }
 }
 
@@ -304,15 +324,21 @@ pub fn upgrade(src: &str) -> Option<String> {
             set("dock.visibility", Visibility::Smart.key().into())?;
         }
     }
+    if old.widgets.items == [Widget::Clock, Widget::Calendar, Widget::System] {
+        let all: toml_edit::Array = Widgets::default().items.iter().map(|w| w.key()).collect();
+        set("widgets.items", all.into())?;
+    }
     if doc.get("glass").is_some_and(|g| g.get("mode").is_some() && g.get("screenshots").is_none()) {
         set("glass.screenshots", true.into())?;
         if old.glass.mode == GlassMode::Hybrid {
             set("glass.mode", GlassMode::Live.key().into())?;
         }
     }
-    // The graphics card and the controllers came later: nobody left them out.
+    // The graphics card, the controllers and the music came later: nobody left them out.
     use Module::*;
-    if old.bar.right == [Tray, Memory, Cpu, Volume, Network, Battery, Input, Search, Control, Clock] {
+    let first = [Tray, Memory, Cpu, Volume, Network, Battery, Input, Search, Control, Clock];
+    let second = [Tray, Memory, Cpu, Gpu, Pads, Volume, Network, Battery, Input, Search, Control, Clock];
+    if old.bar.right == first || old.bar.right == second {
         let all: toml_edit::Array = Bar::default().right.iter().map(|m| m.key()).collect();
         set("bar.right", all.into())?;
     }

@@ -8,6 +8,7 @@ use oedess_core::tiling::Tile;
 
 use crate::gfx::icons::IconId;
 use crate::sys::gpu::Card;
+use crate::sys::player::Track;
 
 pub const SAMPLES: usize = 48;
 
@@ -42,6 +43,13 @@ pub enum Action {
     Radio(RadioKind, bool),
     DarkMode(bool),
     Media(MediaOp),
+    /// Where to go in the track, 0..=1.
+    Seek(f32),
+    /// A click on a file of the desktop. The second one in a row opens it.
+    DeskPick(String),
+    DeskMenu(String),
+    TidyDesk,
+    EditCity,
     /// Calendar pages forward or back; 0 returns to today.
     Month(i32),
     /// Join a network Windows has a password for.
@@ -107,6 +115,7 @@ pub enum PanelKind {
     Memory,
     Gpu,
     Pads,
+    Media,
     Volume,
     Tray,
     Control,
@@ -400,7 +409,43 @@ pub struct About {
     pub disk: (u64, u64),
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, PartialEq)]
+pub struct DeskFile {
+    pub path: String,
+    pub name: String,
+}
+
+pub struct Playing {
+    pub track: Track,
+    pub cover: Option<IconId>,
+    /// When `track.position` was true.
+    pub since: std::time::Instant,
+}
+
+impl Playing {
+    pub fn now(&self) -> f32 {
+        let t = self.track.position + if self.track.playing { self.since.elapsed().as_secs_f32() } else { 0.0 };
+        t.min(self.track.length)
+    }
+}
+
+pub struct Weather {
+    pub city: String,
+    pub now: f32,
+    /// WMO code, 0 for a clear sky.
+    pub code: u8,
+    pub daylight: bool,
+    pub days: Vec<Day>,
+}
+
+pub struct Day {
+    pub day: String,
+    pub code: u8,
+    pub high: f32,
+    pub low: f32,
+}
+
+#[derive(Default)]
 pub struct Model {
     pub dock: Vec<DockItem>,
     pub bar: Bar,
@@ -412,6 +457,15 @@ pub struct Model {
     pub calendar: Calendar,
     pub launcher: Launcher,
     pub about: About,
+    pub playing: Option<Playing>,
+    pub weather: Option<Weather>,
+    pub weather_failed: bool,
+    /// Hours and minutes.
+    pub clock: (u32, u32),
+    pub files: Vec<DeskFile>,
+    pub desk_icons: std::collections::HashMap<String, IconId>,
+    /// The file of the desktop that was clicked last.
+    pub picked: Option<String>,
     pub dark: bool,
     pub autostart: bool,
     /// Windows is set to show no animations.

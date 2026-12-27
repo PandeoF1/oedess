@@ -95,7 +95,17 @@ mod imp {
                 Some(h) => drop(unsafe { PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)) }),
                 None => eprintln!("oedess is not running"),
             },
-            Some("--restore") => sys::taskbar::show(0),
+            Some("--restore") => {
+                sys::taskbar::show(0);
+                sys::desktop::show_explorers();
+            }
+            // The menu of a file: path, and where on the screen.
+            Some("--menu") => {
+                let n = |i: usize| args.get(i).and_then(|a| a.parse().ok()).unwrap_or(0);
+                if let Some(Err(e)) = args.get(1).map(|p| sys::desktop::run_menu(p, n(2), n(3))) {
+                    log(&format!("the menu of a file: {e}"));
+                }
+            }
             Some("--preview") => {
                 if let Err(e) = preview::run(&args[1..]) {
                     eprintln!("oedess: {e}");

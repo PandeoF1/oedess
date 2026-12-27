@@ -136,7 +136,54 @@ impl App {
                 return Ok(());
             }
             Action::Media(op) => {
-                self.ask(Ask::Media(op));
+                match &self.player {
+                    Some(p) if self.helper.is_none() => p.tell(Note::Do(op)),
+                    _ => self.ask(Ask::Media(op)),
+                }
+                return Ok(());
+            }
+            Action::Seek(v) => {
+                if let (Some(p), Some(m)) = (&self.player, &mut self.model.playing) {
+                    // Shown at once; the player will say where it really went.
+                    (m.track.position, m.since) = (v * m.track.length, Instant::now());
+                    p.tell(Note::Seek(v));
+                    self.screens.iter_mut().for_each(Screen::redraw_widgets);
+                    self.redraw_popup();
+                }
+                return Ok(());
+            }
+            Action::DeskPick(path) => {
+                let twice = self.picked_at.is_some_and(|t| t.elapsed().as_millis() < unsafe { GetDoubleClickTime() } as u128);
+                if twice && self.model.picked.as_ref() == Some(&path) {
+                    self.picked_at = None;
+                    apps::open(&path);
+                } else {
+                    self.picked_at = Some(Instant::now());
+                    self.model.picked = Some(path);
+                }
+                self.screens.iter_mut().for_each(Screen::redraw_widgets);
+                return Ok(());
+            }
+            Action::DeskMenu(path) => {
+                desktop::menu(&path);
+                self.model.picked = Some(path);
+                self.screens.iter_mut().for_each(Screen::redraw_widgets);
+                return Ok(());
+            }
+            Action::TidyDesk => {
+                self.places.clear();
+                desktop::save_places(&self.places);
+                self.arrange_desk();
+                return Ok(());
+            }
+            Action::EditCity => {
+                self.open_settings()?;
+                let city = self.cfg.weather.city.clone();
+                if let Some((s, v)) = &mut self.settings {
+                    v.tab = Tab::Widgets;
+                    v.edit.get_or_insert(city);
+                    s.dirty = true;
+                }
                 return Ok(());
             }
             Action::Connect(name) => {

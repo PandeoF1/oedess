@@ -18,7 +18,7 @@ use windows::Win32::Graphics::Direct3D11::{ID3D11RenderTargetView, ID3D11Texture
 use windows::Win32::Graphics::Dwm::{DWMWA_USE_HOSTBACKDROPBRUSH, DwmSetWindowAttribute};
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Graphics::Dxgi::*;
-use windows::Win32::Graphics::Gdi::{CreateRectRgn, SetWindowRgn, ValidateRect};
+use windows::Win32::Graphics::Gdi::{CombineRgn, CreateRectRgn, DeleteObject, RGN_OR, SetWindowRgn, ValidateRect};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::WinRT::Composition::{ICompositorDesktopInterop, ICompositorInterop};
 use windows::Win32::System::WinRT::*;
@@ -47,6 +47,9 @@ pub const WM_LIVE: u32 = WM_APP + 7;
 pub const WM_SHOT: u32 = WM_APP + 10;
 /// The keyboard layout may have changed.
 pub const WM_LAYOUT: u32 = WM_APP + 11;
+/// What is playing has changed.
+pub const WM_PLAYER: u32 = WM_APP + 12;
+pub const WM_WEATHER: u32 = WM_APP + 13;
 pub const WM_WINEVENT: u32 = WM_APP + 8;
 pub const WM_HELPER: u32 = WM_APP + 9;
 
@@ -288,6 +291,7 @@ pub struct Surface {
     blurs: Vec<Blur>,
     panes: Vec<Pane>,
     region: Option<[i32; 4]>,
+    pieces: Option<Vec<[i32; 4]>>,
     shown: bool,
 }
 
@@ -339,6 +343,7 @@ impl Surface {
                 blurs: Vec::new(),
                 panes: Vec::new(),
                 region: None,
+                pieces: None,
                 shown: false,
             };
             me.bind()?;
@@ -399,6 +404,28 @@ impl Surface {
             // The system owns the region from here on.
             unsafe { SetWindowRgn(self.hwnd, Some(CreateRectRgn(r[0], r[1], r[2], r[3])), false) };
         }
+    }
+
+    /// Limits the window to several rectangles at once.
+    pub fn clip_all(&mut self, all: &[Rect]) {
+        let of = |r: &Rect| {
+            let r = r.scale(self.scale);
+            [r.x.floor() as i32, r.y.floor() as i32, r.right().ceil() as i32, r.bottom().ceil() as i32]
+        };
+        let all: Vec<[i32; 4]> = all.iter().map(of).collect();
+        if self.pieces.as_ref() == Some(&all) {
+            return;
+        }
+        unsafe {
+            let whole = CreateRectRgn(0, 0, 0, 0);
+            for r in &all {
+                let part = CreateRectRgn(r[0], r[1], r[2], r[3]);
+                CombineRgn(Some(whole), Some(whole), Some(part), RGN_OR);
+                let _ = DeleteObject(part.into());
+            }
+            SetWindowRgn(self.hwnd, Some(whole), false);
+        }
+        self.pieces = Some(all);
     }
 
     /// The first `rows` pixels belong to the surface underneath, as far as the mouse is concerned: the room a menu needs for its

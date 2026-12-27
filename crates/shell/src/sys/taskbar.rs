@@ -90,6 +90,7 @@ pub fn start_guard(state: u32) {
 pub fn guard(pid: u32, state: u32) {
     wait_for(pid);
     show(state);
+    super::desktop::show_explorers();
 }
 
 /// Blocks until process `pid` has ended.

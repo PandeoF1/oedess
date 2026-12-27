@@ -7,6 +7,7 @@ mod popups;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
 use oedess_core::config::{self, Config, Edge, GlassMode, Module, Motion, Screens, Visibility, Widget};
@@ -34,10 +35,13 @@ use crate::paint::Painter;
 use crate::screen::{Place, Screen, contains, leads_on, overlap, places};
 use crate::sys::apps::{self, Pin, Win, Windows};
 use crate::sys::audio::Audio;
+use crate::sys::desktop::{self, Places};
 use crate::sys::gpu::Gpu;
 use crate::sys::helper::{Answer, Ask, Helper, Topic};
 use crate::sys::pictures::{Done, Job, Loader, Source};
+use crate::sys::player::{Note, Player};
 use crate::sys::tray::Tray;
+use crate::sys::weather::{self, Forecast};
 use crate::sys::winkey::{self, PHANTOM, WinKey};
 use crate::sys::{about, commands, config_dir, helper, look, menus, net, pads, pictures, stats, taskbar, wallpaper};
 use crate::ui::{Id, Input, Node};
@@ -45,9 +49,11 @@ use crate::views::bar::BarView;
 use crate::views::dock::Drag;
 use crate::views::menu::{self, Entry, Space};
 use crate::views::settings::{self, SettingsView};
-use crate::views::{MARGIN, Reveal, launcher, panel, widgets};
+use crate::views::{MARGIN, Reveal, launcher, panel};
 use crate::window::*;
 
+/// Marks the pictures of the desktop among those the shell is asked for.
+const DESK: &str = "desk:";
 const HOTKEY_DOCK: usize = 1;
 const HOTKEY_BAR: usize = 2;
 const HOTKEY_LAUNCHER: usize = 3;
@@ -92,6 +98,10 @@ enum Gesture {
     Arrange {
         surface: isize,
         what: Moved,
+    },
+    /// Moving an icon or a widget of the desktop.
+    Carry {
+        surface: isize,
     },
     /// Moving the settings window: pointer and window positions at the start.
     Move {
@@ -163,6 +173,21 @@ pub struct App {
     saver: bool,
     sampler: stats::Sampler,
     gpu: Option<Gpu>,
+    /// Where the icons and the widgets of the desktop were put.
+    places: Places,
+    /// Files came or went.
+    files_at: Option<Instant>,
+    /// Tells when that happens. Only while we show them.
+    desktops: Vec<HANDLE>,
+    /// The last click on one of them.
+    picked_at: Option<Instant>,
+    player: Option<Player>,
+    /// The progress of the track moves on once a second.
+    beat_at: Instant,
+    /// The city asked about, when to ask again, and where the answer will come.
+    weather_city: String,
+    weather_at: Option<Instant>,
+    weather: Option<Receiver<Option<Forecast>>>,
     /// When to look for controllers: they come and go in several steps.
     pads_at: Option<Instant>,
     taskbar_state: Option<u32>,
@@ -320,6 +345,15 @@ impl App {
             saver: false,
             sampler: stats::Sampler::default(),
             gpu: None,
+            places: desktop::load_places(),
+            files_at: None,
+            desktops: Vec::new(),
+            picked_at: None,
+            player: None,
+            beat_at: now,
+            weather_city: String::new(),
+            weather_at: None,
+            weather: None,
             pads_at: Some(now + Duration::from_secs(1)),
             taskbar_state: None,
             location_hook: HWINEVENTHOOK::default(),
@@ -458,6 +492,7 @@ impl App {
     fn sleep(&mut self) {
         let now = Instant::now();
         let sampling = self.samples().then_some(self.sample_at);
+        let beat = self.beats().then_some(self.beat_at);
         let next = [
             Some(self.clock_at),
             sampling,
@@ -465,6 +500,9 @@ impl App {
             self.tray_at,
             self.layout_at,
             self.pads_at,
+            self.files_at,
+            self.weather_at,
+            beat,
             self.shot_until,
             self.save_at,
             self.trim_at,
@@ -475,19 +513,40 @@ impl App {
         .flatten()
         .min();
         let ms = next.map_or(INFINITE, |t| (t.saturating_duration_since(now).as_millis() as u32).saturating_add(1));
-        let handles = [self.folder];
-        let handles = (self.folder != INVALID_HANDLE_VALUE).then_some(&handles[..]);
-        let r = unsafe { MsgWaitForMultipleObjectsEx(handles, ms, QS_ALLINPUT, MWMO_INPUTAVAILABLE) };
-        if handles.is_some() && r == WAIT_OBJECT_0 {
-            let _ = unsafe { FindNextChangeNotification(self.folder) };
-            self.reload_config();
+        let handles: Vec<HANDLE> =
+            std::iter::once(self.folder).chain(self.desktops.iter().copied()).filter(|h| *h != INVALID_HANDLE_VALUE).collect();
+        let some = (!handles.is_empty()).then_some(&handles[..]);
+        let r = unsafe { MsgWaitForMultipleObjectsEx(some, ms, QS_ALLINPUT, MWMO_INPUTAVAILABLE) };
+        if let Some(h) = handles.get(r.0.wrapping_sub(WAIT_OBJECT_0.0) as usize) {
+            let _ = unsafe { FindNextChangeNotification(*h) };
+            if *h == self.folder {
+                self.reload_config();
+            } else {
+                // A copy comes in many small steps.
+                self.files_at = Some(Instant::now() + Duration::from_millis(250));
+            }
         }
     }
 
     fn timers(&mut self) -> Result<()> {
         let now = Instant::now();
         let due = |t: Option<Instant>| t.is_some_and(|t| t <= now);
+        if due(self.files_at) {
+            self.files_at = None;
+            self.read_files();
+        }
+        if due(self.weather_at) {
+            self.ask_weather();
+        }
+        if now >= self.beat_at && self.beats() {
+            self.beat_at = now + Duration::from_secs(1);
+            self.screens.iter_mut().filter(|s| !s.widgets_covered).for_each(Screen::redraw_widgets);
+            if self.panel() == Some(PanelKind::Media) {
+                self.redraw_popup();
+            }
+        }
         if now >= self.clock_at {
+            self.model.clock = look::time();
             self.clock_at = now + Duration::from_millis(look::next_tick(&self.cfg.bar.time) + 5);
             let (d, t) = look::clock(&self.cfg.bar.date, &self.cfg.bar.time, &self.cfg.language);
             if (&d, &t) != (&self.model.bar.date, &self.model.bar.time) {
@@ -664,10 +723,15 @@ impl App {
                 s.clip(view.catch_area(size, cfg.dock.visibility, s.moving));
             }
             let covered = s.widgets_covered;
-            let items = &cfg.widgets.items[..s.widgets_fit.min(cfg.widgets.items.len())];
+            let view = &s.desk;
             if let Some(s) = s.widgets.as_mut().filter(|s| !covered && (s.dirty || s.moving)) {
-                s.paint(&mut self.p, screen, env(theme, lang, pace, wallpaper), |ui| widgets::draw(ui, items, model))?;
+                s.paint(&mut self.p, screen, env(theme, lang, pace, wallpaper), |ui| view.draw(ui, model))?;
                 moving |= s.moving;
+                if view.carry.is_some() {
+                    s.clip_all(&[Rect::new(0.0, 0.0, s.size().0, s.size().1)]);
+                } else {
+                    s.clip_all(&view.region());
+                }
             }
         }
 
@@ -861,15 +925,9 @@ impl App {
                 (s.dock_strip, s.dock) = (None, None);
             }
 
-            // Widgets, in the top right corner of what is left
-            let room = s.size().1 - s.bar_height(t) - 24.0 - if t.dock_edge == Edge::Bottom && dock { dock_thickness(t) } else { 0.0 };
-            let items = &cfg.widgets.items;
-            s.widgets_fit = (0..=items.len()).rev().find(|n| widgets::size(&items[..*n]).1 - 2.0 * MARGIN <= room).unwrap_or(0);
-            if cfg.widgets.enabled && desk && s.widgets_fit > 0 {
-                let (w, h) = widgets::size(&items[..s.widgets_fit]);
-                let side = if t.dock_edge == Edge::Right && dock { dock_thickness(t) } else { 0.0 };
-                let x = r.right - s.px(w - MARGIN + 18.0 + side);
-                let at = [x, r.top + s.px(s.bar_height(t) + 18.0 - MARGIN), s.px(w), s.px(h)];
+            // Desktop
+            if desk && (cfg.desktop.icons || cfg.widgets.enabled) {
+                let at = [r.left, r.top, sw, r.bottom - r.top];
                 if s.widgets.is_none() {
                     let w = Surface::new(gfx, &self.comp, S::WidgetsLabel.get(self.lang), Level::Desktop, at, k)?;
                     w.raise(false);
@@ -881,6 +939,23 @@ impl App {
             } else {
                 s.widgets = None;
             }
+        }
+        self.watch_desktop();
+        self.arrange_desk();
+        let media = |m: &[Module]| m.contains(&Module::Media);
+        let b = &self.cfg.bar;
+        let wanted = b.enabled && (media(&b.left) || media(&b.center) || media(&b.right)) || self.widget(Widget::Media);
+        if wanted != self.player.is_some() {
+            self.player = wanted.then(|| Player::start(self.ctl, WM_PLAYER));
+            if !wanted && let Some(id) = self.model.playing.take().and_then(|p| p.cover) {
+                self.p.icons.remove(id);
+            }
+        }
+        let city = if self.widget(Widget::Weather) { self.cfg.weather.city.trim() } else { "" };
+        if city != self.weather_city {
+            self.weather_city = city.to_owned();
+            (self.model.weather, self.model.weather_failed, self.weather) = (None, false, None);
+            self.weather_at = (!city.is_empty()).then(Instant::now);
         }
 
         // Now and then Explorer loses a strip that replaces another one. Look again in a moment.
@@ -1044,6 +1119,125 @@ impl App {
         let all =
             [("bar.left", list(&b.left)), ("bar.center", list(&b.center)), ("bar.right", list(&b.right)), ("bar.order", order.into())];
         self.edit(|src| all.iter().try_fold(src.to_owned(), |s, (path, v)| config::edit(&s, path, Some(v.clone()))));
+    }
+
+    // ------------------------------------------------------------------------------------------------------------- desktop
+
+    /// Takes the icons over from Explorer, or gives them back.
+    fn watch_desktop(&mut self) {
+        let wanted = self.cfg.desktop.icons;
+        if wanted {
+            desktop::hide_explorers();
+        }
+        if wanted == !self.desktops.is_empty() {
+            return;
+        }
+        if wanted {
+            let what = FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME;
+            let watch = |f: &PathBuf| unsafe { FindFirstChangeNotificationW(&HSTRING::from(f.as_path()), false, what) }.ok();
+            self.desktops = desktop::folders().iter().filter_map(watch).collect();
+            self.files_at = Some(Instant::now());
+        } else {
+            for h in self.desktops.drain(..) {
+                let _ = unsafe { FindCloseChangeNotification(h) };
+            }
+            desktop::show_explorers();
+            self.model.files.clear();
+            for (_, id) in self.model.desk_icons.drain() {
+                self.p.icons.remove(id);
+            }
+        }
+    }
+
+    fn read_files(&mut self) {
+        let files = desktop::files();
+        if files == self.model.files {
+            return;
+        }
+        let gone: Vec<String> = self.model.desk_icons.keys().filter(|k| !files.iter().any(|f| f.path == **k)).cloned().collect();
+        for k in gone {
+            if let Some(id) = self.model.desk_icons.remove(&k) {
+                self.p.icons.remove(id);
+            }
+        }
+        let new = files.iter().filter(|f| !self.model.files.contains(f));
+        let jobs = new.map(|f| Job::Icon { key: format!("{DESK}{}", f.path), target: f.path.clone() }).collect();
+        self.model.files = files;
+        self.load(jobs);
+        self.arrange_desk();
+    }
+
+    fn arrange_desk(&mut self) {
+        let items: &[Widget] = if self.cfg.widgets.enabled { &self.cfg.widgets.items } else { &[] };
+        for s in self.screens.iter_mut().filter(|s| s.widgets.is_some()) {
+            let area = s.free_area(&self.theme);
+            s.desk.arrange(items, &self.model.files, &self.places, area);
+            // Before it is ever shown: it covers the whole monitor, and would take every click.
+            if let Some(w) = &mut s.widgets {
+                w.clip_all(&s.desk.region());
+            }
+            s.redraw_widgets();
+        }
+    }
+
+    /// Whether the progress of a track is on display.
+    fn beats(&self) -> bool {
+        let card = self.widget(Widget::Media) && self.screens.iter().any(|s| s.widgets.is_some() && !s.widgets_covered);
+        self.model.playing.as_ref().is_some_and(|p| p.track.playing && p.track.length >= 1.0)
+            && (card || self.panel() == Some(PanelKind::Media))
+    }
+
+    fn ask_weather(&mut self) {
+        self.weather_at = None;
+        if !self.weather_city.is_empty() {
+            let language = if self.lang == Lang::Fr { "fr" } else { "en" };
+            self.weather = Some(weather::ask(self.weather_city.clone(), language, self.ctl, WM_WEATHER));
+        }
+    }
+
+    fn weather_came(&mut self) {
+        let Some(answer) = self.weather.as_ref().and_then(|r| r.try_recv().ok()) else { return };
+        self.weather = None;
+        let minutes = if answer.is_some() { 30 } else { 5 };
+        self.weather_at = Some(Instant::now() + Duration::from_secs(60 * minutes));
+        self.model.weather_failed = answer.is_none();
+        // Without news, yesterday's forecast is still better than none.
+        if let Some(f) = answer {
+            let language = self.cfg.language.clone();
+            let day = |(date, code, high, low)| Day { day: look::weekday(&language, date), code, high, low };
+            let Forecast { city, now, code, daylight, days } = f;
+            self.model.weather = Some(Weather { city, now, code, daylight, days: days.into_iter().map(day).collect() });
+        }
+        self.screens.iter_mut().for_each(Screen::redraw_widgets);
+    }
+
+    /// The player announced something.
+    fn track_came(&mut self) -> Result<()> {
+        let news: Vec<_> = self.player.iter().flat_map(|p| p.news.try_iter()).collect();
+        for n in news {
+            let old = self.model.playing.take();
+            let kept = old.and_then(|p| p.cover);
+            let (track, cover) = match n {
+                Some((t, cover)) => (Some(t), cover),
+                None => (None, Some(None)),
+            };
+            let cover = match cover {
+                None => kept,
+                Some(px) => {
+                    if let Some(id) = kept {
+                        self.p.icons.remove(id);
+                    }
+                    px.and_then(|px| self.p.icons.insert(&self.p.gfx, &px).ok())
+                }
+            };
+            self.model.playing = track.map(|track| Playing { track, cover, since: Instant::now() });
+        }
+        self.redraw_bar();
+        self.screens.iter_mut().for_each(Screen::redraw_widgets);
+        if self.panel() == Some(PanelKind::Media) {
+            self.redraw_popup();
+        }
+        Ok(())
     }
 
     /// Reads the list of windows again and derives the dock and the menu bar from it.
@@ -1338,8 +1532,8 @@ impl App {
                 // As far as the names of the icons go.
                 mine.extend(judge(d, r, ready, 84.0).filter(|_| seen));
             }
-            if let Some(w) = &s.widgets {
-                let r = inner(w);
+            if s.widgets.is_some() {
+                let r = shrink(s.work_area(), 2.0);
                 s.widgets_covered = !s.widgets_raised && rects.iter().any(|w| contains(w, &r));
             }
             areas.push(mine);
@@ -1637,7 +1831,7 @@ enum Anchor {
 }
 
 /// Depth of the strip a visible dock keeps for itself.
-fn dock_thickness(t: &Theme) -> f32 {
+pub fn dock_thickness(t: &Theme) -> f32 {
     t.icon_size + 2.0 * t.dock_pad + 2.0 * t.dock_margin
 }
 

@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 use oedess_core::calendar::Date;
 use oedess_core::color::Color;
-use oedess_core::config::{Appearance, Config, Edge, GlassMode, IconLook, Style, Wide};
+use oedess_core::config::{Appearance, Config, Edge, GlassMode, IconLook, Style, Wide, Widget};
 use oedess_core::geom::Rect;
 use oedess_core::smbios::MemoryModule;
 use oedess_core::style::{System, Theme};
@@ -24,18 +24,21 @@ use crate::gfx::image::{self, Fit, Image};
 use crate::model::*;
 use crate::paint::{Env, Painter};
 use crate::sys::gpu::Card;
+use crate::sys::player::Track;
 use crate::ui::{Fades, Input, Ui};
 use crate::views::bar::BarView;
+use crate::views::desk::DeskView;
 use crate::views::dock::DockView;
 use crate::views::menu::Space;
 use crate::views::settings::SettingsView;
-use crate::views::{Reveal, menu, panel, settings, widgets};
+use crate::views::{Reveal, menu, panel, settings};
 
 /// Scenes that open one panel under its place in the menu bar.
-const PANELS: [(&str, PanelKind); 7] = [
+const PANELS: [(&str, PanelKind); 8] = [
     ("volume", PanelKind::Volume),
     ("gpu", PanelKind::Gpu),
     ("pads", PanelKind::Pads),
+    ("music", PanelKind::Media),
     ("control", PanelKind::Control),
     ("calendar", PanelKind::Calendar),
     ("network", PanelKind::Network),
@@ -183,11 +186,15 @@ fn draw(a: &Args) -> Result<()> {
         Edge::Right => (Rect::new(a.size.0 - size.0, my, size.0, size.1), a.pointer.map(|y| (size.0 - 34.0, y * size.1))),
     };
     if a.config.widgets.enabled {
-        let items = &a.config.widgets.items;
-        let s = widgets::size(items);
-        let side = if theme.dock_edge == Edge::Right { theme.icon_size + 2.0 * (theme.dock_pad + theme.dock_margin) } else { 0.0 };
-        let r = Rect::new(a.size.0 - s.0 + crate::views::MARGIN - 18.0 - side, top + 18.0 - crate::views::MARGIN, s.0, s.1);
-        shot.surface(r, Input::default(), |ui| widgets::draw(ui, items, &model))?;
+        let side = theme.icon_size + 2.0 * (theme.dock_pad + theme.dock_margin);
+        let area = match theme.dock_edge {
+            Edge::Bottom => Rect::new(0.0, top, a.size.0, a.size.1 - top - side),
+            Edge::Left => Rect::new(side, top, a.size.0 - side, a.size.1 - top),
+            Edge::Right => Rect::new(0.0, top, a.size.0 - side, a.size.1 - top),
+        };
+        let mut desk = DeskView::default();
+        desk.arrange(Widget::ALL, &model.files, &Default::default(), area);
+        shot.surface(Rect::new(0.0, 0.0, a.size.0, a.size.1), Input::default(), |ui| desk.draw(ui, &model))?;
     }
     shot.settle(at, Input { pointer, ..Default::default() }, |ui| dock.draw(ui, size, room, true))?;
 
@@ -472,6 +479,7 @@ fn demo(p: &mut Painter) -> Result<Model> {
     let mut launcher = dock[0].clone();
     (launcher.key, launcher.name, launcher.icon) = ("launcher".into(), "Lanceur".into(), None);
     (launcher.kind, launcher.pinned, launcher.running, launcher.active) = (ItemKind::Launcher, true, false, false);
+    let faces: Vec<_> = dock.iter().map(|d| d.icon).collect();
     dock.insert(0, launcher);
     dock.push(DockItem {
         key: "trash".into(),
@@ -541,6 +549,38 @@ fn demo(p: &mut Painter) -> Result<Model> {
             uptime: 312,
             disk: (412 << 30, 953 << 30),
         },
+        playing: Some(Playing {
+            track: Track {
+                title: "Clair de lune".into(),
+                artist: "Claude Debussy".into(),
+                source: "Spotify".into(),
+                playing: false,
+                position: 127.0,
+                length: 302.0,
+            },
+            cover: None,
+            since: std::time::Instant::now(),
+        }),
+        weather: Some(Weather {
+            city: "Annecy".into(),
+            now: 7.6,
+            code: 2,
+            daylight: true,
+            days: [("dim", 2, 9.0, 2.0), ("lun", 61, 7.0, 3.0), ("mar", 73, 2.0, -3.0), ("mer", 0, 4.0, -5.0), ("jeu", 95, 8.0, 1.0)]
+                .map(|(d, code, high, low)| Day { day: d.into(), code, high, low })
+                .into(),
+        }),
+        weather_failed: false,
+        clock: (9, 26),
+        desk_icons: ["Factures", "Vacances 2026", "Lettre de motivation.docx", "Budget.xlsx", "Studio"]
+            .iter()
+            .enumerate()
+            .filter_map(|(i, f)| Some(((*f).to_owned(), faces[i % faces.len()]?)))
+            .collect(),
+        files: ["Factures", "Vacances 2026", "Lettre de motivation.docx", "Budget.xlsx", "Studio"]
+            .map(|f| DeskFile { path: f.into(), name: f.into() })
+            .into(),
+        picked: Some("Budget.xlsx".into()),
         dark: true,
         autostart: true,
         config_error: None,

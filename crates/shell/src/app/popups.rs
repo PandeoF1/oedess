@@ -41,6 +41,7 @@ impl App {
                 PanelKind::Memory => S::Memory,
                 PanelKind::Gpu => S::Graphics,
                 PanelKind::Pads => S::Gamepads,
+                PanelKind::Media => S::NowPlaying,
                 PanelKind::Volume => S::Volume,
                 PanelKind::Tray => S::HiddenIcons,
                 PanelKind::Control => S::ControlCenter,
@@ -163,6 +164,9 @@ impl App {
             let _ = unsafe { GetCursorPos(&mut p) };
             let k = s.at.scale;
             let at = Rect::new((p.x - s.at.rect.left) as f32 / k, (p.y - s.at.rect.top) as f32 / k, 0.0, 0.0);
+            if s.widgets.as_ref().is_some_and(|w| w.input.pointer.is_some()) {
+                return Anchor::Same(at.x, at.y);
+            }
             return match &s.dock {
                 Some(d) if d.input.pointer.is_some() => Anchor::Dock(
                     at,
@@ -241,8 +245,18 @@ impl App {
         }
     }
 
-    /// Text typed into the launcher.
+    /// Text typed into the launcher, or into the settings.
     pub(super) fn typed(&mut self, h: isize, c: char) {
+        if let Some((s, SettingsView { edit: Some(text), .. })) = self.settings.as_mut().filter(|(s, _)| s.hwnd.0 as isize == h) {
+            match c {
+                '\u{8}' => drop(text.pop()),
+                '\u{7f}' | '\u{1}' => text.clear(),
+                c if !c.is_control() && text.len() < 60 => text.push(c),
+                _ => {}
+            }
+            s.dirty = true;
+            return;
+        }
         let Some(p) = self.popup.as_mut().filter(|p| p.surface.hwnd.0 as isize == h) else { return };
         if !matches!(p.content, Content::Panel(PanelKind::Launcher)) {
             return;
@@ -317,6 +331,27 @@ impl App {
     }
 
     // ----------------------------------------------------------------------------------------------------------- settings
+
+    /// Keys while the name of the city is being written. Returns true if they are for it.
+    pub(super) fn city_key(&mut self, h: isize, vk: VIRTUAL_KEY) -> bool {
+        let Some((s, v)) = self.settings.as_mut().filter(|(s, v)| s.hwnd.0 as isize == h && v.edit.is_some()) else { return false };
+        match vk {
+            VK_ESCAPE => {
+                v.edit = None;
+                s.dirty = true;
+            }
+            VK_RETURN | VK_TAB => self.keep_city(),
+            _ => {}
+        }
+        true
+    }
+
+    pub(super) fn keep_city(&mut self) {
+        if let Some(city) = self.settings.as_mut().and_then(|(_, v)| v.edit.take()) {
+            self.set("weather.city", Setting::Text(city.trim().to_owned()));
+            self.redraw_settings();
+        }
+    }
 
     pub(super) fn open_settings(&mut self) -> Result<()> {
         if let Some((s, _)) = &self.settings {

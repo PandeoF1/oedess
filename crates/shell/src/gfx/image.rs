@@ -42,13 +42,25 @@ pub fn load(path: &Path, screen: (u32, u32), (w, h): (u32, u32), fit: Fit, backg
     unsafe {
         let f = factory()?;
         let decoder = f.CreateDecoderFromFilename(&HSTRING::from(path), None, GENERIC_READ, WICDecodeMetadataCacheOnDemand)?;
-        let frame = decoder.GetFrame(0)?;
+        render(&f, &decoder.GetFrame(0)?, screen, (w, h), fit, background)
+    }
+}
+
+unsafe fn render(
+    f: &IWICImagingFactory,
+    frame: &IWICBitmapFrameDecode,
+    screen: (u32, u32),
+    (w, h): (u32, u32),
+    fit: Fit,
+    background: [u8; 3],
+) -> Result<Image> {
+    unsafe {
         let (mut iw, mut ih) = (0, 0);
         frame.GetSize(&mut iw, &mut ih)?;
         let (src, dst) = place((iw as f32, ih as f32), (screen.0 as f32, screen.1 as f32), (w as f32, h as f32), fit);
 
         let clip = f.CreateBitmapClipper()?;
-        clip.Initialize(&frame, &WICRect { X: src[0], Y: src[1], Width: src[2], Height: src[3] })?;
+        clip.Initialize(frame, &WICRect { X: src[0], Y: src[1], Width: src[2], Height: src[3] })?;
         let scale = f.CreateBitmapScaler()?;
         scale.Initialize(&clip, dst[2] as u32, dst[3] as u32, WICBitmapInterpolationModeFant)?;
         let conv = f.CreateFormatConverter()?;
@@ -69,6 +81,17 @@ pub fn load(path: &Path, screen: (u32, u32), (w, h): (u32, u32), fit: Fit, backg
             px[at..at + row.len()].copy_from_slice(row);
         }
         Ok(Image { w, h, px })
+    }
+}
+
+/// Decodes a picture held in memory into a square.
+pub fn decode(bytes: &[u8], side: u32) -> Result<Image> {
+    unsafe {
+        let f = factory()?;
+        let stream = f.CreateStream()?;
+        stream.InitializeFromMemory(bytes)?;
+        let frame = f.CreateDecoderFromStream(&stream, std::ptr::null(), WICDecodeMetadataCacheOnDemand)?.GetFrame(0)?;
+        render(&f, &frame, (side, side), (side, side), Fit::Fill, [0; 3])
     }
 }
 

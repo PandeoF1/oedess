@@ -4,7 +4,7 @@ use oedess_core::style::Theme;
 use oedess_core::text::{Lang, S, bytes, gigabytes, percent};
 
 use super::bar::speaker;
-use super::{MARGIN, Reveal, about, calendar, control, launcher, network};
+use super::{MARGIN, Reveal, about, calendar, control, launcher, network, player};
 use crate::gfx::draw::{Align, IconDraw};
 use crate::gfx::glyphs::Glyph;
 use crate::model::{Action, Charge, Model, PanelKind, Process, SAMPLES, SystemOp};
@@ -38,6 +38,7 @@ pub fn size(kind: PanelKind, m: &Model) -> (f32, f32) {
             let heat = if m.stats.card.is_some_and(|c| c.heat.is_some()) { GAP + HEAT } else { 0.0 };
             (W, hero + heat + GAP + facts(m, Lang::En).len() as f32 * FACT + 16.0)
         }
+        PanelKind::Media => (W, player::HEIGHT - 6.0),
         PanelKind::Pads => (TRAY_W, HEAD + m.bar.pads.len().max(1) as f32 * PAD_ROW - 6.0),
         PanelKind::Volume => (W, 96.0),
         PanelKind::Tray => {
@@ -63,6 +64,7 @@ pub fn draw(ui: &mut Ui, reveal: &mut Reveal, size: (f32, f32), kind: PanelKind,
         PanelKind::Memory => memory(ui, area, m),
         PanelKind::Gpu => gpu(ui, area, m),
         PanelKind::Pads => pads(ui, area, m),
+        PanelKind::Media => player::draw(ui, area, m),
         PanelKind::Volume => volume(ui, area, m),
         PanelKind::Tray => tray(ui, area, m),
         PanelKind::Control => control::draw(ui, area, m),

@@ -6,7 +6,7 @@ use oedess_core::text::{S, percent};
 
 use crate::gfx::GlassSpec;
 use crate::gfx::atlas::{TextStyle, Weight};
-use crate::gfx::draw::Align;
+use crate::gfx::draw::{Align, IconDraw};
 use crate::gfx::glyphs::Glyph;
 use crate::model::{Action, Charge, Link, MenuKind, Model, PanelKind, TrayIcon};
 use crate::ui::{BODY, BODY_MEDIUM, Id, Node, Role, STRONG, Ui, id};
@@ -174,6 +174,7 @@ impl BarView<'_> {
             Module::Cpu | Module::Memory => one(GLYPH + 5.0 + SPARK_W),
             Module::Gpu if m.stats.card.is_none() => vec![],
             Module::Gpu => one(GLYPH + 5.0 + SPARK_W + if self.heat(m).is_some() { HEAT_W } else { 0.0 }),
+            Module::Media => m.playing.as_ref().map_or(vec![], |p| one(18.0 + 7.0 + ui.d.measure(&p.track.title, BODY, 150.0).ceil())),
             Module::Pads if m.bar.pads.is_empty() => vec![],
             Module::Pads => one(GLYPH + 2.0 + if m.bar.pads.len() > 1 { 10.0 } else { 0.0 }),
             Module::Volume if m.bar.sound.is_none() => vec![],
@@ -233,6 +234,17 @@ impl BarView<'_> {
                     if let Some(h) = self.heat(m) {
                         let hot = if h >= 83.0 { Color::hex(0xff6a4d) } else { ink };
                         ui.d.text(&format!("{h:.0}°"), SMALL, inner, Align::Right, hot);
+                    }
+                }
+                Module::Media => {
+                    if let Some(p) = &m.playing {
+                        let ink = ink.fade(if p.track.playing { 1.0 } else { 0.6 });
+                        let c = Rect::new(inner.x, r.y + (r.h - 18.0) * 0.5, 18.0, 18.0);
+                        match p.cover {
+                            Some(icon) => ui.d.icon(IconDraw { id: icon, rect: c, radius: 4.5, glyph: 0.0, ink, opacity: ink.a }),
+                            None => ui.d.glyph(Glyph::Music, c, ink),
+                        }
+                        ui.d.text(&p.track.title, BODY, Rect::new(c.right() + 7.0, inner.y, inner.w - 25.0, inner.h), Align::Left, ink);
                     }
                 }
                 Module::Pads => {
@@ -295,6 +307,7 @@ fn act(k: Module) -> Action {
         Module::Memory => Action::Panel(PanelKind::Memory),
         Module::Gpu => Action::Panel(PanelKind::Gpu),
         Module::Pads => Action::Panel(PanelKind::Pads),
+        Module::Media => Action::Panel(PanelKind::Media),
         Module::Volume => Action::Panel(PanelKind::Volume),
         Module::Network => Action::Panel(PanelKind::Network),
         Module::Battery => Action::Panel(PanelKind::Battery),
@@ -318,6 +331,7 @@ fn describe(ui: &Ui, k: Module, m: &Model) -> String {
             let heat = m.stats.card.and_then(|c| c.heat).map_or(String::new(), |h| format!(", {}", super::panel::degrees(h, l)));
             format!("{} {}{heat}", S::Graphics.get(l), percent(m.stats.gpu.last(), l))
         }
+        Module::Media => m.playing.as_ref().map_or(String::new(), |p| format!("{}, {}", p.track.title, p.track.artist)),
         Module::Pads => format!("{} {}", S::Gamepads.get(l), m.bar.pads.len()),
         Module::Volume => match m.bar.sound {
             Some(s) if s.muted => format!("{}, {}", S::Volume.get(l), S::Muted.get(l)),

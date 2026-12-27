@@ -9,6 +9,7 @@ pub mod dock;
 pub mod geom;
 pub mod history;
 pub mod icon;
+pub mod json;
 pub mod motion;
 pub mod path;
 pub mod search;

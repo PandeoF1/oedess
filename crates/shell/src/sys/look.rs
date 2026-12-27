@@ -110,6 +110,17 @@ fn dated(locale: &str, date: Date, pattern: &str) -> String {
     String::from_utf16_lossy(&b[..(n - 1).max(0) as usize])
 }
 
+/// `lun`, `Mon`. `lang` is the configured language.
+pub fn weekday(lang: &str, date: Date) -> String {
+    dated(if lang == "auto" { "" } else { lang }, date, "ddd").trim_end_matches('.').to_owned()
+}
+
+/// Hours and minutes, for a clock with hands.
+pub fn time() -> (u32, u32) {
+    let t = unsafe { GetLocalTime() };
+    (t.wHour as u32 % 12, t.wMinute as u32)
+}
+
 /// The page of the calendar `months` away from today. `lang` is the configured language.
 pub fn calendar(lang: &str, months: i32) -> Calendar {
     let locale = if lang == "auto" { "" } else { lang };
