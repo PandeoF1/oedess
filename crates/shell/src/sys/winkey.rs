@@ -229,6 +229,11 @@ fn press(win: VIRTUAL_KEY) -> bool {
     send(&[(PHANTOM, false), (PHANTOM, true), (win, true)])
 }
 
+/// The shortcut of the launcher, as if the Windows key had just been tapped.
+pub fn tap() {
+    send(&[(VK_LWIN, false), (PHANTOM, false), (PHANTOM, true), (VK_LWIN, true)]);
+}
+
 /// The phantom key alone: a shortcut of ours that no hand can type.
 pub fn knock() {
     send(&[(PHANTOM, false), (PHANTOM, true)]);

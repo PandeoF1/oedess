@@ -549,11 +549,10 @@ fn bar(ui: &mut Ui, p: &mut Page, c: &Config, m: &Model) {
     p.slide(ui, g, 2, S::BarHeight, Range { value: h, min: 22.0, max: 48.0 }, format!("{h:.0}"), |v| {
         Action::Set("bar.height", Setting::Number(v.round()))
     });
-    let g = p.group(ui, 3);
+    let g = p.group(ui, 2);
     p.choice(ui, g, 0, S::ScreensLabel, "bar-screens", 200.0, screens("bar.screens", c.bar.screens));
     let wide = |s, v: Wide| (s, c.bar.ultrawide == v, text("bar.ultrawide", v.key()));
     p.choice(ui, g, 1, S::Ultrawide, "ultrawide", 230.0, vec![wide(S::WideEdges, Wide::Edges), wide(S::WideCenter, Wide::Center)]);
-    p.switch(ui, g, 2, S::AppMenus, c.bar.app_menus, Action::Set("bar.app_menus", Setting::Flag(!c.bar.app_menus)));
     let pieces: Vec<Module> = Module::ALL.iter().copied().filter(|m| !matches!(m, Module::Logo | Module::App | Module::Menus)).collect();
     let shown = |k: &Module| [&c.bar.left, &c.bar.center, &c.bar.right].iter().any(|l| l.contains(k));
     let g = p.group(ui, pieces.len().div_ceil(PER_ROW));
@@ -665,7 +664,9 @@ fn plugins(ui: &mut Ui, p: &mut Page, c: &Config, m: &Model, edit: Option<&(Writ
 }
 
 fn general(ui: &mut Ui, p: &mut Page, c: &Config, m: &Model) {
-    let g = p.group(ui, 7);
+    let g = p.group(ui, 9);
+    p.switch(ui, g, 8, S::AppMenus, c.bar.app_menus, Action::Set("bar.app_menus", Setting::Flag(!c.bar.app_menus)));
+    p.switch(ui, g, 7, S::MergeTitles, c.bar.merge_titles, Action::Set("bar.merge_titles", Setting::Flag(!c.bar.merge_titles)));
     let folders = c.apps.files;
     p.switch(ui, g, 6, S::FoldersInOwn, folders, Action::Set("apps.files", Setting::Flag(!folders)));
     let menu = c.apps.title_menu;

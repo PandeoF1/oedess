@@ -46,6 +46,7 @@ screens = "all"             # all | primary
 ultrawide = "edges"         # edges | center: on screens wider than 2:1, gather the bar above the middle
 app_menus = true            # real menus of the applications that have some, instead of the usual shortcuts
 solid = true                # hide the wallpaper behind the bar while a maximised window touches it
+merge_titles = false        # maximised windows lose their title bar, and their buttons move next to the name in the bar
 # height = 30               # 22..48
 date = "ddd d MMM"          # Windows date pattern, empty to hide
 time = "HH:mm"

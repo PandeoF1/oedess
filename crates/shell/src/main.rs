@@ -115,6 +115,7 @@ mod imp {
                 None => eprintln!("oedess is not running"),
             },
             Some("--restore") => {
+                sys::caption::give_back();
                 sys::taskbar::show(0);
                 sys::desktop::show_explorers();
                 sys::displays::give_back();

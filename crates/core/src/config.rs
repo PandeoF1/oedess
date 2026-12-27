@@ -225,6 +225,8 @@ pub struct Bar {
     pub height: Option<f32>,
     /// Hide the wallpaper behind the bar while a maximised window touches it.
     pub solid: bool,
+    /// Take the title bar of maximised windows away: the bar right above shows the same name, and gets their buttons.
+    pub merge_titles: bool,
     /// Windows date pattern, for example `ddd d MMM`. Empty hides the date.
     pub date: String,
     /// Windows time pattern, for example `HH:mm`.
@@ -435,6 +437,7 @@ impl Default for Bar {
             app_menus: true,
             height: None,
             solid: true,
+            merge_titles: false,
             date: "ddd d MMM".into(),
             time: "HH:mm".into(),
             left: vec![Logo, App, Menus],

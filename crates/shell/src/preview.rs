@@ -99,6 +99,7 @@ fn parse(args: &[String]) -> std::result::Result<Args, String> {
             "--tint" => a.config.glass.tint = Some(number()?),
             "--dispersion" => a.config.glass.dispersion = Some(number()?),
             "--topped" => a.topped = v == "on",
+            "--merged" => a.config.bar.merge_titles = v == "on",
             "--widgets" => a.config.widgets.enabled = v == "on",
             "--font" => a.config.font = v.clone(),
             "--lang" => a.lang = Lang::pick(v, ""),
@@ -130,6 +131,7 @@ pub fn run(args: &[String]) -> std::result::Result<(), String> {
 fn draw(a: &Args) -> Result<()> {
     let mut p = Painter::new(&a.config.font, 1.0)?;
     let mut model = demo(&mut p)?;
+    model.bar.merged = a.config.bar.merge_titles;
     let (w, h) = ((a.size.0 * a.scale) as u32, (a.size.1 * a.scale) as u32);
     let theme = Theme::resolve(&a.config, &System { accent: Color::hex(0x3d8bff), ..Default::default() });
 
@@ -548,6 +550,7 @@ fn demo(p: &mut Painter) -> Result<Model> {
         dock,
         bar: Bar {
             on_top: true,
+            merged: false,
             app: "Terminal".into(),
             has_window: true,
             menus: Vec::new(),

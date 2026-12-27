@@ -56,7 +56,7 @@ use crate::sys::tray::Tray;
 use crate::sys::weather::{self, Forecast};
 use crate::sys::winkey::{self, PHANTOM, WinKey};
 use crate::sys::{
-    about, agenda, clipboard, commands, config_dir, heat, helper, look, menus, net, pads, pictures, prism, stats, suite, taskbar,
+    about, agenda, caption, clipboard, commands, config_dir, heat, helper, look, menus, net, pads, pictures, prism, stats, suite, taskbar,
     thermometer, wallpaper,
 };
 use crate::ui::{Id, Input, Node, Role, Ui};
@@ -277,6 +277,8 @@ pub struct App {
     seen: Vec<bool>,
     /// When a notification icon was last clicked.
     tray_click: Option<Instant>,
+    /// When we last asked for the title bar of a window, and how many times in a row it did not last.
+    captions: HashMap<isize, (Instant, u8)>,
     save_at: Option<Instant>,
     trim_at: Option<Instant>,
     quit: bool,
@@ -307,7 +309,7 @@ fn hook(event: std::ops::RangeInclusive<u32>, pid: u32, thread: u32) -> HWINEVEN
 fn fills(h: HWND, screen: &RECT) -> bool {
     unsafe {
         // A maximised window covers everything too when nothing is reserved, but keeps its title bar.
-        let framed = GetWindowLongPtrW(h, GWL_STYLE) as u32 & WS_CAPTION.0 == WS_CAPTION.0;
+        let framed = GetWindowLongPtrW(h, GWL_STYLE) as u32 & WS_CAPTION.0 == WS_CAPTION.0 || caption::gone(h);
         // The frame may still be on its way when a window without one already has its new size.
         let mut r = RECT::default();
         let _ = GetWindowRect(h, &mut r);
@@ -335,6 +337,14 @@ fn see_through(h: HWND) -> bool {
 /// The wallpaper itself, or the icons on it.
 fn is_desktop(h: HWND) -> bool {
     matches!(class_of(h).as_str(), "Progman" | "WorkerW")
+}
+
+/// The Start menu of Windows. It belongs to a process that shows nothing else.
+fn is_start(h: HWND) -> bool {
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
+    let own = || apps::exe_of(pid).is_some_and(|p| p.file_name().is_some_and(|n| n.eq_ignore_ascii_case("StartMenuExperienceHost.exe")));
+    class_of(h) == "Windows.UI.Core.CoreWindow" && own()
 }
 
 fn class_of(h: HWND) -> String {
@@ -461,6 +471,7 @@ impl App {
             hidden: false,
             seen: Vec::new(),
             tray_click: None,
+            captions: HashMap::new(),
             save_at: None,
             trim_at: Some(now + Duration::from_secs(3)),
             quit: false,
@@ -1009,6 +1020,7 @@ impl App {
         }
         // The other windows of ours look the same.
         suite::reload();
+        self.refresh_at = Some(Instant::now());
         self.model.dark = self.theme.dark;
         self.read_calendar();
         if self.widget(Widget::System) {
@@ -1660,9 +1672,11 @@ impl App {
         };
         let input = look::input_language(self.front);
         let menus = if self.cfg.bar.app_menus && front.is_some() { menus::titles(self.front) } else { Vec::new() };
+        self.merge_titles();
         let on_top = front.is_some() && commands::is_on_top(self.front);
-        if self.model.bar.on_top != on_top {
-            self.model.bar.on_top = on_top;
+        let merged = front.is_some() && caption::gone(HWND(self.front as _));
+        if (self.model.bar.on_top, self.model.bar.merged) != (on_top, merged) {
+            (self.model.bar.on_top, self.model.bar.merged) = (on_top, merged);
             self.redraw_bar();
         }
         let b = &mut self.model.bar;
@@ -1673,6 +1687,42 @@ impl App {
         self.make_way(HWND(fg as _), ours);
         self.watch_titles();
         self.covered();
+    }
+
+    /// Takes the title bars that our bar replaces, and gives back those it no longer does.
+    fn merge_titles(&mut self) {
+        let b = &self.cfg.bar;
+        let shown = b.merge_titles && [&b.left, &b.center, &b.right].iter().any(|l| l.contains(&Module::App));
+        if !shown && self.captions.is_empty() {
+            return;
+        }
+        let mut jobs = Vec::new();
+        for w in &self.wins {
+            let h = HWND(w.hwnd as _);
+            let under = shown && self.screens[home(&self.screens, &visible_rect(h))].bar_strip.is_some();
+            match caption::due(h, under) {
+                Some(true) => {
+                    // Some put it back at once, or do not let us: they may keep it.
+                    let (at, n) = self.captions.entry(w.hwnd).or_insert((Instant::now(), 0));
+                    if at.elapsed() > Duration::from_secs(3) {
+                        *n = 0;
+                    }
+                    if *n < 3 {
+                        (*at, *n) = (Instant::now(), *n + 1);
+                        jobs.push((w.hwnd, true));
+                    }
+                }
+                Some(false) => jobs.push((w.hwnd, false)),
+                // Taken before we started, perhaps.
+                None if caption::gone(h) => drop(self.captions.entry(w.hwnd).or_insert((Instant::now(), 0))),
+                None => {}
+            }
+        }
+        if !jobs.is_empty() {
+            caption::settle(jobs);
+            self.refresh_at = Some(Instant::now() + Duration::from_millis(150));
+        }
+        self.captions.retain(|h, _| self.wins.iter().any(|w| w.hwnd == *h) && (shown || caption::gone(HWND(*h as _))));
     }
 
     /// Not while a game or a film fills the screen in use: it would be asked about every movement for nothing.

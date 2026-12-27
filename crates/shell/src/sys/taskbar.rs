@@ -129,6 +129,7 @@ pub fn start_guard(state: u32) {
 /// Body of the guard process.
 pub fn guard(pid: u32, state: u32) {
     wait_for(pid);
+    super::caption::give_back();
     show(state);
     super::desktop::show_explorers();
     super::displays::give_back();

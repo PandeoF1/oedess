@@ -8,7 +8,7 @@ use crate::gfx::GlassSpec;
 use crate::gfx::atlas::{TextStyle, Weight};
 use crate::gfx::draw::{Align, IconDraw};
 use crate::gfx::glyphs::Glyph;
-use crate::model::{Action, Charge, Link, MenuKind, Model, PanelKind, Playing, TrayIcon};
+use crate::model::{Action, Charge, Link, MenuKind, Model, PanelKind, Playing, TrayIcon, WindowOp};
 use crate::ui::{BODY, BODY_MEDIUM, Id, Node, Role, STRONG, Touch, Ui, id};
 
 const PAD: f32 = 8.0;
@@ -44,7 +44,16 @@ enum What {
     Module(Module),
     Menu(MenuKind, String),
     App(TrayIcon),
+    /// A button of the window in front.
+    Window(WindowOp, Glyph, S),
 }
+
+/// Those that a title bar has, in the same order.
+const BUTTONS: [What; 3] = [
+    What::Window(WindowOp::Minimize, Glyph::Minus, S::Minimize),
+    What::Window(WindowOp::Maximize, Glyph::Squares, S::Maximize),
+    What::Window(WindowOp::Close, Glyph::Close, S::Close),
+];
 
 /// Width of the notification icon of an application.
 const APP: f32 = 26.0;
@@ -158,7 +167,13 @@ impl BarView<'_> {
         let one = |width: f32| vec![Piece { what: What::Module(k), width: width + 2.0 * PAD }];
         match k {
             Module::Logo => one(18.0),
-            Module::App => one(ui.d.measure(&m.bar.app, STRONG, 220.0).ceil() + if m.bar.on_top { 19.0 } else { 0.0 }),
+            Module::App => {
+                let mut all = one(ui.d.measure(&m.bar.app, STRONG, 220.0).ceil() + if m.bar.on_top { 19.0 } else { 0.0 });
+                if m.bar.merged {
+                    all.extend(BUTTONS.map(|what| Piece { what, width: 30.0 }));
+                }
+                all
+            }
             Module::Menus if !m.bar.has_window => vec![],
             Module::Menus => {
                 let own = m.bar.menus.iter().enumerate().filter(|(_, t)| !t.is_empty()).map(|(i, t)| (MenuKind::App(i), t.clone()));
@@ -206,6 +221,7 @@ impl BarView<'_> {
         let (key, label, action) = match &what {
             What::App(t) => return app(ui, t, r, ink),
             What::Menu(k, s) => (id(("menu", k)), s.clone(), Action::Menu(*k)),
+            What::Window(op, _, s) => (id(("window", *s as usize)), s.get(ui.lang).to_owned(), Action::Window(*op)),
             &What::Module(k) => (module_id(k), describe(ui, k, m), act(k)),
         };
         let island_here = matches!(what, What::Module(Module::Media)) && self.center.contains(&Module::Media);
@@ -242,6 +258,10 @@ impl BarView<'_> {
         let square = Rect::new(inner.x, r.y + (r.h - GLYPH) * 0.5, GLYPH, GLYPH);
         match what {
             What::App(_) => {}
+            What::Window(_, g, _) => {
+                let (cx, cy) = r.center();
+                ui.d.glyph(g, Rect::new(cx - 7.0, cy - 7.0, 14.0, 14.0), ink);
+            }
             What::Menu(_, s) => {
                 ui.d.text(&s, BODY, inner, Align::Left, ink);
             }

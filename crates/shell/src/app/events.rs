@@ -787,6 +787,12 @@ impl App {
                         }
                         return Ok(());
                     }
+                    // Windows hides the keys from us while a program that runs as an administrator is in front, such as the Task
+                    // Manager: its own menu answers. Ours takes its place, and it goes as it loses the keyboard.
+                    EVENT_OBJECT_UNCLOAKED if self.cfg.launcher.windows_key && is_start(HWND(lp as _)) => {
+                        winkey::tap();
+                        return Ok(());
+                    }
                     EVENT_SYSTEM_FOREGROUND => {
                         if let Some(t) = &self.tray {
                             t.raise();
@@ -940,6 +946,8 @@ impl App {
         }
         self.tray = None;
         self.helper = None;
+        // While our strip is still there: without it, they would cover the monitor.
+        caption::give_back();
         if self.icons_hidden {
             desktop::show_explorers();
         }

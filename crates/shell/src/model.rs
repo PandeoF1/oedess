@@ -368,6 +368,8 @@ pub struct Bar {
     pub app: String,
     /// The window in front stays above the others.
     pub on_top: bool,
+    /// It has lent us its title bar: its buttons are ours to show.
+    pub merged: bool,
     pub has_window: bool,
     /// Titles of the application's own menus; empty when it has none that can be read.
     pub menus: Vec<String>,

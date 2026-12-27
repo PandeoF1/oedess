@@ -320,6 +320,7 @@ strings! {
     IconSize: "Icon size", "Taille des icônes";
     Magnification: "Magnification", "Agrandissement";
     ZoomOnHover: "Enlarge icons under the pointer", "Agrandir les icônes au survol";
+    MergeTitles: "Merge title bars of maximized windows", "Fondre le titre des fenêtres agrandies";
     BarSolid: "Solid above maximized windows", "Pleine au-dessus d’une fenêtre agrandie";
     Icons: "Icons", "Icônes";
     IconTile: "Tiles", "Tuiles";

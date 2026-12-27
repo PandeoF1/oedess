@@ -5,6 +5,7 @@ pub mod agenda;
 pub mod apps;
 pub mod audio;
 pub mod brightness;
+pub mod caption;
 pub mod clipboard;
 pub mod commands;
 pub mod desktop;
