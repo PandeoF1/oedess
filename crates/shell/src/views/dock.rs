@@ -218,10 +218,11 @@ impl DockView {
     /// What the window keeps for itself; clicks beyond go to whatever is behind.
     pub fn catch_area(&self, surface: (f32, f32), v: Visibility, moving: bool) -> Rect {
         let f = self.frame(surface);
-        let (from, to, _) = self.span;
+        let (from, to, top) = self.span;
         let hot = self.hot_area(surface, false);
         if self.shown.target == 0.0 {
-            f.rect(from, to - from, 0.0, 2.0)
+            // What is left of it on its way out, then the edge that calls it back.
+            f.rect(from, to - from, 0.0, (top + 10.0).max(2.0))
         } else if self.hovering() || moving || self.drag.is_some() {
             f.rect(from - 60.0, to - from + 120.0, 0.0, 4096.0)
         } else if v == Visibility::Always {

@@ -132,7 +132,17 @@ impl App {
             }
             s.hide_at = None;
         }
-        if let Some(Screen { dock: Some(s), dock_view: v, .. }) = self.dock_of(h) {
+        // Between two monitors the pointer crosses the edge all the time: only staying there calls the dock.
+        let through = self.screens.iter().position(|s| s.dock.as_ref().is_some_and(|d| d.hwnd.0 as isize == h)).is_some_and(|i| {
+            let all: Vec<RECT> = self.screens.iter().map(|s| s.at.rect).collect();
+            let pos = self.screens[i].dock.as_ref().map_or((0, 0), |d| d.pos);
+            leads_on(&all, i, self.theme.dock_edge, (pos.0 + x, pos.1 + y))
+        });
+        if let Some(Screen { dock: Some(s), dock_view: v, call_at, .. }) = self.dock_of(h) {
+            if through && v.shown.target == 0.0 {
+                call_at.get_or_insert(Instant::now() + Duration::from_millis(150));
+                return Ok(());
+            }
             v.shown.target = 1.0;
             if let Some((from, id)) = gesture {
                 let x = v.along(s.size(), at);

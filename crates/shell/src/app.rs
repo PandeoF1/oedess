@@ -31,7 +31,7 @@ use crate::gfx::icons::IconId;
 use crate::live::Live;
 use crate::model::*;
 use crate::paint::Painter;
-use crate::screen::{Place, Screen, contains, overlap, places};
+use crate::screen::{Place, Screen, contains, leads_on, overlap, places};
 use crate::sys::apps::{self, Pin, Win, Windows};
 use crate::sys::audio::Audio;
 use crate::sys::helper::{Answer, Ask, Helper, Topic};
@@ -435,7 +435,7 @@ impl App {
         let next =
             [Some(self.clock_at), sampling, self.refresh_at, self.tray_at, self.shot_until, self.save_at, self.trim_at, self.strips_at]
                 .into_iter()
-                .chain(self.screens.iter().flat_map(|s| [s.hide_at, s.live_idle]))
+                .chain(self.screens.iter().flat_map(|s| [s.hide_at, s.call_at, s.live_idle]))
                 .flatten()
                 .min();
         let ms = next.map_or(INFINITE, |t| (t.saturating_duration_since(now).as_millis() as u32).saturating_add(1));
@@ -510,6 +510,13 @@ impl App {
         if due(self.save_at) {
             self.save_at = None;
             let _ = std::fs::write(config_dir().join("config.toml"), &self.cfg_src);
+        }
+        for s in self.screens.iter_mut().filter(|s| due(s.call_at)) {
+            s.call_at = None;
+            if s.dock.as_ref().is_some_and(|d| d.input.pointer.is_some()) {
+                s.dock_view.shown.target = 1.0;
+                s.redraw_dock();
+            }
         }
         let open = self.popup.as_ref().map(|p| (p.screen, matches!(p.source, Action::DockMenu(_) | Action::Panel(PanelKind::Launcher))));
         for (i, s) in self.screens.iter_mut().enumerate().filter(|(_, s)| due(s.hide_at)) {
@@ -1152,7 +1159,9 @@ impl App {
     /// The dock, or the bar, has just lost the pointer, the keyboard or its menu.
     fn leave(&mut self, i: usize) {
         let v = self.cfg.dock.visibility;
-        if let Some(s) = self.screens.get_mut(i).filter(|s| s.called || s.hides(v)) {
+        let Some(s) = self.screens.get_mut(i) else { return };
+        s.call_at = None;
+        if s.called || s.hides(v) {
             s.hide_at = Some(Instant::now() + Duration::from_millis(400));
         }
     }

@@ -65,6 +65,17 @@ fn pretend(list: &str) -> Option<Vec<Place>> {
     list.split(';').enumerate().map(one).collect()
 }
 
+/// Whether the pointer can leave monitor `i` through `edge` at (`x`, `y`), a point of the desktop, and reach another one.
+pub fn leads_on(monitors: &[RECT], i: usize, edge: Edge, (x, y): (i32, i32)) -> bool {
+    let r = monitors[i];
+    let (x, y) = match edge {
+        Edge::Bottom => (x, r.bottom),
+        Edge::Left => (r.left - 1, y),
+        Edge::Right => (r.right, y),
+    };
+    monitors.iter().any(|m| (m.left..m.right).contains(&x) && (m.top..m.bottom).contains(&y))
+}
+
 pub fn overlap(a: &RECT, b: &RECT) -> bool {
     a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
 }
@@ -108,6 +119,8 @@ pub struct Screen {
     /// Shown over a full-screen application, because the user asked.
     pub called: bool,
     pub hide_at: Option<Instant>,
+    /// The pointer is on the edge that brings the dock, and may only be on its way to the next monitor.
+    pub call_at: Option<Instant>,
 }
 
 impl Screen {
@@ -134,6 +147,7 @@ impl Screen {
             crowded: false,
             called: false,
             hide_at: None,
+            call_at: None,
         }
     }
 
@@ -304,6 +318,19 @@ mod tests {
         let p = pretend("0,0,1920,1080,1;-1280,0,0,1024,1.5").unwrap();
         assert_eq!((p.len(), p[0].primary, p[1].primary, p[1].rect.left, p[1].scale), (2, true, false, -1280, 1.5));
         assert!(pretend("0,0,1920").is_none());
+    }
+
+    #[test]
+    fn some_edges_lead_to_another_monitor() {
+        let m = |left, top, right, bottom| RECT { left, top, right, bottom };
+        let all = [m(0, 0, 3440, 1440), m(3440, 0, 6000, 1440), m(-1920, 512, 0, 1592)];
+        assert!(leads_on(&all, 0, Edge::Left, (0, 700)));
+        // The monitor on the left starts lower.
+        assert!(!leads_on(&all, 0, Edge::Left, (0, 300)));
+        assert!(leads_on(&all, 1, Edge::Left, (3440, 300)));
+        assert!(!leads_on(&all, 1, Edge::Right, (5999, 300)));
+        assert!(!leads_on(&all, 2, Edge::Left, (-1920, 900)));
+        assert!(!leads_on(&all, 0, Edge::Bottom, (100, 1439)));
     }
 
     #[test]
