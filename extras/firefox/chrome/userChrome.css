@@ -62,6 +62,11 @@
     box-shadow: var(--glass-rim) !important;
   }
 
+  /* With the tabs on the side it comes first, and the top of the window would cut its corners. */
+  :root:not([lwtheme], [inFullscreen]) #navigator-toolbox[tabs-hidden] > #nav-bar {
+    margin-block-start: var(--glass-gap) !important;
+  }
+
   :root:not([lwtheme]) #PersonalToolbar {
     margin: 0 var(--glass-gap) 4px !important;
   }

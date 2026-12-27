@@ -10,12 +10,13 @@ Le verre revient tout de suite après une capture.
 
 ### Mieux
 
-- Le verre reflète la souris, déformée et colorée par son bord comme le reste, au-dessus du fond d'écran aussi.
+- Le centre de contrôle reflète la souris, déformée et colorée par le bord de son verre. Dans les réglages, Verre : partout, ou pas du tout.
 
 ### Corrigé
 
 - Le lanceur et les panneaux étaient gris quand on les ouvrait dans les quatre secondes après une capture d'écran.
 - Avec le thème de verre, Firefox reste transparent derrière les autres fenêtres. Windows le remplaçait par un gris uni.
+- Dans Firefox avec les onglets verticaux, le haut de la fenêtre ne coupe plus les coins de la barre d'adresse.
 
 ## 0.3.3 - 2026-12-27
 

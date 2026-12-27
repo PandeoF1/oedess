@@ -10,12 +10,13 @@ Glass that comes back at once after a screenshot.
 
 ### Better
 
-- The glass reflects the pointer, bent and coloured by its edge like the rest, over the wallpaper as well.
+- The control centre reflects the mouse, bent and coloured by the edge of its glass. In the settings, Glass: everywhere, or not at all.
 
 ### Fixed
 
 - The launcher and the panels were grey when opened within four seconds of a screenshot.
 - With the glass theme on, Firefox stays clear behind other windows. Windows used to turn it into a plain grey.
+- In Firefox with vertical tabs, the top of the window no longer cuts the corners of the address bar.
 
 ## 0.3.3 - 2026-12-27
 

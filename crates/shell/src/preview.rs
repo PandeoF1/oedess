@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 use oedess_core::calendar::Date;
 use oedess_core::color::Color;
-use oedess_core::config::{Appearance, City, Config, Edge, GlassMode, IconLook, Island, Spot, Style, Wide, Widget};
+use oedess_core::config::{Appearance, City, Config, Edge, GlassMode, IconLook, Island, Mirror, Spot, Style, Wide, Widget};
 use oedess_core::geom::Rect;
 use oedess_core::listing::Item;
 use oedess_core::smbios::MemoryModule;
@@ -119,6 +119,7 @@ fn parse(args: &[String]) -> std::result::Result<Args, String> {
             "--blur" => a.config.glass.all.blur = Some(number()?),
             "--tint" => a.config.glass.all.tint = Some(number()?),
             "--dispersion" => a.config.glass.all.dispersion = Some(number()?),
+            "--mirror" => a.config.glass.mirror = *Mirror::ALL.iter().find(|s| s.key() == v).ok_or("off, control or all")?,
             "--topped" => a.topped = v == "on",
             "--swapped" => a.swapped = Some(number()? as u64),
             "--island" => a.config.bar.island = *Island::ALL.iter().find(|s| s.key() == v).ok_or("black, glass or cover")?,

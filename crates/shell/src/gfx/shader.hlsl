@@ -8,7 +8,7 @@ cbuffer Frame : register(b0)
 {
     float4 g_view;      // xy: 2 / size of the target, z: seconds, w: device pixels per DIP
     float4 g_backdrop;  // uv = pixel * zw + xy
-    float4 g_lamp;      // the pointer: xy = pixel, z = strength
+    float4 g_lamp;      // the pointer: xy = pixel, z = strength, w = whether the glass reflects it
     float4 g_accent;
 };
 
@@ -383,7 +383,7 @@ float4 ps_glass(Varying i) : SV_Target
             c = lerp(c, soft, far);
         }
         // The pointer is above the glass, and no picture of what is behind has it. It is reflected as if they did.
-        [branch] if (g_lamp.z > 0 && length(i.px + pull - g_lamp.xy) < 60 * g_view.w)
+        [branch] if (g_lamp.z * g_lamp.w > 0 && length(i.px + pull - g_lamp.xy) < 60 * g_view.w)
         {
             float blur = radius * 0.45;
             float2 r = pointer(i.px + pull * spread.r, blur), g = pointer(i.px + pull, blur), b = pointer(i.px + pull * spread.b, blur);

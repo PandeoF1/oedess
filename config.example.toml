@@ -18,6 +18,7 @@ font = "Segoe UI Variable Text"
 # solid:  no transparency.
 mode = "live"
 screenshots = true          # step into the picture when a screenshot is taken (Print Screen, Win+Shift+S)
+mirror = "control"          # the glass that reflects the mouse: off | control (the control centre) | all
 # refraction = 0.60         # 0..1: past 0.5, all of the glass is a lens
 # blur = 0.20               # 0..1: 0 is clear, 0.5 a mist, 1 a fog
 # tint = 0.08               # 0..1

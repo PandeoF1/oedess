@@ -315,6 +315,9 @@ strings! {
     OpenLog: "Log", "Journal";
     Switcher: "Open windows", "Fenêtres ouvertes";
     TitleMenu: "Our menu when right-clicking a title bar", "Notre menu au clic droit en haut d’une fenêtre";
+    PointerMirror: "Mouse glint", "Reflet souris";
+    PointerMirrorHint: "The glass shows the mouse too, bent and coloured by its edge.",
+        "Le verre montre aussi la souris, déformée et colorée par son bord.";
     OwnSwitcher: "Alt+Tab made of glass", "Alt+Tab en verre";
     SwitcherScreen: "Alt+Tab shows on", "Alt+Tab s’affiche sur";
     PlacePrimary: "Main display", "Écran principal";
