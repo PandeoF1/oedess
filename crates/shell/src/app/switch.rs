@@ -4,7 +4,7 @@ use windows::Win32::Graphics::Dwm::*;
 
 use super::*;
 use crate::sys::winkey::Turn;
-use crate::views::switcher::{Card, Switcher};
+use crate::views::switcher::{self, Card, Switcher};
 
 /// Somebody who only wants the previous window lets go before this, and sees nothing pass.
 const PATIENCE: Duration = Duration::from_millis(70);
@@ -121,6 +121,16 @@ impl App {
         Ok(())
     }
 
+    /// A window has come to the front. A dialog counts for the window it belongs to.
+    pub(super) fn used(&mut self, h: isize) {
+        let owner = unsafe { GetAncestor(HWND(h as _), GA_ROOTOWNER) }.0 as isize;
+        for h in [owner, h].into_iter().filter(|h| *h != 0) {
+            self.recent.retain(|r| *r != h);
+            self.recent.insert(0, h);
+        }
+        self.recent.truncate(128);
+    }
+
     fn begin_switch(&mut self) {
         self.close_popup(false);
         self.wins = self.windows.list();
@@ -136,9 +146,12 @@ impl App {
                 Card { hwnd: w.hwnd, title: apps::title(w.hwnd), icon, shape, minimized, leaving: false, cell: Rect::default() }
             })
             .collect();
-        // They come in the order they were last used, those that were put away after the others.
-        cards.sort_by_key(|c| c.minimized);
         let front = unsafe { GetForegroundWindow() }.0 as isize;
+        // News of it may still be on its way.
+        if cards.iter().any(|c| c.hwnd == front) {
+            self.used(front);
+        }
+        switcher::by_use(&mut cards, &self.recent);
         let at = if cards.first().is_some_and(|c| c.hwnd == front) && cards.len() > 1 { 1 } else { 0 };
         let now = Instant::now();
         self.switching =

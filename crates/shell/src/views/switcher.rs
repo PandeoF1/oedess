@@ -37,6 +37,12 @@ impl Card {
     }
 }
 
+/// The last one used comes first, minimised or not. Those that nobody has used since we started follow as Windows lists them, from
+/// the top of the pile, those that were put away at the end.
+pub fn by_use(cards: &mut [Card], recent: &[isize]) {
+    cards.sort_by_key(|c| (recent.iter().position(|h| *h == c.hwnd).unwrap_or(usize::MAX), c.minimized));
+}
+
 #[derive(Default)]
 pub struct Switcher {
     pub cards: Vec<Card>,
@@ -181,6 +187,14 @@ mod tests {
                 assert!(s.cards[i + 1..].iter().all(apart));
             }
         }
+    }
+
+    #[test]
+    fn the_last_one_used_comes_first() {
+        let mut s = of(5);
+        (s.cards[0].minimized, s.cards[4].minimized) = (true, true);
+        by_use(&mut s.cards, &[4, 77, 2]);
+        assert_eq!(s.cards.iter().map(|c| c.hwnd).collect::<Vec<_>>(), [4, 2, 1, 3, 0]);
     }
 
     #[test]

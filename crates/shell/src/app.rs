@@ -284,6 +284,8 @@ pub struct App {
     seen: Vec<bool>,
     /// When a notification icon was last clicked.
     tray_click: Option<Instant>,
+    /// Windows that have come to the front, the last one first.
+    recent: Vec<isize>,
     /// When we last asked for the title bar of a window, and how many times in a row it did not last.
     captions: HashMap<isize, (Instant, u8)>,
     save_at: Option<Instant>,
@@ -479,6 +481,7 @@ impl App {
             seen: Vec::new(),
             tray_click: None,
             captions: HashMap::new(),
+            recent: Vec::new(),
             save_at: None,
             trim_at: Some(now + Duration::from_secs(3)),
             quit: false,

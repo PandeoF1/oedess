@@ -882,6 +882,7 @@ impl App {
                         return Ok(());
                     }
                     EVENT_SYSTEM_FOREGROUND => {
+                        self.used(lp);
                         if let Some(t) = &self.tray {
                             t.raise();
                         }
