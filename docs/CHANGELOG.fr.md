@@ -4,6 +4,19 @@ Ce qui change pour ceux qui utilisent oedess, version par version. [In English](
 
 Les dates sont celles du travail. Ce qui peut être téléchargé se trouve sur la [page des versions](https://github.com/PandeoF1/oedess/releases).
 
+## 0.3.0 - 2026-12-27
+
+Des panneaux plus légers, et la musique dans ses propres couleurs.
+
+### Nouveau
+
+- **Centre de contrôle** en morceaux de verre séparés, avec la musique en cours dans un coin.
+- **Mémoire** sur le bureau, en liquide qui monte quand elle se remplit. À choisir dans Réglages, Bureau.
+
+### Mieux
+
+- La musique en cours s'écrit sur sa pochette, floutée : dans le centre de contrôle, dans son panneau et sur le bureau.
+
 ## 0.2.0 - 2026-12-27
 
 Un bureau à soi, des fenêtres en verre, et un verre qui déforme vraiment ce qui se trouve derrière.

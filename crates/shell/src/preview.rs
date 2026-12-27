@@ -588,6 +588,27 @@ fn say(en: &'static str, lang: Lang) -> &'static str {
     }
 }
 
+/// The cover of a record that does not exist: a moon over the sea, or lights in the north.
+fn cover(which: usize) -> Vec<u8> {
+    let mut px = Vec::with_capacity(SIDE * SIDE * 4);
+    for i in 0..SIDE * SIDE {
+        let (x, y) = ((i % SIDE) as f32 / SIDE as f32, (i / SIDE) as f32 / SIDE as f32);
+        let c = if which == 0 {
+            let sky = Color::hex(0x2b2a6e).mix(Color::hex(0xf08a5d), (y / 0.62).powi(2).min(1.0));
+            let moon = ((0.17 - ((x - 0.62).powi(2) + (y - 0.36).powi(2)).sqrt()) * 60.0).clamp(0.0, 1.0);
+            let waves = (y * 130.0 + (x * 9.0).sin() * 2.0).sin() * 0.5 + 0.5;
+            let path = (1.0 - ((x - 0.62) / (0.05 + (y - 0.62) * 0.5)).abs()).clamp(0.0, 1.0) * waves;
+            let sea = Color::hex(0x7a3b69).mix(Color::hex(0x14163c), (y - 0.62) / 0.38).mix(Color::hex(0xffd9a0), path * 0.8);
+            if y > 0.62 { sea } else { sky.mix(Color::hex(0xfff0cf), moon) }
+        } else {
+            let veil = (1.0 - ((y - 0.42 - 0.12 * (x * 7.0).sin()) / 0.30).abs()).clamp(0.0, 1.0);
+            Color::hex(0x071326).mix(Color::hex(0x2fe0a0).mix(Color::hex(0x7a5cff), x), veil * veil)
+        };
+        px.extend([c.b, c.g, c.r, 1.0].map(|v| (v.clamp(0.0, 1.0) * 255.0) as u8));
+    }
+    px
+}
+
 fn demo(p: &mut Painter, lang: Lang) -> Result<Model> {
     let say = |en| say(en, lang);
     // name, glyph, tile colours (None: a free-standing shape), glyph colour, pinned, running
@@ -637,6 +658,7 @@ fn demo(p: &mut Painter, lang: Lang) -> Result<Model> {
         let icon = p.icons.insert(&p.gfx, &image::read_back(&p.gfx, &tex.tex)?.px)?;
         dock.push(DockItem { key: name.into(), name: name.into(), icon: Some(icon), kind: ItemKind::App, pinned, running, active: i == 2 });
     }
+    let covers = [0, 1].map(|i| p.icons.insert(&p.gfx, &cover(i)).ok());
     let icon = |i: usize| dock[i].icon;
     let process = |i: usize, name: &'static str, cpu: f32, mb: u64| Process {
         name: say(name).into(),
@@ -853,7 +875,7 @@ fn demo(p: &mut Painter, lang: Lang) -> Result<Model> {
                 position: 127.0,
                 length: 302.0,
             },
-            cover: None,
+            cover: covers[0],
             tone: Some(Color::hex(0xb4532a)),
             since: std::time::Instant::now(),
             volume: Some(0.7),
@@ -867,7 +889,7 @@ fn demo(p: &mut Painter, lang: Lang) -> Result<Model> {
                 position: 12.0,
                 length: 240.0,
             },
-            cover: None,
+            cover: covers[1],
             tone: None,
             since: std::time::Instant::now(),
             volume: None,

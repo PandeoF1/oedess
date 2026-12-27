@@ -112,6 +112,32 @@ float noise(float2 p) { return frac(52.9829189 * frac(dot(floor(p), float2(0.067
 
 float4 premul(float4 c, float k) { return float4(c.rgb, 1) * (c.a * k); }
 
+// The picture of a track, large and out of focus, as something to write on. p.z: above 0 under white text, below under black.
+float3 ground(Varying i)
+{
+    const int TAPS = 24;
+    // It covers all of the rectangle, whatever its shape.
+    float2 t = 0.5 + ((i.px - i.rect.xy) / i.rect.zw - 0.5) * i.rect.zw / max(i.rect.z, i.rect.w) * 0.86;
+    float4 sum = 0;
+    [unroll] for (int k = 0; k < TAPS; k++)
+    {
+        float r = sqrt((k + 0.5) / TAPS);
+        float2 at;
+        sincos(k * 2.399963, at.y, at.x);
+        float2 uv = clamp(t + at * r * 0.22, 0.06, 0.94);
+        sum += exp(-1.2 * r * r) * t_icons.SampleLevel(s_linear, float3(i.aux.xy + uv * i.aux.zw, i.q.x), 3);
+    }
+    float3 c = sum.rgb / max(sum.a, 0.001);
+    c = saturate(lerp(luma(c), c, 1.35));
+    // As for glass, colours keep their hue: only the brightness gives way, until the text can be read.
+    const float most = 0.44;
+    float v = saturate((i.px.y - i.rect.y) / i.rect.w);
+    float x = i.p.z > 0 ? luma(c) : 1 - luma(c);
+    float dim = most * (1 - exp(-x / most)) / max(x, 0.001) * lerp(1, 0.84, v);
+    c = i.p.z > 0 ? c * dim : 1 - (1 - c) * dim;
+    return saturate(c + (noise(i.px) - 0.5) / 255);
+}
+
 float4 ps_ui(Varying i) : SV_Target
 {
     float2 n;
@@ -134,6 +160,8 @@ float4 ps_ui(Varying i) : SV_Target
     float cover = saturate(0.5 - d);
     if (kind == KIND_STROKE)
         return premul(i.c0, saturate(cover - saturate(0.5 - d - i.p.y)));
+    if (kind == KIND_ICON && i.p.z != 0)
+        return premul(float4(ground(i), 1), cover * i.c0.a);
     if (kind == KIND_ICON)
     {
         // p: radius (0 = keep the icon's own outline), glyph amount (negative: repaint the greys); q: slice, 1 / slice scale; c1: colour of the icon's own tile
@@ -158,7 +186,14 @@ float4 ps_ui(Varying i) : SV_Target
         }
         return c * (i.c0.a * (i.p.x > 0 ? cover : 1));
     }
-    float v = saturate((i.px.y - i.rect.y) / i.rect.w);
+    float top = i.rect.y;
+    if (i.p.y > 0)
+    {
+        // A liquid. p: how far below the edge its surface is, how high it swells, and where the wave is.
+        top += i.p.y + i.p.z * sin(6.2832 * ((i.px.x - i.rect.x) / i.rect.z * 1.15 + i.p.w));
+        cover *= saturate(i.px.y - top + 0.5);
+    }
+    float v = saturate((i.px.y - top) / max(i.rect.y + i.rect.w - top, 1));
     return premul(lerp(i.c0, i.c1, v), cover);
 }
 

@@ -82,7 +82,15 @@ pub fn size(kind: PanelKind, m: &Model) -> (f32, f32) {
 
 pub fn draw(ui: &mut Ui, reveal: &mut Reveal, size: (f32, f32), kind: PanelKind, m: &Model) {
     let pane = Rect::new(MARGIN, MARGIN, size.0 - 2.0 * MARGIN, size.1 - 2.0 * MARGIN);
+    if kind == PanelKind::Control {
+        // Many small panes rather than a large one.
+        let sweep = reveal.come(ui);
+        return control::draw(ui, pane, m, sweep);
+    }
     reveal.pane(ui, pane);
+    if let (PanelKind::Media, Some(p)) = (kind, &m.playing) {
+        player::ground(ui, pane, ui.t.panel_radius, p);
+    }
     let area = pane.inset(PAD);
     match kind {
         PanelKind::Cpu => cpu(ui, area, m),
@@ -93,7 +101,7 @@ pub fn draw(ui: &mut Ui, reveal: &mut Reveal, size: (f32, f32), kind: PanelKind,
         PanelKind::Media => player::draw(ui, area, m),
         PanelKind::Volume => volume(ui, area, m),
         PanelKind::Tray => tray(ui, area, m),
-        PanelKind::Control => control::draw(ui, area, m),
+        PanelKind::Control => {}
         PanelKind::Calendar => calendar::draw(ui, area, m),
         PanelKind::Network => network::draw(ui, area, m),
         PanelKind::Battery => network::battery(ui, area, m),

@@ -75,7 +75,7 @@ city = ""                   # asked to open-meteo.com; nothing leaves this compu
 
 [widgets]
 enabled = false             # cards on the desktop of the main screen, below every window
-# weather | world-clocks | music | calendar | sun | clock | network | system | disks | date | dial
+# weather | world-clocks | music | calendar | sun | clock | network | system | disks | date | dial | memory
 items = ["weather", "world-clocks", "music", "calendar", "sun", "clock", "network", "system"]
 # paris | london | new-york | montreal | los-angeles | mexico | sao-paulo | casablanca | cairo | istanbul | moscow | dubai
 # mumbai | bangkok | beijing | seoul | tokyo | sydney | auckland | reunion. Four of them fit.

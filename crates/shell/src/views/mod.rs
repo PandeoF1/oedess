@@ -67,8 +67,8 @@ impl Reveal {
         self.0.target == 0.0 && self.0.value < 0.02
     }
 
-    /// Draws the pane and leaves `ui` offset so that the content moves with it.
-    pub fn pane(&mut self, ui: &mut Ui, r: Rect) {
+    /// Leaves `ui` offset so that what follows comes in. Says how far it has come.
+    pub fn come(&mut self, ui: &mut Ui) -> f32 {
         if ui.still {
             self.0.jump(self.0.target);
         }
@@ -76,6 +76,12 @@ impl Reveal {
         let k = self.0.value;
         ui.d.opacity = (k * 1.4).clamp(0.0, 1.0);
         ui.d.offset = (0.0, (1.0 - k) * self.1);
+        k.clamp(0.0, 1.0)
+    }
+
+    /// Draws the pane, whose content moves with it.
+    pub fn pane(&mut self, ui: &mut Ui, r: Rect) {
+        let sweep = self.come(ui);
         let t = ui.t;
         // The curved edge of a large pane would leave nothing flat to read on in a small one.
         let bezel = t.panel.bezel.min(r.w.min(r.h) * 0.14);
@@ -84,7 +90,7 @@ impl Reveal {
             second: None,
             radius: t.panel_radius,
             reach: 0.0,
-            optics: oedess_core::style::Optics { sweep: k.clamp(0.0, 1.0), bezel, ..t.panel },
+            optics: oedess_core::style::Optics { sweep, bezel, ..t.panel },
             picture: ui.picture,
             calm: 1.0,
             shadow: t.shadow,

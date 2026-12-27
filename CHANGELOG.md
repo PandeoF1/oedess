@@ -4,6 +4,19 @@ What changed for the people who use oedess, version by version. [En français](d
 
 The dates are those of the work. What can be downloaded is on the [releases page](https://github.com/PandeoF1/oedess/releases).
 
+## 0.3.0 - 2026-12-27
+
+Lighter panels, and music in its own colours.
+
+### New
+
+- **Control centre** in separate pieces of glass, with what is playing in the corner.
+- **Memory** on the desktop, as a liquid that rises when it fills up. Choose it in Settings, Desktop.
+
+### Better
+
+- What is playing is written on its cover, out of focus: in the control centre, in its panel and on the desktop.
+
 ## 0.2.0 - 2026-12-27
 
 A desktop of its own, windows made of glass, and glass that bends what is really behind it.

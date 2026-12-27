@@ -83,6 +83,22 @@ pub fn cover(ui: &mut Ui, r: Rect, radius: f32, p: &Playing) {
     }
 }
 
+/// What is written about a track is written on its cover, out of focus; or on its colour at large.
+pub fn ground(ui: &mut Ui, r: Rect, radius: f32, p: &Playing) {
+    let t = ui.t;
+    if t.high_contrast {
+        return;
+    }
+    if let Some(id) = p.cover {
+        ui.d.ground(id, r, radius, t.dark);
+        // The edge still catches the light.
+        ui.d.stroke(r, radius, 1.0, Color::WHITE.alpha(if t.dark { 0.16 } else { 0.5 }));
+    } else if let Some(c) = p.tone {
+        let ground = Color::hex(if t.dark { 0x14161b } else { 0xffffff });
+        ui.d.gradient(r.inset(1.0), radius - 1.0, c.mix(ground, 0.30).alpha(0.62), c.mix(ground, 0.62).alpha(0.62));
+    }
+}
+
 const COVER: f32 = 72.0;
 
 /// `2:07`, `1:02:07`
@@ -164,10 +180,8 @@ fn volume(ui: &mut Ui, r: Rect, p: &Playing) {
 /// The same on the desktop, with a larger cover.
 pub fn card(ui: &mut Ui, r: Rect, radius: f32, m: &Model) {
     let t = ui.t;
-    if let Some(c) = m.playing.as_ref().and_then(|p| p.tone) {
-        // Dark or light enough for what is written on it.
-        let ground = Color::hex(if t.dark { 0x14161b } else { 0xffffff });
-        ui.d.gradient(r.inset(1.0), radius - 1.0, c.mix(ground, 0.30).alpha(0.62), c.mix(ground, 0.62).alpha(0.62));
+    if let Some(p) = &m.playing {
+        ground(ui, r, radius, p);
     }
     let a = r.inset(16.0);
     let cover = Rect::new(a.x, a.y, a.h, a.h);
@@ -245,7 +259,7 @@ fn progress(ui: &mut Ui, r: Rect, p: &Playing) {
 }
 
 /// A thin slider, without a knob.
-fn line(ui: &mut Ui, line: Rect, label: S, share: f32, on: OnSlide) {
+pub(super) fn line(ui: &mut Ui, line: Rect, label: S, share: f32, on: OnSlide) {
     let t = ui.t;
     let touch = ui.node(Node {
         id: id(("line", label)),

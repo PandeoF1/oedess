@@ -517,6 +517,7 @@ fn widgets(ui: &mut Ui, p: &mut Page, c: &Config, edit: Option<&(Written, Field)
         Widget::Network => S::WidgetNetwork,
         Widget::Disks => S::WidgetDisks,
         Widget::Date => S::WidgetDate,
+        Widget::Memory => S::Memory,
     };
     let l = ui.lang;
     let items = Widget::ALL.iter().map(|w| (name(*w).get(l), c.widgets.items.contains(w), Action::Widget(*w))).collect();

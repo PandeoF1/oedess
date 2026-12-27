@@ -1665,7 +1665,7 @@ impl App {
         self.redraw_bar();
         self.screens.iter_mut().for_each(Screen::redraw_widgets);
         // Players come and go: the list of the others with them.
-        if self.panel() == Some(PanelKind::Media) { self.fit_popup() } else { Ok(()) }
+        if matches!(self.panel(), Some(PanelKind::Media | PanelKind::Control)) { self.fit_popup() } else { Ok(()) }
     }
 
     /// Reads the list of windows again and derives the dock and the menu bar from it.
@@ -2165,7 +2165,7 @@ impl App {
         let shown = |m| [&self.cfg.bar.left, &self.cfg.bar.center, &self.cfg.bar.right].iter().any(|l| l.contains(&m));
         let detail = matches!(self.panel(), Some(PanelKind::Cpu | PanelKind::Memory | PanelKind::Gpu));
         let bar = shown(Module::Cpu) || shown(Module::Memory) || shown(Module::Gpu);
-        let card = self.widget(Widget::System) || self.widget(Widget::Network);
+        let card = [Widget::System, Widget::Network, Widget::Memory].iter().any(|w| self.widget(*w));
         detail
             || self.tasks.is_some()
             || self.screens.iter().any(|s| bar && s.bar.is_some() && !s.fullscreen || card && s.widgets.is_some() && !s.widgets_covered)
@@ -2217,7 +2217,7 @@ impl App {
         }
         self.redraw_bar();
         self.read_traffic();
-        if self.widget(Widget::System) || self.widget(Widget::Network) {
+        if [Widget::System, Widget::Network, Widget::Memory].iter().any(|w| self.widget(*w)) {
             self.screens.iter_mut().for_each(Screen::redraw_widgets);
         }
     }

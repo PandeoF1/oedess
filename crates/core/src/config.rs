@@ -72,7 +72,7 @@ choice!(
     /// In the order they fill the desktop.
     Widget {
         Weather = "weather", World = "world-clocks", Media = "music", Calendar = "calendar", Sun = "sun", Clock = "clock",
-        Network = "network", System = "system", Disks = "disks", Date = "date", Dial = "dial",
+        Network = "network", System = "system", Disks = "disks", Date = "date", Dial = "dial", Memory = "memory",
     }
 );
 choice!(
