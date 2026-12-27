@@ -71,6 +71,12 @@ pub fn percentage(tip: &str) -> Option<f32> {
     (n <= 100).then_some(n as f32 / 100.0)
 }
 
+/// Whether a program, by its name or by what it says, is about a mouse.
+pub fn is_mouse(program: &str, tip: &str) -> bool {
+    let about = format!("{program} {tip}").to_lowercase();
+    ["mouse", "souris", "g502", "g pro", "viper", "deathadder"].iter().any(|w| about.contains(w))
+}
+
 /// The colour of a picture at large. Vivid pixels count more than grey ones, or everything would come out brown.
 pub fn tone(bgra: &[u8]) -> Option<Color> {
     let mut sum = [0.0f32; 4];
@@ -386,6 +392,12 @@ mod tests {
         assert_eq!(percentage("G502 X LIGHTSPEED - 67% – 1 d 15 h left"), Some(0.67));
         assert_eq!(percentage("Casque : 5 %"), Some(0.05));
         assert_eq!((percentage("Steam"), percentage("% done"), percentage("é300%")), (None, None, None));
+    }
+
+    #[test]
+    fn a_mouse_is_told_by_its_name() {
+        assert!(is_mouse("openmouse-bridge", "") && is_mouse("lghub", "G502 X LIGHTSPEED - 66%"));
+        assert!(!is_mouse("steam", "Steam") && !is_mouse("headset", "Casque : 5 %"));
     }
 
     #[test]

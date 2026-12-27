@@ -118,11 +118,11 @@ impl Theme {
 
         // (bezel, refraction, dispersion, frost, tint of the dock and of what holds text, rim)
         let (bezel, refraction, dispersion, frost, tints, rim): (f32, f32, f32, f32, (f32, f32), f32) = match c.style {
-            Style::Onde => (28.0, 1.15, 0.26, 0.34, (0.08, 0.14), 1.0),
+            Style::Onde => (30.0, 1.2, 0.20, 0.20, (0.08, 0.14), 1.0),
             Style::Cupertino => (23.0, 1.0, 0.14, 0.42, (0.14, 0.20), 0.90),
             Style::Ilots => (9.0, 0.35, 0.0, 0.66, (0.50, 0.62), 0.30),
-            Style::Cristal => (30.0, 1.2, 0.30, 0.25, (0.03, 0.08), 1.1),
-            Style::Aurore => (30.0, 1.15, 0.34, 0.36, (0.06, 0.13), 1.1),
+            Style::Cristal => (32.0, 1.3, 0.22, 0.12, (0.03, 0.08), 1.1),
+            Style::Aurore => (32.0, 1.2, 0.26, 0.20, (0.06, 0.13), 1.1),
         };
         let light = match c.style {
             Style::Cristal => Light::Clear,
@@ -171,10 +171,11 @@ impl Theme {
         let g = &c.glass;
         let (panel, dock) = (optics(&g.panels, tints.1, 1.0), optics(&g.dock, tints.0, 1.0));
         let (bar, music) = (optics(&g.bar, tints.0 * 1.15, 0.6), optics(&g.music, tints.1, 1.0));
-        // A page of small text over another one: here it takes more of a fog.
-        let mut window = optics(&g.windows, tints.1, 1.0);
+        // Large panes have room for a thicker edge.
+        let mut window = optics(&g.windows, tints.1, 1.4);
+        // And hold more to read.
         if g.windows.blur.or(all.blur).is_none() {
-            window.frost = (window.frost + 0.18).max(0.46);
+            window.frost += 0.08;
         }
         // Cards lie flat on the wallpaper. A panel that floats bends what is behind; so many lenses side by side only make smears.
         let mut desktop = optics(&g.desktop, tints.1, 0.6);

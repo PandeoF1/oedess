@@ -359,7 +359,7 @@ strings! {
     MusicHint: "Without the bars, Œdess draws nothing while music plays.", "Sans les barres, Œdess ne redessine rien pendant la musique.";
     MusicAway: "This is for music in the middle of the bar. Drag it there.", "Ces réglages valent pour la musique au milieu de la barre. Glissez-la là.";
     MusicGlass: "Set its glass…", "Régler son verre…";
-    Everywhere: "Everywhere", "Partout";
+    Everywhere: "All", "Partout";
     Bar: "Bar", "Barre";
     Panels: "Panels", "Panneaux";
     Windows: "Windows", "Fenêtres";
@@ -374,8 +374,8 @@ strings! {
     Shine: "Shine", "Éclat";
     Vivid: "Colors behind", "Couleurs derrière";
     TintColor: "Tint color", "Couleur de la teinte";
-    FollowsHint: "What is not changed here follows Everywhere.", "Ce qui n’est pas changé ici suit Partout.";
-    WindowsHint: "Settings, tasks, terminals and folders. What is not changed here follows Everywhere.",
+    FollowsHint: "What is not changed here follows All.", "Ce qui n’est pas changé ici suit Partout.";
+    WindowsHint: "Settings, tasks, terminals and folders. What is not changed here follows All.",
         "Réglages, tâches, terminaux et dossiers. Ce qui n’est pas changé ici suit Partout.";
     BarGlassHint: "The bar is made of glass with the styles Islands and Aurora only.", "La barre n’est en verre qu’avec les styles Îlots et Aurore.";
     Roundness: "Round corners", "Arrondi des coins";

@@ -18,11 +18,11 @@ font = "Segoe UI Variable Text"
 # solid:  no transparency.
 mode = "live"
 screenshots = true          # step into the picture when a screenshot is taken (Print Screen, Win+Shift+S)
-# refraction = 0.58         # 0..1: past 0.5, all of the glass is a lens
-# blur = 0.34               # 0..1: 0 is clear, 0.5 a mist, 1 a fog
+# refraction = 0.60         # 0..1: past 0.5, all of the glass is a lens
+# blur = 0.20               # 0..1: 0 is clear, 0.5 a mist, 1 a fog
 # tint = 0.08               # 0..1
 # tint_color = "auto"       # auto (the grey of the theme) or "#rrggbb", made dark or light enough to read on
-# dispersion = 0.26         # 0..1
+# dispersion = 0.20         # 0..1
 # edge = 0.5                # 0..1: width of the curved edge; for these three, 0.5 is what the style wants
 # shine = 0.5               # 0..1: light on the edge
 # vivid = 0.5               # 0..1: strength of the colours behind

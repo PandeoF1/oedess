@@ -2454,7 +2454,8 @@ impl App {
                 if t.tip != i.tip {
                     t.tip.clone_from(&i.tip);
                 }
-                let level = oedess_core::icon::percentage(&t.tip).filter(|_| i.battery);
+                // A mouse has nothing else to count, whatever its program shows: a battery at times, its own logo at others.
+                let level = oedess_core::icon::percentage(&t.tip).filter(|_| i.battery || oedess_core::icon::is_mouse(&t.program, &t.tip));
                 changed |= t.level != level;
                 t.level = level;
                 // Those of Windows are about things the bar already shows, or that need no looking after.

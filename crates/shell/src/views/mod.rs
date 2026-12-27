@@ -140,12 +140,7 @@ impl Reveal {
 fn tray_icon(ui: &mut Ui, t: &TrayIcon, r: Rect, ink: Color, opacity: f32) {
     // Drawn again, with the pixels they never had.
     if t.level.is_some() {
-        let about = format!("{} {}", t.program, t.tip).to_lowercase();
-        let glyph = if ["mouse", "souris", "g502", "g pro", "viper", "deathadder"].iter().any(|w| about.contains(w)) {
-            Glyph::Mouse
-        } else {
-            Glyph::Bolt
-        };
+        let glyph = if oedess_core::icon::is_mouse(&t.program, &t.tip) { Glyph::Mouse } else { Glyph::Bolt };
         return ui.d.glyph(glyph, r.inset(-1.0), ink.fade(opacity));
     }
     let Some(id) = t.icon else { return ui.d.glyph(Glyph::App, r, ink.alpha(ink.a * opacity * 0.7)) };
