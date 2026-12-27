@@ -538,7 +538,9 @@ if (Want 'live') {
     Check 'it rests for good' ($cpu -lt 1)
     Get-Process SnippingTool, ScreenClippingHost -ErrorAction SilentlyContinue | Stop-Process -Force
     [void][Win]::ShowWindow($notepad.MainWindowHandle, 9)
-    Check 'glass was never unavailable' (-not (Select-String -Path "$env:LOCALAPPDATA\oedess\oedess.log" -Pattern 'live glass unavailable' -Quiet -ErrorAction SilentlyContinue))
+    # Without anything to say, there is no log at all.
+    $log = "$env:LOCALAPPDATA\oedess\oedess.log"
+    Check 'glass was never unavailable' (-not (Test-Path $log) -or -not (Select-String -Path $log -Pattern 'live glass unavailable' -Quiet))
 }
 
 if (Want 'taskbar') {
