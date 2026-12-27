@@ -181,7 +181,7 @@ choice!(
     /// Pieces of the menu bar.
     Module {
         Logo = "logo", App = "app", Menus = "menus", Media = "music", Tray = "tray", Cpu = "cpu", Memory = "memory", Gpu = "gpu", Pads = "gamepads", Phone = "phone", Volume = "volume",
-        Network = "network", Battery = "battery", Input = "input", Search = "search", Control = "control", Clock = "clock",
+        Network = "network", Battery = "battery", Input = "input", Search = "search", Notices = "notifications", Control = "control", Clock = "clock",
     }
 );
 
@@ -207,6 +207,7 @@ pub struct Config {
     pub desktop: Desktop,
     pub widgets: Widgets,
     pub weather: Weather,
+    pub notifications: Notifications,
     pub calendar: Calendar,
     pub monitor: Monitor,
     pub apps: Apps,
@@ -393,6 +394,15 @@ fn desk_icons<'de, D: serde::Deserializer<'de>>(d: D) -> Result<DeskIcons, D::Er
     })
 }
 
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Notifications {
+    /// Ours, instead of those of Windows.
+    pub bubbles: bool,
+    /// Also while a game or a film fills the screen.
+    pub games: bool,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct Calendar {
@@ -508,6 +518,7 @@ impl Default for Config {
             desktop: Desktop::default(),
             widgets: Widgets::default(),
             weather: Weather::default(),
+            notifications: Notifications::default(),
             calendar: Calendar::default(),
             monitor: Monitor::default(),
             apps: Apps::default(),
@@ -582,10 +593,16 @@ impl Default for Bar {
             time: "HH:mm".into(),
             left: vec![Logo, App, Menus],
             center: vec![Media],
-            right: vec![Tray, Memory, Cpu, Gpu, Pads, Phone, Volume, Network, Battery, Input, Search, Control, Clock],
+            right: vec![Tray, Memory, Cpu, Gpu, Pads, Phone, Volume, Network, Battery, Input, Search, Notices, Control, Clock],
             order: vec![],
             apps: BTreeMap::new(),
         }
+    }
+}
+
+impl Default for Notifications {
+    fn default() -> Self {
+        Self { bubbles: true, games: false }
     }
 }
 
@@ -632,7 +649,7 @@ impl Config {
 }
 
 /// Raised when something is added that files have to hear of.
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 
 /// Early versions wrote every default in the file, for lack of anything better: what those files say was never a choice. Later
 /// ones added a key each time a default changed, which tells them apart. Returns the file to write, if it needs one.
@@ -678,6 +695,20 @@ pub fn upgrade(src: &str) -> Option<String> {
         && let Some(i) = right.iter().position(|m| *m == Pads)
     {
         right.insert(i + 1, Phone);
+        set("bar.right", right.iter().map(|m| m.key()).collect::<toml_edit::Array>().into())?;
+        set("version", 2.into())?;
+    }
+    // Then the notifications, beside the control centre.
+    let heard = doc.get("version").and_then(Item::as_integer).unwrap_or(0) >= 3;
+    let now = Config::parse(&new).ok()?.bar;
+    if !heard
+        && doc.get("bar").is_some_and(|b| b.get("right").is_some())
+        && ![&now.left, &now.center, &now.right].iter().any(|l| l.contains(&Notices))
+        && let Some(i) = now.right.iter().position(|m| *m == Control)
+    {
+        let mut right = now.right;
+        right.insert(i, Notices);
+        let mut set = |path: &str, v: Value| edit(&new, path, Some(v)).map(|s| new = s).ok();
         set("bar.right", right.iter().map(|m| m.key()).collect::<toml_edit::Array>().into())?;
         set("version", (VERSION as i64).into())?;
     }
@@ -815,6 +846,15 @@ mod tests {
         assert_eq!(Config::parse(&new).unwrap().bar.right, [Module::Cpu, Module::Pads, Module::Phone, Module::Clock]);
         // Taken out since: it stays out.
         let without = new.replace("\"phone\", ", "");
+        assert!(without != new && upgrade(&new).is_none() && upgrade(&without).is_none());
+    }
+
+    #[test]
+    fn an_arranged_bar_hears_of_the_notifications_once() {
+        let old = "version = 2\n[bar]\nright = [\"cpu\", \"control\", \"clock\"]\n";
+        let new = upgrade(old).unwrap();
+        assert_eq!(Config::parse(&new).unwrap().bar.right, [Module::Cpu, Module::Notices, Module::Control, Module::Clock]);
+        let without = new.replace("\"notifications\", ", "");
         assert!(without != new && upgrade(&new).is_none() && upgrade(&without).is_none());
     }
 

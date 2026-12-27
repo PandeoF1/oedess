@@ -12,6 +12,7 @@ pub mod frame;
 pub mod launcher;
 pub mod menu;
 pub mod network;
+pub mod notices;
 pub mod panel;
 pub mod player;
 pub mod probe;

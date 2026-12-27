@@ -158,6 +158,7 @@ pub fn start_guard(state: u32) {
 pub fn guard(pid: u32, state: u32) {
     wait_for(pid);
     super::caption::give_back();
+    super::notices::veil(false);
     show(state);
     super::desktop::show_explorers();
     super::displays::give_back();

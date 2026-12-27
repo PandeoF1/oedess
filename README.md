@@ -109,7 +109,7 @@ Nothing is sent anywhere, with three exceptions that you turn on: the weather as
 - The temperature of the processor needs an Intel processor and the [PawnIO](https://pawnio.eu) driver, or an open program that shares it (MSI Afterburner, HWiNFO, Core Temp). The first way asks for administrator rights once, for a small reader that only does that.
 - Since Windows 11 24H2, the list of Wi-Fi networks requires access to the location. The panel says so.
 - The brightness of an external monitor requires DDC/CI.
-- Notifications and the lock screen remain those of Windows.
+- The lock screen remains the one of Windows. So do the buttons of notifications, such as Reply: ours open the program.
 - An event written in another time zone shows at the time of that zone.
 
 ## Accessibility

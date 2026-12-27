@@ -295,6 +295,30 @@ if (Want 'panels') {
         Send '{ESC}'
         Weigh 'about'
     }
+
+    # A notification of Windows: the bell shows up in the bar, and lists it. No bubble here: this machine is set to Do not disturb.
+    $toast = @'
+$null = [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
+$x = [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime]::new()
+$x.LoadXml('<toast><visual><binding template="ToastGeneric"><text>Seedlings</text><text>They have arrived</text></binding></visual></toast>')
+$id = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe'
+$n = [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($id)
+Write-Host "        notifications: $($n.Setting)"
+$n.Show([Windows.UI.Notifications.ToastNotification]::new($x))
+'@
+    Set-Content "$Out\toast.ps1" $toast
+    powershell -NoProfile -ExecutionPolicy Bypass -File "$Out\toast.ps1" | Write-Host
+    Check 'a notification rings the bell' (Until 8 { $null -ne (Find 'Menu Bar|Barre des menus' '^Notifications \d') })
+    $e = Find 'Menu Bar|Barre des menus' '^Notifications \d'
+    if ($e) {
+        $x, $y = Middle $e; Click $x $y; Start-Sleep 1
+        Shot '14-notifications'
+        Check 'the list says what it says' ($null -ne (Find '^Notifications$' 'Seedlings They have arrived'))
+        $e = Find '^Notifications$' '^(Clear all|Tout effacer)$'
+        if ($e) { $x, $y = Middle $e; Click $x $y }
+        Check 'and lets it go' (Until 5 { $null -eq (Find 'Menu Bar|Barre des menus' '^Notifications \d') })
+        Weigh 'notifications'
+    }
 }
 
 if (Want 'tray') {

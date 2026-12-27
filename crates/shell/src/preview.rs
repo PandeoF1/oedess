@@ -34,6 +34,7 @@ use crate::views::dock::DockView;
 use crate::views::files::{FilesView, Folder, Place, State};
 use crate::views::frame::{self, Frame, STRIP};
 use crate::views::menu::Space;
+use crate::views::notices::{self, Bubble};
 use crate::views::settings::SettingsView;
 use crate::views::switcher::{self, Switcher};
 use crate::views::tasks::{self, TasksView};
@@ -41,7 +42,8 @@ use crate::views::terminal::{self, TerminalView};
 use crate::views::{Reveal, menu, panel, settings};
 
 /// Scenes that open one panel under its place in the menu bar.
-const PANELS: [(&str, PanelKind); 11] = [
+const PANELS: [(&str, PanelKind); 12] = [
+    ("notices", PanelKind::Notices),
     ("volume", PanelKind::Volume),
     ("gpu", PanelKind::Gpu),
     ("pads", PanelKind::Pads),
@@ -144,6 +146,7 @@ fn parse(args: &[String]) -> std::result::Result<Args, String> {
                     "bar" => Tab::Bar,
                     "widgets" => Tab::Widgets,
                     "music" => Tab::Music,
+                    "notices" => Tab::Notices,
                     "plugins" => Tab::Plugins,
                     "general" => Tab::General,
                     _ => Tab::Appearance,
@@ -315,6 +318,15 @@ fn draw(a: &Args) -> Result<()> {
         }
         "tray" => {
             popup(&mut shot, PanelKind::Tray, anchor(&Action::Panel(PanelKind::Tray)))?;
+        }
+        "bubbles" => {
+            let mut all: Vec<Bubble> = {
+                let mut d = crate::gfx::Draw::new(&shot.p.gfx, &mut shot.p.atlas, &shot.p.icons, a.scale);
+                model.notices.iter().map(|n| Bubble::new(&mut d, n.clone()).there()).collect()
+            };
+            let s = notices::size(&all);
+            let r = Rect::new(a.size.0 - s.0 + crate::views::MARGIN - 8.0, below - crate::views::MARGIN, s.0, s.1);
+            shot.settle(r, Input { pointer: a.over, ..Default::default() }, |ui| notices::draw(ui, &mut all))?;
         }
         s if PANELS.iter().any(|p| p.0 == s) => {
             let kind = PANELS.iter().find(|p| p.0 == s).unwrap().1;
@@ -620,6 +632,13 @@ fn say(en: &'static str, lang: Lang) -> &'static str {
         "Holidays 2026" => "Vacances 2026",
         "Cover letter.docx" => "Lettre de motivation.docx",
         "Windows 11 Pro 25H2" => "Windows 11 Professionnel 25H2",
+        "New release" => "Nouveauté",
+        "Northern lights, live" => "Aurores boréales, en concert",
+        "Copy finished" => "Copie terminée",
+        "128 pictures are in Holidays 2026" => "128 images sont dans Vacances 2026",
+        "The seedlings have arrived! Shall we plant them on Saturday morning, if it does not rain?" => {
+            "Les semis sont arrivés ! On les plante samedi matin, s’il ne pleut pas ?"
+        }
         "Team meeting" => "Point d’équipe",
         "Family dinner" => "Dîner en famille",
         "Mon" => "lun",
@@ -705,6 +724,23 @@ fn demo(p: &mut Painter, lang: Lang) -> Result<Model> {
     }
     let covers = [0, 1].map(|i| p.icons.insert(&p.gfx, &cover(i)).ok());
     let icon = |i: usize| dock[i].icon;
+    let notices: Vec<Notice> = [
+        (3, "Messages", "Camille", "The seedlings have arrived! Shall we plant them on Saturday morning, if it does not rain?", 0),
+        (4, "Music", "New release", "Northern lights, live", 4),
+        (0, "File Explorer", "Copy finished", "128 pictures are in Holidays 2026", 95),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(i, (of, app, title, text, age))| Notice {
+        id: i as u32,
+        target: app.into(),
+        app: say(app).into(),
+        title: say(title).into(),
+        text: say(text).into(),
+        age,
+        icon: icon(of),
+    })
+    .collect();
     let process = |i: usize, name: &'static str, cpu: f32, mb: u64| Process {
         name: say(name).into(),
         pid: 0,
@@ -983,6 +1019,7 @@ fn demo(p: &mut Painter, lang: Lang) -> Result<Model> {
             .map(|f| DeskFile { path: f.into(), name: f.into(), folder: !f.contains('.') })
             .into(),
         picked: vec!["Budget.xlsx".into()],
+        notices,
         dark: true,
         autostart: true,
         config_error: None,

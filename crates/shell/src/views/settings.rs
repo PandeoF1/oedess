@@ -48,12 +48,13 @@ pub fn size() -> (f32, f32) {
     (WIDTH + 2.0 * MARGIN, HEIGHT + 2.0 * MARGIN)
 }
 
-const TABS: [(Tab, Glyph, S); 8] = [
+const TABS: [(Tab, Glyph, S); 9] = [
     (Tab::Appearance, Glyph::Palette, S::Appearance),
     (Tab::Glass, Glyph::Drop, S::Glass),
     (Tab::Dock, Glyph::DockShape, S::Dock),
     (Tab::Bar, Glyph::BarShape, S::MenuBar),
     (Tab::Music, Glyph::Play, S::Music),
+    (Tab::Notices, Glyph::Bell, S::Notices),
     (Tab::Widgets, Glyph::Grid, S::WidgetsLabel),
     (Tab::Plugins, Glyph::Plug, S::Plugins),
     (Tab::General, Glyph::Gear, S::General),
@@ -127,6 +128,7 @@ impl SettingsView {
             Tab::Appearance => appearance(ui, &mut p, c, m),
             Tab::Glass => glass(ui, &mut p, c, self.spot),
             Tab::Music => music(ui, &mut p, c),
+            Tab::Notices => notices(ui, &mut p, c),
             Tab::Dock => dock(ui, &mut p, c),
             Tab::Bar => bar(ui, &mut p, c, m),
             Tab::Widgets => widgets(ui, &mut p, c, self.edit.as_ref()),
@@ -687,6 +689,16 @@ fn bar(ui: &mut Ui, p: &mut Page, c: &Config, m: &Model) {
     let h = ui.d.paragraph(hint, CAPTION, p.a.x + 14.0, p.y - 4.0, p.a.w - 28.0, ui.t.text_dim);
     ui.label(id("drag-hint"), Rect::new(p.a.x, p.y, p.a.w, h), hint.into());
     p.y += h + 8.0;
+}
+
+fn notices(ui: &mut Ui, p: &mut Page, c: &Config) {
+    let n = &c.notifications;
+    let g = p.group(ui, 1 + n.bubbles as usize);
+    p.switch(ui, g, 0, S::GlassNotices, n.bubbles, Action::Set("notifications.bubbles", Setting::Flag(!n.bubbles)));
+    if n.bubbles {
+        p.switch(ui, g, 1, S::NoticesInGames, n.games, Action::Set("notifications.games", Setting::Flag(!n.games)));
+    }
+    p.hint(ui, if n.bubbles { S::GlassNoticesHint } else { S::PlainNoticesHint });
     p.link(ui, S::Notifications, Action::System(SystemOp::Notifications));
 }
 
@@ -735,6 +747,7 @@ fn piece(k: Module) -> (Glyph, S) {
         Module::Battery => (Glyph::Bolt, S::Battery),
         Module::Input => (Glyph::Note, S::InputLanguage),
         Module::Search => (Glyph::Search, S::Search),
+        Module::Notices => (Glyph::Bell, S::Notices),
         Module::Control => (Glyph::Control, S::ControlCenter),
         Module::Clock => (Glyph::BarShape, S::Clock),
     }

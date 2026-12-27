@@ -4,7 +4,7 @@ use oedess_core::style::Theme;
 use oedess_core::text::{Lang, S, bytes, gigabytes, percent};
 
 use super::bar::speaker;
-use super::{MARGIN, Reveal, about, calendar, control, displays, launcher, network, player};
+use super::{MARGIN, Reveal, about, calendar, control, displays, launcher, network, notices, player};
 use crate::gfx::draw::{Align, IconDraw};
 use crate::gfx::glyphs::Glyph;
 use crate::model::{Action, Charge, Model, Pad, PanelKind, Phone, Process, SAMPLES, SystemOp};
@@ -77,6 +77,7 @@ pub fn size(kind: PanelKind, m: &Model) -> (f32, f32) {
         PanelKind::Launcher => launcher::size(m),
         PanelKind::About => about::SIZE,
         PanelKind::Displays => displays::SIZE,
+        PanelKind::Notices => notices::panel_size(m),
     };
     (w + 2.0 * MARGIN, h + 2.0 * PAD + 2.0 * MARGIN)
 }
@@ -112,6 +113,7 @@ pub fn draw(ui: &mut Ui, reveal: &mut Reveal, size: (f32, f32), kind: PanelKind,
         PanelKind::Launcher => launcher::draw(ui, area, m),
         PanelKind::About => about::draw(ui, area, m),
         PanelKind::Displays => displays::draw(ui, area, m),
+        PanelKind::Notices => notices::list(ui, area, m),
     }
 }
 

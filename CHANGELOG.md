@@ -4,6 +4,17 @@ What changed for the people who use oedess, version by version. [En français](d
 
 The dates are those of the work. What can be downloaded is on the [releases page](https://github.com/PandeoF1/oedess/releases).
 
+## 0.4.0 - 2026-12-28
+
+Notifications in glass.
+
+### New
+
+- **Notifications**: bubbles of glass below the bar instead of those of Windows. A click opens the program, the cross clears it. They are quiet in games, and when Windows is set to Do not disturb.
+- A bell in the bar lists those that wait. It is only there when there are some.
+- Calls, alarms and reminders that wait for an answer still show the bubble of Windows, with its buttons, after a few seconds.
+- Settings, Notifications: those of Windows again, or ours during games as well.
+
 ## 0.3.4 - 2026-12-27
 
 Glass that comes back at once after a screenshot.

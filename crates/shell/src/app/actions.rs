@@ -76,6 +76,8 @@ impl App {
                             PanelKind::Media => self.find_voice(),
                             PanelKind::Pads => self.pads_at = Some(Instant::now()),
                             PanelKind::Phone => self.phone_at = Some(Instant::now()),
+                            // How long ago they came.
+                            PanelKind::Notices => self.read_notices(),
                             _ => {}
                         }
                         if *k == PanelKind::About {
@@ -232,6 +234,7 @@ impl App {
                 self.model.bar.pads.get(i).inspect(|p| pads::shake(p));
                 return Ok(());
             }
+            Action::Notice(op) => return self.notice(op),
             Action::PhoneOpen(i, photos) => {
                 if let Some(p) = self.model.bar.phones.get(i) {
                     apps::open_aside(&format!("{}{}", phone::SCHEME, p.id), if photos { phone::PHOTOS } else { "" });

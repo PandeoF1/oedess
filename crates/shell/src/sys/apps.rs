@@ -20,7 +20,7 @@ use super::phone;
 use super::{from_wide, prism, suite, wide};
 use crate::model::Program;
 
-const APPS_FOLDER: &str = "shell:AppsFolder\\";
+pub const APPS_FOLDER: &str = "shell:AppsFolder\\";
 
 #[derive(Clone, Debug)]
 pub struct Win {

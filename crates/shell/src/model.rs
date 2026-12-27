@@ -93,6 +93,7 @@ pub enum Action {
     /// Look for the typed text among the files.
     SearchFiles,
     TrayClick(u32, bool),
+    Notice(NoticeOp),
     /// Whether the notification icon of a program belongs in the bar.
     TrayShow(String, bool),
     Set(&'static str, Setting),
@@ -208,6 +209,29 @@ pub enum PanelKind {
     About,
     /// Turns monitors off and on.
     Displays,
+    Notices,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoticeOp {
+    /// Brings the program that sent it to the front.
+    Open(u32),
+    Drop(u32),
+    Clear,
+}
+
+/// A notification that waits, as Windows keeps it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Notice {
+    pub id: u32,
+    /// What starts the program that sent it.
+    pub target: String,
+    pub app: String,
+    pub title: String,
+    pub text: String,
+    /// In minutes.
+    pub age: u32,
+    pub icon: Option<IconId>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -271,6 +295,7 @@ pub enum Tab {
     Dock,
     Bar,
     Music,
+    Notices,
     Widgets,
     Plugins,
     General,
@@ -808,6 +833,8 @@ pub struct Model {
     pub desk_icons: std::collections::HashMap<String, IconId>,
     /// Files of the desktop that are selected.
     pub picked: Vec<String>,
+    /// The latest first.
+    pub notices: Vec<Notice>,
     /// The one being given a name.
     pub naming: Option<(String, Field)>,
     pub agenda: Agenda,

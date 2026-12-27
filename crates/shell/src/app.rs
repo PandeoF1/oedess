@@ -4,6 +4,7 @@ mod actions;
 mod desk;
 mod displays;
 mod events;
+mod notices;
 mod panes;
 mod popups;
 mod probe;
@@ -73,7 +74,7 @@ use crate::views::probe::ProbeView;
 use crate::views::settings::{self, SettingsView, Written};
 use crate::views::switcher::Switcher;
 use crate::views::tasks::{self, TasksView};
-use crate::views::{MARGIN, Reveal, launcher, panel};
+use crate::views::{MARGIN, Reveal, launcher, notices as view_notices, panel};
 use crate::window::*;
 
 /// Marks the pictures of the desktop among those the shell is asked for.
@@ -195,6 +196,8 @@ pub struct App {
 
     popup: Option<Popup>,
     closing: Vec<Popup>,
+    notices: notices::Notices,
+    bubbles: Option<notices::Bubbles>,
     settings: Option<(Surface, SettingsView)>,
     tasks: Option<(Surface, TasksView)>,
     probe: Option<(Surface, ProbeView)>,
@@ -447,6 +450,8 @@ impl App {
             process_keys: HashMap::new(),
             popup: None,
             closing: Vec::new(),
+            notices: Default::default(),
+            bubbles: None,
             settings: None,
             tasks: None,
             probe: None,
@@ -693,6 +698,9 @@ impl App {
             self.trim_at,
             self.winkey_at,
             self.strips_at,
+            self.notices.next,
+            self.notices.veiled,
+            self.bubbles_next(),
             self.switching.as_ref().and_then(Switching::next),
             self.probed.as_ref().map(|p| p.at),
         ]
@@ -809,6 +817,7 @@ impl App {
             }
         }
         self.pane_timers();
+        self.notice_timers()?;
         // One question at a time.
         if due(self.phone_at) {
             self.phone_at = None;
@@ -900,6 +909,7 @@ impl App {
         let windows = self.settings.iter().map(|s| &s.0).chain(self.tasks.iter().map(|t| &t.0)).chain(self.probe.iter().map(|t| &t.0));
         let mut over: Vec<usize> = windows.map(|s| home(&self.screens, &s.screen_rect())).collect();
         over.extend(self.popup.iter().chain(&self.closing).map(|p| p.screen));
+        over.extend(self.bubbles.iter().map(|b| b.screen));
         for (i, s) in self.screens.iter_mut().enumerate() {
             let covered = s.widgets_covered;
             let wanted = s.widgets.as_ref().is_some_and(Surface::shown) && !covered && over.contains(&i);
@@ -1036,6 +1046,9 @@ impl App {
             for p in self.popup.iter_mut().chain(&mut self.closing).filter(|p| !p.surface.live && fresh.contains(&p.screen)) {
                 p.surface.dirty = true;
             }
+            for b in self.bubbles.iter_mut().filter(|b| !b.surface.live && fresh.contains(&b.screen)) {
+                b.surface.dirty = true;
+            }
         }
 
         if let Some((s, view)) = self.settings.as_mut().filter(|(s, _)| s.dirty || s.moving) {
@@ -1073,6 +1086,13 @@ impl App {
                 Content::Switch(list, _) => list.draw(ui, reveal),
             })?;
             moving |= p.surface.moving;
+        }
+        if let Some(b) = self.bubbles.as_mut().filter(|b| b.surface.dirty || b.surface.moving) {
+            let on = &self.screens[b.screen];
+            let picture = on.live_picture.as_ref().filter(|_| b.surface.live).or(on.desktop());
+            let list = &mut b.list;
+            b.surface.paint(&mut self.p, on.at.rect, env(theme, lang, pace, picture), |ui| view_notices::draw(ui, list))?;
+            moving |= b.surface.moving;
         }
         self.closing.retain(|p| !p.reveal.closed());
         if self.settings.as_ref().is_some_and(|(_, v)| v.reveal.closed()) {
@@ -1301,6 +1321,7 @@ impl App {
             }
         }
         self.watch_desktop();
+        self.watch_notices();
         self.arrange_desk();
         let media = |m: &[Module]| m.contains(&Module::Media);
         let b = &self.cfg.bar;
@@ -1418,6 +1439,7 @@ impl App {
             .chain(self.tasks.iter_mut().map(|t| &mut t.0))
             .chain(self.probe.iter_mut().map(|t| &mut t.0))
             .chain(self.popup.iter_mut().chain(&mut self.closing).map(|p| &mut p.surface))
+            .chain(self.bubbles.iter_mut().map(|b| &mut b.surface))
     }
 
     fn read_calendar(&mut self) {
@@ -1529,8 +1551,13 @@ impl App {
         let list = |l: &[Module]| -> toml_edit::Value { l.iter().map(|m| m.key()).collect::<toml_edit::Array>().into() };
         let b = &self.cfg.bar;
         let order: toml_edit::Array = b.order.iter().map(String::as_str).collect();
-        let all =
-            [("bar.left", list(&b.left)), ("bar.center", list(&b.center)), ("bar.right", list(&b.right)), ("bar.order", order.into())];
+        let all = [
+            ("bar.left", list(&b.left)),
+            ("bar.center", list(&b.center)),
+            ("bar.right", list(&b.right)),
+            ("bar.order", order.into()),
+            ("version", (config::VERSION as i64).into()),
+        ];
         self.edit(|src| all.iter().try_fold(src.to_owned(), |s, (path, v)| config::edit(&s, path, Some(v.clone()))));
     }
 
@@ -2122,6 +2149,13 @@ impl App {
         for p in st.by_cpu.iter_mut().chain(&mut st.by_memory).chain(&mut self.model.tasks).filter(|p| names.get(&p.name) == Some(&key)) {
             p.icon = Some(id);
         }
+        for n in self.model.notices.iter_mut().filter(|n| n.target == key) {
+            n.icon = Some(id);
+        }
+        if let Some(b) = &mut self.bubbles {
+            b.list.iter_mut().filter(|b| b.notice.target == key).for_each(|b| b.notice.icon = Some(id));
+            b.surface.dirty = true;
+        }
         if let Some(Some(old)) = self.icons.insert(key, Some(id)) {
             self.p.icons.remove(old);
         }
@@ -2212,7 +2246,8 @@ impl App {
             }
             areas.push(mine);
         }
-        for s in self.popup.iter_mut().chain(&mut self.closing).map(|p| &mut p.surface) {
+        let bubbles = self.bubbles.iter_mut().map(|b| &mut b.surface);
+        for s in self.popup.iter_mut().chain(&mut self.closing).map(|p| &mut p.surface).chain(bubbles) {
             let on = home(&self.screens, &s.screen_rect());
             // As far as the blur reaches: beyond, an old picture would show through.
             let there = &self.screens[on];
@@ -2491,10 +2526,10 @@ impl App {
         self.model.stats.by_cpu.clear();
         self.model.stats.by_memory.clear();
         self.process_keys.clear();
-        let dock = &self.model.dock;
+        let (dock, notices) = (&self.model.dock, &self.model.notices);
         let icons = &mut self.p.icons;
         self.icons.retain(|k, id| {
-            let keep = dock.iter().any(|i| i.key == *k);
+            let keep = dock.iter().any(|i| i.key == *k) || notices.iter().any(|n| n.target == *k);
             if let (false, Some(id)) = (keep, *id) {
                 icons.remove(id);
             }
