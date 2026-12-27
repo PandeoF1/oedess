@@ -121,8 +121,9 @@ impl App {
                 }
             }
             Event::Message(m, wp, lp) => self.message(m, wp, lp)?,
+            Event::Placed(h, _) => self.pane_placed(h),
             // Only ordinary windows send these, and we have none here.
-            Event::Focus(_) | Event::AltChar(..) | Event::Close(_) | Event::Placed(..) => {}
+            Event::Focus(_) | Event::AltChar(..) | Event::Close(_) => {}
         }
         Ok(())
     }

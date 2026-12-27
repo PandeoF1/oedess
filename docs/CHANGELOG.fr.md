@@ -34,6 +34,7 @@ Un bureau à soi, des fenêtres en verre, et un verre qui déforme vraiment ce q
 
 ### Corrigé
 
+- Un terminal ou un dossier montre le gestionnaire des tâches et les réglages derrière lui, et ceux-ci apparaissent dans les partages d'écran.
 - Les panneaux ne s'ouvrent plus en noir, et le verre en direct survit à l'écran de verrouillage.
 - La barre des tâches de Windows ne clignote plus quand on change de style.
 - Les applications qui rangent chaque version dans son dossier, comme Discord, n'ont plus qu'une icône.

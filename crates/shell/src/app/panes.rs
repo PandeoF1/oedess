@@ -90,6 +90,17 @@ impl App {
         }
     }
 
+    /// One of them has moved, or comes before others: what is behind it is not the same.
+    pub(super) fn pane_placed(&mut self, h: isize) {
+        if self.own_windows().any(|s| s.hwnd.0 as isize == h && s.moved()) {
+            return self.covered();
+        }
+        let soon = Instant::now() + Duration::from_millis(16);
+        for p in &mut self.panes {
+            p.look_at.get_or_insert(soon);
+        }
+    }
+
     /// Something has changed behind one of them. `list`: the windows there have to be listed again.
     pub(super) fn behind_changed(&mut self, id: usize, list: bool) {
         let now = Instant::now();

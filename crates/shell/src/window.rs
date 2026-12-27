@@ -432,6 +432,11 @@ unsafe extern "system" fn surface_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
                     p.hwndInsertAfter = HWND_BOTTOM;
                 }
             }
+            // Windows, or another program, may move one of ours, or put it before others.
+            WM_WINDOWPOSCHANGED if !GetPropW(h, crate::behind::WINDOW).is_invalid() => {
+                push(Event::Placed(id, false));
+                return DefWindowProcW(h, m, wp, lp);
+            }
             WM_NCHITTEST => {
                 // See `Surface::let_through`.
                 let mut r = RECT::default();
@@ -657,6 +662,16 @@ impl Surface {
         }
         (self.pos, self.px, self.dirty) = ((x, y), px, true);
         Ok(())
+    }
+
+    /// Finds out where it is, if somebody else has moved it. Returns whether that is so.
+    pub fn moved(&mut self) -> bool {
+        let mut r = RECT::default();
+        if unsafe { GetWindowRect(self.hwnd, &mut r) }.is_err() || (r.left, r.top) == self.pos {
+            return false;
+        }
+        (self.pos, self.dirty) = ((r.left, r.top), true);
+        true
     }
 
     /// The system has moved or resized an ordinary window: follows. Out of sight, it gives its memory back.
