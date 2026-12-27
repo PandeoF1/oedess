@@ -11,6 +11,7 @@ Glass that comes back at once after a screenshot.
 ### Fixed
 
 - The launcher and the panels were grey when opened within four seconds of a screenshot.
+- With the glass theme on, Firefox stays clear behind other windows. Windows used to turn it into a plain grey.
 
 ## 0.3.3 - 2026-12-27
 

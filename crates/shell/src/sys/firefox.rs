@@ -4,6 +4,9 @@
 use std::io::{ErrorKind, Result};
 use std::path::{Path, PathBuf};
 
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::UI::WindowsAndMessaging::{SendNotifyMessageW, WM_NCACTIVATE};
+
 pub use oedess_core::firefox::State;
 use oedess_core::firefox::{linked, place, profiles, put_on, settled, state, take_off, unlinked};
 
@@ -108,6 +111,11 @@ fn look(root: &Path) -> Option<State> {
         State::Leaving => 1,
         State::On => 2,
     })
+}
+
+/// Windows only blurs what is behind the window in front. This one is to look as if it were: the keyboard stays where it is.
+pub fn keep_clear(window: isize) {
+    let _ = unsafe { SendNotifyMessageW(HWND(window as _), WM_NCACTIVATE, WPARAM(1), LPARAM(0)) };
 }
 
 pub fn present() -> Option<State> {

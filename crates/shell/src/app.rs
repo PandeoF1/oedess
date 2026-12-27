@@ -577,6 +577,7 @@ impl App {
         me.load_pins();
         me.refresh();
         me.configure(true)?;
+        me.clear_firefox();
         Ok(me)
     }
 
@@ -878,6 +879,8 @@ impl App {
         if due(self.winkey_at) {
             self.winkey_at = None;
             self.winkey.iter().for_each(WinKey::renew);
+            // Again, for one that was slow to hear that it is no longer in front.
+            self.clear_firefox();
         }
         if due(self.trim_at) {
             self.trim_at = None;
@@ -1382,6 +1385,16 @@ impl App {
         // Without a graphics card, or while saving the battery, it would cost more than it is worth.
         let able = !self.p.gfx.software || std::env::var_os("OEDESS_LIVE").is_some();
         self.cfg.glass.mode == GlassMode::Live && !self.saver && self.theme.dock.tint.a < 1.0 && able
+    }
+
+    /// With our theme on, Firefox stays made of glass behind other windows.
+    fn clear_firefox(&self) {
+        if self.model.firefox != Some(firefox::State::On) || self.saver {
+            return;
+        }
+        let front = unsafe { GetForegroundWindow() }.0 as isize;
+        let behind = self.wins.iter().filter(|w| w.hwnd != front && w.key.ends_with("\\firefox.exe"));
+        behind.for_each(|w| firefox::keep_clear(w.hwnd));
     }
 
     /// A screenshot is being taken. Our glass must be on it: the live picture freezes while we are visible to captures.

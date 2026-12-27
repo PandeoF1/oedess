@@ -11,6 +11,7 @@ Le verre revient tout de suite après une capture.
 ### Corrigé
 
 - Le lanceur et les panneaux étaient gris quand on les ouvrait dans les quatre secondes après une capture d'écran.
+- Avec le thème de verre, Firefox reste transparent derrière les autres fenêtres. Windows le remplaçait par un gris uni.
 
 ## 0.3.3 - 2026-12-27
 
