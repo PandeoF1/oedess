@@ -1,6 +1,6 @@
 # Draws again the pictures of the documentation and of the site, in both languages, with the renderer of the application itself.
 # Nothing of this PC is on them: `--preview` shows a desktop that does not exist.
-param([string]$Exe = 'target/release/oedess.exe', [string]$Out = 'docs/img', [long]$Quality = 84)
+param([string]$Exe = 'target/release/oedess.exe', [string]$Out = 'docs/img', [long]$Quality = 84, [string[]]$Only)
 
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
@@ -21,7 +21,7 @@ $pictures['settings'] = '--size', '1600x900', '--style', 'cristal', '--scene', '
 $png = Join-Path ([IO.Path]::GetTempPath()) "oedess-picture-$PID.png"
 foreach ($lang in 'en', 'fr') {
     New-Item -ItemType Directory -Force "$Out/$lang" | Out-Null
-    foreach ($name in $pictures.Keys) {
+    foreach ($name in $pictures.Keys | Where-Object { -not $Only -or $Only -contains $_ }) {
         $drawing = Start-Process $Exe -ArgumentList (@('--preview', "`"$png`"", '--lang', $lang) + $pictures[$name]) -PassThru -Wait -WindowStyle Hidden
         if ($drawing.ExitCode -ne 0) { throw "$name could not be drawn" }
         $image = [Drawing.Image]::FromFile($png)

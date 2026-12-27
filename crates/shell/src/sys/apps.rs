@@ -6,7 +6,7 @@ use std::path::{Component, Path, PathBuf, Prefix};
 use oedess_core::search;
 use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, MAX_PATH};
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
-use windows::Win32::Storage::EnhancedStorage::{PKEY_AppUserModel_ID, PKEY_Link_TargetParsingPath};
+use windows::Win32::Storage::EnhancedStorage::{PKEY_AppUserModel_ID, PKEY_Link_Arguments, PKEY_Link_TargetParsingPath};
 use windows::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_NORMAL, GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW};
 use windows::Win32::Storage::Packaging::Appx::GetApplicationUserModelId;
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree, IPersistFile, STGM_READ};
@@ -240,6 +240,22 @@ fn link_program(i: &IShellItem) -> Option<PathBuf> {
     }
 }
 
+fn link_arguments(i: &IShellItem) -> String {
+    let read = || unsafe { taken(i.cast::<IShellItem2>().ok()?.GetString(&PKEY_Link_Arguments).ok()?) };
+    read().unwrap_or_default()
+}
+
+/// What the windows of a program in the Start menu go by. Its link may lead to an updater, that starts the latest version. An
+/// executable that is told what to be, as web pages made applications are, would pass for the plain one: those go by themselves.
+fn goes_by(exe: &Path, arguments: &str, target: &str) -> String {
+    let kept = || exe.parent().filter(|d| d.join("Update.exe").is_file()).and_then(|d| latest(d, exe.file_name()?.to_str()?));
+    match updated(exe, arguments).or_else(kept) {
+        Some(p) => key_of(&p),
+        None if arguments.trim().is_empty() => key_of(exe),
+        None => target.to_owned(),
+    }
+}
+
 /// Whether a program was removed and left its shortcut behind. One on a disk that is not plugged in may come back, and asking
 /// the network would take too long.
 fn gone(exe: &Path) -> bool {
@@ -317,8 +333,13 @@ pub fn installed() -> Vec<Program> {
             let clutter = lower.starts_with("http")
                 || [".chm", ".url", ".txt", ".html", ".htm", ".pdf", ".rtf"].iter().any(|e| lower.ends_with(e))
                 || ["uninstall", "desinstaller"].iter().any(|w| folded.contains(w));
-            if !clutter && !out.iter().any(|p| p.name == name) && !link_program(&i).is_some_and(|p| gone(&p)) {
-                out.push(Program { name, target: format!("{APPS_FOLDER}{id}"), folded });
+            if clutter || out.iter().any(|p| p.name == name) {
+                continue;
+            }
+            let (exe, target) = (link_program(&i), format!("{APPS_FOLDER}{id}"));
+            if !exe.as_deref().is_some_and(gone) {
+                let key = exe.map_or_else(|| target.clone(), |p| goes_by(&p, &link_arguments(&i), &target));
+                out.push(Program { name, target, key, folded });
             }
         }
     }
@@ -540,6 +561,22 @@ mod tests {
     fn packaged_ids_are_normalised() {
         let p = resolve("SHELL:appsfolder\\Vendor.App_1!Main").unwrap();
         assert_eq!(p.key, "shell:AppsFolder\\Vendor.App_1!Main");
+    }
+
+    #[test]
+    fn programs_go_by_what_their_windows_show() {
+        let d = std::env::temp_dir().join(format!("oedess-goes-by-{}", std::process::id()));
+        std::fs::create_dir_all(d.join("app-1.0.9")).unwrap();
+        std::fs::create_dir_all(d.join("app-1.0.10")).unwrap();
+        for f in ["Update.exe", "Chat.exe", "app-1.0.9/Chat.exe", "app-1.0.10/Chat.exe"] {
+            std::fs::write(d.join(f), "").unwrap();
+        }
+        let latest = key_of(&d.join("app-1.0.10").join("Chat.exe"));
+        assert_eq!(goes_by(&d.join("Chat.exe"), "", "t"), latest);
+        assert_eq!(goes_by(&d.join("Update.exe"), "--processStart Chat.exe", "t"), latest);
+        std::fs::remove_dir_all(&d).unwrap();
+        let web = Path::new(r"C:\Web\Browser.exe");
+        assert_eq!((goes_by(web, "", "t").as_str(), goes_by(web, "-page x", "t").as_str()), (r"c:\web\browser.exe", "t"));
     }
 
     #[test]

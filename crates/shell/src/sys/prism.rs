@@ -69,7 +69,11 @@ pub fn programs() -> Vec<Program> {
     let names = entries.into_iter().flatten().flatten().filter_map(|e| e.file_name().into_string().ok());
     let mut all: Vec<Instance> = names.filter_map(|n| read(&n)).collect();
     all.sort_by_key(|i| std::cmp::Reverse(i.played));
-    all.into_iter().map(|i| Program { folded: search::fold(&i.words()), target: format!("{SCHEME}{}", i.id), name: i.name }).collect()
+    let program = |i: Instance| {
+        let target = format!("{SCHEME}{}", i.id);
+        Program { folded: search::fold(&i.words()), key: target.clone(), target, name: i.name }
+    };
+    all.into_iter().map(program).collect()
 }
 
 /// Its name for the dock and the bar.

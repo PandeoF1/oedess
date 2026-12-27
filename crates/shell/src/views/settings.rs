@@ -665,7 +665,9 @@ fn plugins(ui: &mut Ui, p: &mut Page, c: &Config, m: &Model, edit: Option<&(Writ
 }
 
 fn general(ui: &mut Ui, p: &mut Page, c: &Config, m: &Model) {
-    let g = p.group(ui, 9);
+    let g = p.group(ui, 10);
+    let recent = c.launcher.recent;
+    p.switch(ui, g, 9, S::RecentApps, recent, Action::Set("launcher.recent", Setting::Flag(!recent)));
     p.switch(ui, g, 8, S::AppMenus, c.bar.app_menus, Action::Set("bar.app_menus", Setting::Flag(!c.bar.app_menus)));
     p.switch(ui, g, 7, S::MergeTitles, c.bar.merge_titles, Action::Set("bar.merge_titles", Setting::Flag(!c.bar.merge_titles)));
     let folders = c.apps.files;

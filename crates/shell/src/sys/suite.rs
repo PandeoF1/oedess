@@ -61,7 +61,12 @@ pub fn of(target: &str) -> Option<Kind> {
 
 /// For the search.
 pub fn programs(l: Lang) -> impl Iterator<Item = Program> {
-    Kind::ALL.into_iter().map(move |k| Program { name: k.name(l).into(), target: k.target(), folded: search::fold(k.name(l)) })
+    Kind::ALL.into_iter().map(move |k| Program {
+        name: k.name(l).into(),
+        target: k.target(),
+        key: k.target(),
+        folded: search::fold(k.name(l)),
+    })
 }
 
 /// Names are asked for deep inside of the list of windows, that knows nothing of languages.

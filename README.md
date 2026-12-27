@@ -23,7 +23,7 @@
 - **Dock** at the bottom, on the left or on the right: continuous magnification, pinning, reordering, open windows, recycle bin.
 - **Menu bar**: the menus of the active application, music, memory, processor, graphics card, temperatures, controllers, phone, volume, network, battery and clock. Everything can be moved with the mouse or hidden. The icons of applications live there too.
 - **Phone**: plugged in with a cable, its battery, its free space, its files and its photos. Phone Link is one click away when it is installed.
-- **Launcher** for all installed programs, filtered as you type (`vsc` finds Visual Studio Code).
+- **Launcher**: favorites and recent apps first, then all of them, filtered as you type (`vsc` finds Visual Studio Code). The star of an app makes it a favorite, a right click keeps it in the dock.
 - **Alt+Tab** with live pictures, in the order windows were last used. The cross on a card, or `Delete`, closes the window.
 - **Terminal**: tabs, PowerShell, command prompt, Git Bash and WSL.
 - **Files**: tabs, list or grid, thumbnails, search, drag and drop, recycle bin.

@@ -247,6 +247,10 @@ pub struct Bar {
 pub struct Launcher {
     /// The Windows key, pressed alone, opens the launcher instead of the Start menu.
     pub windows_key: bool,
+    /// Its first page shows what was opened last.
+    pub recent: bool,
+    /// Always in sight on its first page. The same names as in `dock.pinned`.
+    pub favorites: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
@@ -454,7 +458,7 @@ impl Default for Bar {
 
 impl Default for Launcher {
     fn default() -> Self {
-        Self { windows_key: true }
+        Self { windows_key: true, recent: true, favorites: Vec::new() }
     }
 }
 
