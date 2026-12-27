@@ -23,7 +23,6 @@ const PAD: f32 = 2.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Weight {
-    Light = 300,
     Regular = 400,
     Medium = 500,
     Semibold = 600,

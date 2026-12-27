@@ -3,20 +3,21 @@
 use std::collections::HashMap;
 
 use oedess_core::color::Color;
-use oedess_core::config::Widget;
+use oedess_core::config::{IconLook, Widget};
 use oedess_core::geom::Rect;
 
 use super::dock::draw_icon;
 use super::widgets;
 use crate::gfx::atlas::{TextStyle, Weight};
-use crate::gfx::draw::Align;
+use crate::gfx::draw::IconDraw;
 use crate::gfx::glyphs::Glyph;
 use crate::model::{Action, DeskFile, Model};
 use crate::ui::{Node, Role, Ui, id};
 
 const CELL: (f32, f32) = (96.0, 104.0);
 const ICON: f32 = 50.0;
-const GAP: f32 = 14.0;
+/// Between the cards and the edges.
+const EDGE: f32 = 18.0;
 const NAME: TextStyle = TextStyle::new(12.0, Weight::Medium);
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -70,23 +71,19 @@ impl DeskView {
                 None => waiting.push((key, what, w, h)),
             }
         }
-        let (mut x, mut y) = (area.right() - 18.0, area.y + 18.0);
+        // Rows from the top right corner, that leave the files their side of the screen.
+        let step = widgets::UNIT + widgets::GAP;
+        let (right, top) = (area.right() - EDGE, area.y + EDGE);
+        let columns = ((area.w * 0.62 / step) as usize).clamp(2, 6);
         for (key, what, w, h) in waiting {
-            loop {
-                let r = Rect::new(x - w, y, w, h);
-                if r.bottom() > area.bottom() && y > area.y + 18.0 {
-                    (x, y) = (x - w - GAP, area.y + 18.0);
-                    continue;
-                }
-                match self.spots.iter().find(|s| overlap(&s.rect, &r)) {
-                    Some(s) if r.x > area.x => y = s.rect.bottom() + GAP,
-                    _ => {
-                        self.spots.push(Spot { key, what, rect: keep(r) });
-                        y = r.bottom() + GAP;
-                        break;
-                    }
-                }
-            }
+            let wide = if w > widgets::UNIT { 2 } else { 1 };
+            let at = |i: usize| {
+                let (row, column) = (i / columns, i % columns);
+                (column + wide <= columns).then(|| Rect::new(right - column as f32 * step - w, top + row as f32 * step, w, h))
+            };
+            let free = |r: &Rect| r.bottom() <= area.bottom() && !self.spots.iter().any(|s| overlap(&s.rect, r));
+            let rect = (0..columns * 20).filter_map(at).find(free).unwrap_or(keep(Rect::new(right - w, top, w, h)));
+            self.spots.push(Spot { key, what, rect });
         }
 
         let mut waiting = Vec::new();
@@ -143,8 +140,10 @@ impl DeskView {
             }
             self.spots[i].rect = to;
         } else {
-            let near = |v: f32| (v / 8.0).round() * 8.0;
-            self.spots[i].rect = Rect { x: near(x), y: near(y), ..old };
+            // In steps counted from where the first card goes, for the others to line up with it.
+            let near = |v: f32, from: f32| from + ((v - from) / 10.0).round() * 10.0;
+            let x = near(x + old.w, self.area.right() - EDGE) - old.w;
+            self.spots[i].rect = Rect { x, y: near(y, self.area.y + EDGE), ..old };
         }
         let moved = c.key;
         let all = self.spots.iter().filter(|s| matches!(s.what, Thing::File(_)) || s.key == moved);
@@ -197,14 +196,19 @@ fn file(ui: &mut Ui, r: Rect, f: &DeskFile, m: &Model) {
     }
     ui.wash(cell, 13.0, touch, Color::WHITE);
     let glyph = if f.name.contains('.') { Glyph::Note } else { Glyph::Folder };
-    draw_icon(ui, m.desk_icons.get(&f.path).copied(), glyph, Rect::new(r.x + (r.w - ICON) * 0.5, r.y + 9.0, ICON, ICON));
+    let face = Rect::new(r.x + (r.w - ICON) * 0.5, r.y + 9.0, ICON, ICON);
+    match m.desk_icons.get(&f.path) {
+        // As they are: a tile behind each would make a wall of tiles.
+        Some(icon) if matches!(ui.t.icon_look, IconLook::Tile | IconLook::Natural) => {
+            let full = ui.t.icon_look == IconLook::Tile && ui.d.icons.info(*icon).is_some_and(|i| i.full_bleed);
+            let radius = if full { ICON * ui.t.icon_radius } else { 0.0 };
+            ui.d.icon(IconDraw { id: *icon, rect: face, radius, glyph: 0.0, ink: Color::WHITE, opacity: 1.0 })
+        }
+        icon => draw_icon(ui, icon.copied(), glyph, face),
+    }
     for (i, line) in wrap(ui, &f.name, r.w - 10.0).into_iter().enumerate() {
         let at = Rect::new(r.x + 5.0, r.y + 13.0 + ICON + i as f32 * 15.0, r.w - 10.0, 16.0);
-        // On a wallpaper of any colour, a shadow all around is what keeps white text readable.
-        for (dx, dy, a) in [(0.0, 1.0, 0.75), (1.0, 0.0, 0.30), (-1.0, 0.0, 0.30), (0.0, 2.0, 0.25)] {
-            ui.d.text(&line, NAME, at.translate(dx, dy), Align::Center, Color::BLACK.alpha(a));
-        }
-        ui.d.text(&line, NAME, at, Align::Center, Color::WHITE);
+        widgets::on_wallpaper(ui, &line, NAME, at, Color::WHITE);
     }
     ui.focus_ring(nid, cell, 13.0);
 }
@@ -273,7 +277,7 @@ mod tests {
     fn a_smaller_screen_brings_everything_back_in_sight() {
         let (mut v, f) = (DeskView::default(), files(2));
         let places = [("f0".to_owned(), (3000.0, 1300.0)), ("clock".to_owned(), (2900.0, 900.0))].into();
-        v.arrange(&[Widget::Clock], &f, &places, AREA);
+        v.arrange(&[Widget::Dial, Widget::Clock], &f, &places, AREA);
         assert!(v.spots.iter().all(|s| s.rect.right() <= AREA.right() && s.rect.bottom() <= AREA.bottom()));
     }
 }

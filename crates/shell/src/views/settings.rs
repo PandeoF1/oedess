@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use oedess_core::color::Color;
-use oedess_core::config::{Appearance, Config, Edge, GlassMode, IconLook, Module, Motion, Screens, Style, Visibility, Wide, Widget};
+use oedess_core::config::{Appearance, City, Config, Edge, GlassMode, IconLook, Module, Motion, Screens, Style, Visibility, Wide, Widget};
 use oedess_core::geom::Rect;
 use oedess_core::motion::Spring;
 use oedess_core::style::Theme;
@@ -11,7 +11,7 @@ use super::{MARGIN, Reveal};
 use crate::gfx::draw::Align;
 use crate::gfx::glyphs::Glyph;
 use crate::model::{Action, Model, Setting, Tab, TrayIcon};
-use crate::ui::{BODY, BODY_MEDIUM, CAPTION, Id, Node, Range, Role, TITLE, Ui, id};
+use crate::ui::{BODY, BODY_MEDIUM, CAPTION, CAPTION_BOLD, Id, Node, Range, Role, TITLE, Ui, id};
 
 pub const WIDTH: f32 = 720.0;
 pub const HEIGHT: f32 = 720.0;
@@ -159,6 +159,43 @@ impl Page<'_> {
         let (r, s) = self.row(ui, g, i, label, 300.0);
         ui.d.text(&shown, BODY, Rect::new(r.x, r.y, 52.0, r.h), Align::Right, ui.t.text_dim);
         ui.slider(id(("slide", s)), Rect::new(r.x + 66.0, r.y, r.w - 70.0, r.h), s, range, on);
+    }
+
+    /// A card of names to switch on and off, as many per line as fit.
+    fn pills(&mut self, ui: &mut Ui, title: &str, items: Vec<(&'static str, bool, Action)>) {
+        const H: f32 = 28.0;
+        let (left, right) = (self.a.x + 14.0, self.a.right() - 14.0);
+        let (mut x, mut y) = (left, self.y + 34.0);
+        let mut cells = Vec::new();
+        for (s, on, action) in items {
+            let w = ui.d.measure(s, BODY, 300.0).ceil() + 24.0;
+            if x + w > right {
+                (x, y) = (left, y + H + 7.0);
+            }
+            cells.push((Rect::new(x, y, w, H), s, on, action));
+            x += w + 7.0;
+        }
+        let card = Rect::new(self.a.x, self.y, self.a.w, y + H + 13.0 - self.y);
+        ui.d.fill(card, 14.0, ui.t.card);
+        ui.d.text(title, CAPTION_BOLD, Rect::new(left, self.y + 9.0, right - left, 18.0), Align::Left, ui.t.text_dim);
+        for (r, s, on, action) in cells {
+            let nid = id(("pill", s));
+            let touch = ui.node(Node {
+                id: nid,
+                rect: r,
+                role: Role::Toggle,
+                label: s.into(),
+                action: Some(action),
+                alt: None,
+                checked: Some(on),
+                range: None,
+            });
+            ui.d.fill(r, H * 0.5, if on { ui.t.accent } else { ui.t.track.fade(0.75) });
+            ui.wash(r, H * 0.5, touch, ui.t.text);
+            ui.d.text(s, BODY, r, Align::Center, if on { ui.t.on_accent } else { ui.t.text });
+            ui.focus_ring(nid, r, H * 0.5);
+        }
+        self.y = card.bottom() + 12.0;
     }
 
     fn link(&mut self, ui: &mut Ui, label: S, action: Action) {
@@ -399,17 +436,27 @@ fn widgets(ui: &mut Ui, p: &mut Page, c: &Config, edit: Option<&str>) {
     let g = p.group(ui, 2);
     p.switch(ui, g, 1, S::DeskIcons, c.desktop.icons, Action::Set("desktop.icons", Setting::Flag(!c.desktop.icons)));
     p.switch(ui, g, 0, S::ShowWidgets, c.widgets.enabled, Action::Set("widgets.enabled", Setting::Flag(!c.widgets.enabled)));
-    let g = p.group(ui, Widget::ALL.len());
-    for (i, &w) in Widget::ALL.iter().enumerate() {
-        let s = match w {
-            Widget::Clock => S::WidgetClock,
-            Widget::Calendar => S::WidgetCalendar,
-            Widget::System => S::WidgetSystem,
-            Widget::Dial => S::WidgetDial,
-            Widget::Weather => S::WidgetWeather,
-            Widget::Media => S::WidgetMedia,
-        };
-        p.switch(ui, g, i, s, c.widgets.items.contains(&w), Action::Widget(w));
+    let name = |w: Widget| match w {
+        Widget::Clock => S::WidgetClock,
+        Widget::Calendar => S::WidgetCalendar,
+        Widget::System => S::WidgetSystem,
+        Widget::Dial => S::WidgetDial,
+        Widget::Weather => S::WidgetWeather,
+        Widget::Media => S::WidgetMedia,
+        Widget::World => S::WidgetWorld,
+        Widget::Sun => S::WidgetSun,
+        Widget::Network => S::WidgetNetwork,
+        Widget::Disks => S::WidgetDisks,
+        Widget::Date => S::WidgetDate,
+    };
+    let l = ui.lang;
+    let items = Widget::ALL.iter().map(|w| (name(*w).get(l), c.widgets.items.contains(w), Action::Widget(*w))).collect();
+    p.pills(ui, "Widgets", items);
+    if c.widgets.items.contains(&Widget::World) {
+        let shown = &c.widgets.cities[..c.widgets.cities.len().min(4)];
+        let cities = City::ALL.iter().map(|k| (k.name(l), shown.contains(k), Action::City(*k))).collect();
+        let title = ui.tr(S::Cities);
+        p.pills(ui, title, cities);
     }
     let g = p.group(ui, 1);
     let (r, label) = p.row(ui, g, 0, S::City, 220.0);

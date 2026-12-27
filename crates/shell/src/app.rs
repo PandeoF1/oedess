@@ -10,7 +10,7 @@ use std::rc::Rc;
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
-use oedess_core::config::{self, Config, Edge, GlassMode, Module, Motion, Screens, Visibility, Widget};
+use oedess_core::config::{self, City, Config, Edge, GlassMode, Module, Motion, Screens, Visibility, Widget};
 use oedess_core::geom::Rect;
 use oedess_core::search;
 use oedess_core::style::{BarShape, System, Theme};
@@ -186,6 +186,9 @@ pub struct App {
     player: Option<Player>,
     /// The progress of the track moves on once a second.
     beat_at: Instant,
+    zones: Vec<look::Zone>,
+    /// When the bytes of the network were last counted, and how many had come and gone.
+    traffic_seen: Option<(Instant, u64, u64)>,
     /// The city asked about, when to ask again, and where the answer will come.
     weather_city: String,
     weather_at: Option<Instant>,
@@ -354,6 +357,8 @@ impl App {
             picked_at: None,
             player: None,
             beat_at: now,
+            zones: Vec::new(),
+            traffic_seen: None,
             weather_city: String::new(),
             weather_at: None,
             weather: None,
@@ -549,7 +554,7 @@ impl App {
             }
         }
         if now >= self.clock_at {
-            self.model.clock = look::time();
+            (self.model.clock, self.model.utc) = look::time();
             self.clock_at = now + Duration::from_millis(look::next_tick(&self.cfg.bar.time) + 5);
             let (d, t) = look::clock(&self.cfg.bar.date, &self.cfg.bar.time, &self.cfg.language);
             if (&d, &t) != (&self.model.bar.date, &self.model.bar.time) {
@@ -557,9 +562,7 @@ impl App {
                 self.redraw_bar();
                 self.screens.iter_mut().for_each(Screen::redraw_widgets);
                 self.read_calendar();
-                if self.widget(Widget::System) {
-                    self.model.about.disk = about::disk();
-                }
+                self.read_desk();
             }
             self.read_power();
             self.check_trash();
@@ -967,7 +970,10 @@ impl App {
                 self.p.icons.remove(id);
             }
         }
-        let city = if self.widget(Widget::Weather) { self.cfg.weather.city.trim() } else { "" };
+        let world = self.widget(Widget::World);
+        self.zones = look::zones(if world { &self.cfg.widgets.cities[..self.cfg.widgets.cities.len().min(4)] } else { &[] });
+        self.read_desk();
+        let city = if self.widget(Widget::Weather) || self.widget(Widget::Sun) { self.cfg.weather.city.trim() } else { "" };
         if city != self.weather_city {
             self.weather_city = city.to_owned();
             (self.model.weather, self.model.weather_failed, self.weather) = (None, false, None);
@@ -1197,6 +1203,31 @@ impl App {
         }
     }
 
+    /// What the widgets show and that changes slowly.
+    fn read_desk(&mut self) {
+        self.model.world = look::world(&self.zones, self.lang);
+        if self.widget(Widget::System) {
+            self.model.about.disk = about::disk();
+        }
+        self.model.drives = if self.widget(Widget::Disks) { about::drives() } else { Vec::new() };
+    }
+
+    /// How much went through the network since the last sample.
+    fn read_traffic(&mut self) {
+        if !self.widget(Widget::Network) {
+            self.traffic_seen = None;
+            return;
+        }
+        let now = Instant::now();
+        let Some(d) = net::details() else { return };
+        if let Some((at, received, sent)) = self.traffic_seen.replace((now, d.received, d.sent)) {
+            let t = (now - at).as_secs_f32().max(0.1);
+            let s = &mut self.model.flow;
+            (s.down, s.up) = (d.received.saturating_sub(received) as f32 / t, d.sent.saturating_sub(sent) as f32 / t);
+            s.past.push(s.down + s.up);
+        }
+    }
+
     /// Whether the progress of a track is on display.
     fn beats(&self) -> bool {
         let card = self.widget(Widget::Media) && self.screens.iter().any(|s| s.widgets.is_some() && !s.widgets_covered);
@@ -1220,10 +1251,9 @@ impl App {
         self.model.weather_failed = answer.is_none();
         // Without news, yesterday's forecast is still better than none.
         if let Some(f) = answer {
-            let language = self.cfg.language.clone();
-            let day = |(date, code, high, low)| Day { day: look::weekday(&language, date), code, high, low };
-            let Forecast { city, now, code, daylight, days } = f;
-            self.model.weather = Some(Weather { city, now, code, daylight, days: days.into_iter().map(day).collect() });
+            let Forecast { city, now, code, daylight, high, low, hours, sun, offset } = f;
+            let hours = hours.into_iter().map(|(hour, code, daylight, heat)| Hour { hour, code, daylight, heat }).collect();
+            self.model.weather = Some(Weather { city, now, code, daylight, high, low, hours, sun, offset });
         }
         self.screens.iter_mut().for_each(Screen::redraw_widgets);
     }
@@ -1665,7 +1695,7 @@ impl App {
         let shown = |m| [&self.cfg.bar.left, &self.cfg.bar.center, &self.cfg.bar.right].iter().any(|l| l.contains(&m));
         let detail = matches!(self.panel(), Some(PanelKind::Cpu | PanelKind::Memory | PanelKind::Gpu));
         let bar = shown(Module::Cpu) || shown(Module::Memory) || shown(Module::Gpu);
-        let card = self.widget(Widget::System);
+        let card = self.widget(Widget::System) || self.widget(Widget::Network);
         detail
             || self.tasks.is_some()
             || self.screens.iter().any(|s| bar && s.bar.is_some() && !s.fullscreen || card && s.widgets.is_some() && !s.widgets_covered)
@@ -1705,7 +1735,8 @@ impl App {
             }
         }
         self.redraw_bar();
-        if self.widget(Widget::System) {
+        self.read_traffic();
+        if self.widget(Widget::System) || self.widget(Widget::Network) {
             self.screens.iter_mut().for_each(Screen::redraw_widgets);
         }
     }

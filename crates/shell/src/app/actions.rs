@@ -225,6 +225,19 @@ impl App {
                 self.edit(|src| config::edit(src, "widgets.items", Some(list.clone().into())));
                 return Ok(());
             }
+            Action::City(c) => {
+                let mut cities = self.cfg.widgets.cities.clone();
+                match cities.iter().position(|x| *x == c) {
+                    Some(i) => drop(cities.remove(i)),
+                    None => {
+                        cities.truncate(3);
+                        cities.push(c);
+                    }
+                }
+                let list: toml_edit::Array = City::ALL.iter().filter(|c| cities.contains(c)).map(|c| c.key()).collect();
+                self.edit(|src| config::edit(src, "widgets.cities", Some(list.clone().into())));
+                return Ok(());
+            }
             Action::Piece(m) => {
                 let b = &mut self.cfg.bar;
                 let lists = [&mut b.left, &mut b.center, &mut b.right];

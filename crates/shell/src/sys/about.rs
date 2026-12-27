@@ -1,12 +1,12 @@
 //! What "About This PC" says.
 
-use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+use windows::Win32::Storage::FileSystem::{GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives};
 use windows::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegGetValueW};
 use windows::Win32::System::SystemInformation::{ComputerNameDnsHostname, GetComputerNameExW, GetTickCount64};
 use windows::core::{PCWSTR, PWSTR, w};
 
 use super::{from_wide, wide};
-use crate::model::About;
+use crate::model::{About, Drive};
 
 const VERSION: PCWSTR = w!("SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion");
 
@@ -47,6 +47,24 @@ pub fn read(graphics: String, screens: String) -> About {
 }
 
 /// Bytes on the system drive: free, total.
+/// The disks inside the computer.
+pub fn drives() -> Vec<Drive> {
+    // Those of the network may take seconds to answer.
+    const FIXED: u32 = 3;
+    let all = unsafe { GetLogicalDrives() };
+    let of = |i: u8| {
+        let name = format!("{}:", (b'A' + i) as char);
+        let root = wide(format!("{name}\\"));
+        if all >> i & 1 == 0 || unsafe { GetDriveTypeW(&root) } != FIXED {
+            return None;
+        }
+        let (mut free, mut total) = (0, 0);
+        unsafe { GetDiskFreeSpaceExW(&root, Some(&mut free), Some(&mut total), None) }.ok()?;
+        Some(Drive { name, free, total })
+    };
+    (0..26).filter_map(of).collect()
+}
+
 pub fn disk() -> (u64, u64) {
     let (mut free, mut total) = (0, 0);
     let drive = std::env::var("SystemDrive").unwrap_or("C:".into()) + "\\";

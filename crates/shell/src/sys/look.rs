@@ -2,18 +2,21 @@
 
 use oedess_core::calendar::Date;
 use oedess_core::color::Color;
+use oedess_core::config::City;
 use oedess_core::style::System;
+use oedess_core::text::Lang;
 use windows::Win32::Foundation::{HWND, LPARAM, SYSTEMTIME, WPARAM};
 use windows::Win32::Globalization::*;
 use windows::Win32::System::Registry::*;
-use windows::Win32::System::SystemInformation::GetLocalTime;
+use windows::Win32::System::SystemInformation::{GetLocalTime, GetSystemTime};
+use windows::Win32::System::Time::*;
 use windows::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyboardLayout, GetKeyboardLayoutList, HKL};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{BOOL, HSTRING, PCWSTR, w};
 
 use super::{from_wide, wide};
-use crate::model::Calendar;
+use crate::model::{Calendar, WorldClock};
 
 fn dword(key: PCWSTR, value: PCWSTR) -> Option<u32> {
     let mut v = 0u32;
@@ -110,15 +113,40 @@ fn dated(locale: &str, date: Date, pattern: &str) -> String {
     String::from_utf16_lossy(&b[..(n - 1).max(0) as usize])
 }
 
-/// `lun`, `Mon`. `lang` is the configured language.
-pub fn weekday(lang: &str, date: Date) -> String {
-    dated(if lang == "auto" { "" } else { lang }, date, "ddd").trim_end_matches('.').to_owned()
+/// Hours and minutes here, and minutes since midnight of universal time.
+pub fn time() -> ((u32, u32), u32) {
+    let (t, u) = unsafe { (GetLocalTime(), GetSystemTime()) };
+    ((t.wHour as u32, t.wMinute as u32), u.wHour as u32 * 60 + u.wMinute as u32)
 }
 
-/// Hours and minutes, for a clock with hands.
-pub fn time() -> (u32, u32) {
-    let t = unsafe { GetLocalTime() };
-    (t.wHour as u32 % 12, t.wMinute as u32)
+pub type Zone = (City, DYNAMIC_TIME_ZONE_INFORMATION);
+
+/// The rules of the time zones of these places, as Windows knows them.
+pub fn zones(cities: &[City]) -> Vec<Zone> {
+    let mut all = Vec::new();
+    let mut z = DYNAMIC_TIME_ZONE_INFORMATION::default();
+    while !cities.is_empty() && unsafe { EnumDynamicTimeZoneInformation(all.len() as u32, &mut z) } == 0 {
+        all.push(z);
+    }
+    let of = |c: &City| all.iter().find(|z| from_wide(&z.TimeZoneKeyName) == c.zone()).map(|z| (*c, *z));
+    cities.iter().filter_map(of).collect()
+}
+
+pub fn world(zones: &[Zone], lang: Lang) -> Vec<WorldClock> {
+    let minutes = |t: &SYSTEMTIME| {
+        let day = Date::new(t.wYear as i32, t.wMonth as u32, t.wDay as u32).number();
+        (day, day * 1440 + t.wHour as i64 * 60 + t.wMinute as i64)
+    };
+    let (here, utc) = unsafe { (GetLocalTime(), GetSystemTime()) };
+    let here = minutes(&here);
+    let of = |(c, z): &Zone| {
+        let mut t = SYSTEMTIME::default();
+        unsafe { SystemTimeToTzSpecificLocalTimeEx(Some(z), &utc, &mut t) }.ok()?;
+        let there = minutes(&t);
+        let day = (there.0 - here.0) as i32;
+        Some(WorldClock { name: c.name(lang), minutes: (there.1 % 1440) as u32, day, ahead: (there.1 - here.1) as i32 })
+    };
+    zones.iter().filter_map(of).collect()
 }
 
 /// The page of the calendar `months` away from today. `lang` is the configured language.

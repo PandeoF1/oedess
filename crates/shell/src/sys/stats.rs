@@ -28,12 +28,18 @@ struct CoreTimes {
     _pad: u32,
 }
 
+/// 50 ms, in units of 100 ns: the clocks of Windows move in steps of 15.
+const TOO_SOON: i64 = 500_000;
+
 #[derive(Default)]
 pub struct Sampler {
     cores: Vec<CoreTimes>,
     processes: HashMap<u32, i64>,
     /// Total processor time, idle included, at the last process sample.
     clock: i64,
+    /// What each program used then.
+    shares: HashMap<String, f32>,
+    load: Vec<f32>,
 }
 
 pub struct Row {
@@ -56,7 +62,11 @@ impl Sampler {
             return Vec::new();
         }
         now.truncate(len as usize / size_of::<CoreTimes>());
-        let load = now
+        let spent = |c: &[CoreTimes]| c.iter().map(|c| c.kernel + c.user).sum::<i64>();
+        if self.cores.len() == now.len() && spent(&now) - spent(&self.cores) < TOO_SOON * now.len() as i64 {
+            return self.load.clone();
+        }
+        let load: Vec<f32> = now
             .iter()
             .enumerate()
             .map(|(i, n)| {
@@ -66,6 +76,7 @@ impl Sampler {
             })
             .collect();
         self.cores = now;
+        self.load.clone_from(&load);
         load
     }
 
@@ -75,6 +86,8 @@ impl Sampler {
         let clock: i64 = self.cores.iter().map(|c| c.kernel + c.user).sum();
         let elapsed = (clock - self.clock).max(1) as f32;
         let first = self.processes.is_empty();
+        // Two looks at the same instant: there is nothing to divide by, and what was true still is.
+        let again = !first && clock - self.clock < TOO_SOON * self.cores.len().max(1) as i64;
         let mut seen = HashMap::new();
         let mut rows: HashMap<String, Row> = HashMap::new();
         let mut at = 0usize;
@@ -98,14 +111,22 @@ impl Sampler {
             }
             at += next;
         }
+        let mut rows: Vec<Row> = rows.into_values().collect();
+        if again {
+            rows.iter_mut().for_each(|r| r.cpu = self.shares.get(&r.name).copied().unwrap_or(0.0));
+            return rows;
+        }
+        rows.iter_mut().for_each(|r| r.cpu = r.cpu.clamp(0.0, 1.0));
+        self.shares = rows.iter().filter(|r| r.cpu > 0.0).map(|r| (r.name.clone(), r.cpu)).collect();
         self.processes = seen;
         self.clock = clock;
-        rows.into_values().collect()
+        rows
     }
 
     /// Forgets the process table; nothing is kept while no panel is open.
     pub fn rest(&mut self) {
         self.processes = HashMap::new();
+        self.shares = HashMap::new();
     }
 }
 
@@ -236,6 +257,19 @@ mod tests {
         let me = me.file_stem().unwrap().to_string_lossy().to_lowercase();
         let row = rows.iter().find(|r| r.name.to_lowercase() == me).expect("own process");
         assert!(row.cpu > 0.0 && row.cpu <= 1.01, "{}", row.cpu);
+    }
+
+    #[test]
+    fn looking_twice_at_once_makes_no_wild_figures() {
+        let mut s = Sampler::default();
+        s.cores();
+        s.processes();
+        for _ in 0..4 {
+            // With and without a look at the cores in between.
+            assert!(s.processes().iter().all(|r| (0.0..=1.0).contains(&r.cpu)));
+            s.cores();
+            assert!(s.processes().iter().all(|r| (0.0..=1.0).contains(&r.cpu)));
+        }
     }
 
     #[test]

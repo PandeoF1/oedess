@@ -50,8 +50,8 @@ solid = true                # hide the wallpaper behind the bar while a maximise
 date = "ddd d MMM"          # Windows date pattern, empty to hide
 time = "HH:mm"
 left = ["logo", "app", "menus"]
-center = []
-right = ["music", "tray", "memory", "cpu", "gpu", "gamepads", "volume", "network", "battery", "input", "search", "control", "clock"]
+center = ["music"]
+right = ["tray", "memory", "cpu", "gpu", "gamepads", "volume", "network", "battery", "input", "search", "control", "clock"]
 
 [bar.apps]                  # notification icons, by program name: true = in the bar, false = behind the arrows
 # discord = true
@@ -68,8 +68,11 @@ city = ""                   # asked to open-meteo.com; nothing leaves this compu
 
 [widgets]
 enabled = false             # cards on the desktop of the main screen, below every window
-# clock | dial | weather | music | system | calendar
-items = ["clock", "weather", "music", "system", "calendar"]
+# weather | world-clocks | music | calendar | sun | clock | network | system | disks | date | dial
+items = ["weather", "world-clocks", "music", "calendar", "sun", "clock", "network", "system"]
+# paris | london | new-york | montreal | los-angeles | mexico | sao-paulo | casablanca | cairo | istanbul | moscow | dubai
+# mumbai | bangkok | beijing | seoul | tokyo | sydney | auckland | reunion. Four of them fit.
+cities = ["new-york", "london", "dubai", "tokyo"]
 
 [monitor]
 interval = 3.0              # seconds between samples while no panel is open

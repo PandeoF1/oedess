@@ -3,9 +3,10 @@
 use oedess_core::geom::Rect;
 use oedess_core::text::S;
 
+use crate::gfx::atlas::{TextStyle, Weight};
 use crate::gfx::draw::{Align, IconDraw};
 use crate::gfx::glyphs::Glyph;
-use crate::model::{Action, MediaOp, Model};
+use crate::model::{Action, MediaOp, Model, Playing};
 use crate::ui::{BODY, CAPTION, Node, Range, Role, STRONG, Ui, id};
 
 pub const HEIGHT: f32 = 124.0;
@@ -64,8 +65,65 @@ pub fn draw(ui: &mut Ui, a: Rect, m: &Model) {
     if p.track.length < 1.0 {
         return;
     }
-    let (now, share) = (p.now(), (p.now() / p.track.length).clamp(0.0, 1.0));
     let line = Rect::new(a.x, a.y + COVER + 14.0, a.w, 14.0);
+    progress(ui, line, p);
+    let times = Rect::new(a.x, line.bottom() + 1.0, a.w, 15.0);
+    ui.d.text(&clock(p.now()), CAPTION, times, Align::Left, t.text_dim);
+    ui.d.text(&clock(p.track.length), CAPTION, times, Align::Right, t.text_dim);
+}
+
+/// The same on the desktop, with a larger cover.
+pub fn card(ui: &mut Ui, a: Rect, m: &Model) {
+    let t = ui.t;
+    let cover = Rect::new(a.x, a.y, a.h, a.h);
+    let c = Rect::new(cover.right() + 16.0, a.y, a.right() - cover.right() - 16.0, a.h);
+    let playing = m.playing.as_ref();
+    let nid = id("cover");
+    let label = ui.tr(S::OpenPlayer);
+    let touch = playing.map(|p| ui.button(nid, cover, label, Action::Open(format!("shell:AppsFolder\\{}", p.track.source))));
+    match playing.and_then(|p| p.cover) {
+        Some(icon) => ui.d.icon(IconDraw { id: icon, rect: cover, radius: 14.0, glyph: 0.0, ink: t.text, opacity: 1.0 }),
+        None => {
+            ui.d.fill(cover, 14.0, t.track);
+            ui.d.glyph(Glyph::Music, cover.inset(cover.w * 0.3), t.text_dim);
+        }
+    }
+    if let Some(touch) = touch {
+        ui.wash(cover, 14.0, touch, t.text);
+        ui.focus_ring(nid, cover, 14.0);
+    }
+    let Some(p) = playing else {
+        let s = ui.tr(S::NothingPlaying);
+        ui.d.text(s, STRONG, Rect::new(c.x, c.y + 20.0, c.w, 22.0), Align::Center, t.text);
+        ui.label(id("nothing-playing"), c, s.into());
+        for (i, g) in [Glyph::SkipBack, Glyph::Play, Glyph::SkipNext].into_iter().enumerate() {
+            ui.d.glyph(g, Rect::new(c.x + c.w * 0.5 - 13.0 + (i as f32 - 1.0) * 52.0, c.y + 78.0, 26.0, 26.0), t.text_dim);
+        }
+        return;
+    };
+    ui.d.text(&p.track.title, TextStyle::new(15.0, Weight::Semibold), Rect::new(c.x, c.y + 4.0, c.w, 22.0), Align::Left, t.text);
+    ui.d.text(&p.track.artist, BODY, Rect::new(c.x, c.y + 26.0, c.w, 18.0), Align::Left, t.text_dim);
+    ui.label(id("track"), Rect::new(c.x, c.y, c.w, 46.0), format!("{}, {}", p.track.title, p.track.artist));
+    if p.track.length >= 1.0 {
+        progress(ui, Rect::new(c.x, c.y + 54.0, c.w, 14.0), p);
+    }
+    let toggle = if p.track.playing { Glyph::Pause } else { Glyph::Play };
+    let buttons = [
+        (Glyph::SkipBack, S::Previous, MediaOp::Previous, 22.0),
+        (toggle, S::PlayPause, MediaOp::Toggle, 28.0),
+        (Glyph::SkipNext, S::Next, MediaOp::Next, 22.0),
+    ];
+    for (i, (g, s, op, size)) in buttons.into_iter().enumerate() {
+        let b = Rect::new(c.x + c.w * 0.5 - 21.0 + (i as f32 - 1.0) * 52.0, c.bottom() - 44.0, 42.0, 42.0);
+        let label = ui.tr(s);
+        ui.icon_button(id(("player", i)), b, g, size, label, Action::Media(op));
+    }
+}
+
+/// How far the track is, and a way to go elsewhere in it.
+fn progress(ui: &mut Ui, line: Rect, p: &Playing) {
+    let t = ui.t;
+    let share = (p.now() / p.track.length).clamp(0.0, 1.0);
     let touch = ui.node(Node {
         id: id("seek"),
         // The node of a slider is wider than its track, for the knob.
@@ -81,9 +139,6 @@ pub fn draw(ui: &mut Ui, a: Rect, m: &Model) {
     let track = Rect::new(line.x, line.y + (line.h - h) * 0.5, line.w, h);
     ui.d.fill(track, h * 0.5, t.track);
     ui.d.fill(Rect { w: (track.w * share).max(h), ..track }, h * 0.5, t.accent);
-    let times = Rect::new(a.x, line.bottom() + 1.0, a.w, 15.0);
-    ui.d.text(&clock(now), CAPTION, times, Align::Left, t.text_dim);
-    ui.d.text(&clock(p.track.length), CAPTION, times, Align::Right, t.text_dim);
 }
 
 #[cfg(test)]

@@ -3,7 +3,6 @@
 
 use std::sync::mpsc::{Receiver, channel};
 
-use oedess_core::calendar::Date;
 use oedess_core::json::Json;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::Networking::WinHttp::*;
@@ -17,8 +16,20 @@ pub struct Forecast {
     pub now: f32,
     pub code: u8,
     pub daylight: bool,
-    /// Day, code, highest and lowest.
-    pub days: Vec<(Date, u8, f32, f32)>,
+    pub high: f32,
+    pub low: f32,
+    /// Hour, code, daylight, temperature.
+    pub hours: Vec<(u32, u8, bool, f32)>,
+    /// Sunrise and sunset, in minutes.
+    pub sun: Vec<(u32, u32)>,
+    /// Seconds ahead of universal time.
+    pub offset: i32,
+}
+
+/// The time in `2026-12-27T08:44`, in minutes since midnight.
+fn minutes(iso: &str) -> Option<u32> {
+    let (h, m) = iso.split_once('T')?.1.split_once(':')?;
+    Some(h.parse::<u32>().ok()? * 60 + m.get(..2)?.parse::<u32>().ok()?)
 }
 
 /// Asks away from the interface; `message` is posted to `window` when the answer, or the lack of one, is ready.
@@ -40,22 +51,33 @@ fn forecast(city: &str, language: &str) -> Option<Forecast> {
     let (lat, lon) = (number(&place, "latitude")?, number(&place, "longitude")?);
     let path = format!(
         "/v1/forecast?latitude={lat:.2}&longitude={lon:.2}&current=temperature_2m,weather_code,is_day\
-         &daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=5"
+         &hourly=temperature_2m,weather_code,is_day&forecast_hours=7\
+         &daily=temperature_2m_max,temperature_2m_min,sunrise,sunset&timezone=auto&forecast_days=2"
     );
     let j = Json::parse(&get(w!("api.open-meteo.com"), &path)?)?;
     let (now, daily) = (j.get("current")?, j.get("daily")?);
-    let days = (0..5).filter_map(|i| {
-        let v = |k: &str| daily.get(k)?.at(i)?.number();
-        let mut d = daily.get("time")?.at(i)?.text()?.split('-');
-        let date = Date::new(d.next()?.parse().ok()?, d.next()?.parse().ok()?, d.next()?.parse().ok()?);
-        Some((date, v("weather_code")? as u8, v("temperature_2m_max")? as f32, v("temperature_2m_min")? as f32))
+    let hourly = j.get("hourly")?;
+    // The first one has begun: its weather is already the large one.
+    let hours = (1..7).filter_map(|i| {
+        let v = |k: &str| hourly.get(k)?.at(i)?.number();
+        let hour = minutes(hourly.get("time")?.at(i)?.text()?)? / 60;
+        Some((hour, v("weather_code")? as u8, v("is_day") != Some(0.0), v("temperature_2m")? as f32))
     });
+    let sun = (0..2).filter_map(|i| {
+        let at = |k: &str| minutes(daily.get(k)?.at(i)?.text()?);
+        Some((at("sunrise")?, at("sunset")?))
+    });
+    let today = |k: &str| daily.get(k)?.at(0)?.number().map(|v| v as f32);
     Some(Forecast {
         city: place.get("name")?.text()?.to_owned(),
         now: number(now, "temperature_2m")? as f32,
         code: number(now, "weather_code")? as u8,
         daylight: number(now, "is_day") != Some(0.0),
-        days: days.collect(),
+        high: today("temperature_2m_max")?,
+        low: today("temperature_2m_min")?,
+        hours: hours.collect(),
+        sun: sun.collect(),
+        offset: number(&j, "utc_offset_seconds").unwrap_or(0.0) as i32,
     })
 }
 
@@ -105,5 +127,14 @@ fn get(host: PCWSTR, path: &str) -> Option<String> {
             }
         }
         String::from_utf8(all).ok()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn times_are_read() {
+        assert_eq!(super::minutes("2026-12-27T08:44"), Some(524));
+        assert_eq!(super::minutes("2026-12-27"), None);
     }
 }

@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 use oedess_core::calendar::Date;
 use oedess_core::color::Color;
-use oedess_core::config::{Appearance, Config, Edge, GlassMode, IconLook, Style, Wide, Widget};
+use oedess_core::config::{Appearance, City, Config, Edge, GlassMode, IconLook, Style, Wide, Widget};
 use oedess_core::geom::Rect;
 use oedess_core::smbios::MemoryModule;
 use oedess_core::style::{System, Theme};
@@ -504,6 +504,10 @@ fn demo(p: &mut Painter) -> Result<Model> {
         running: false,
         active: false,
     });
+    let mut flow = Traffic { down: 12.4e6, up: 3.0e4, ..Default::default() };
+    for v in stats.cpu.iter() {
+        flow.past.push(v * 2e7);
+    }
     Ok(Model {
         motionless: true,
         dock,
@@ -581,12 +585,25 @@ fn demo(p: &mut Painter) -> Result<Model> {
             now: 7.6,
             code: 2,
             daylight: true,
-            days: [("dim", 2, 9.0, 2.0), ("lun", 61, 7.0, 3.0), ("mar", 73, 2.0, -3.0), ("mer", 0, 4.0, -5.0), ("jeu", 95, 8.0, 1.0)]
-                .map(|(d, code, high, low)| Day { day: d.into(), code, high, low })
+            high: 9.0,
+            low: 2.0,
+            hours: [(10, 2, 7.0), (11, 2, 8.0), (12, 0, 9.0), (13, 61, 8.0), (14, 61, 8.0), (15, 3, 7.0)]
+                .map(|(hour, code, heat)| Hour { hour, code, daylight: true, heat })
                 .into(),
+            sun: vec![(499, 1002), (500, 1003)],
+            offset: 3600,
         }),
         weather_failed: false,
-        clock: (9, 26),
+        clock: (21, 26),
+        utc: 9 * 60 + 10,
+        world: [(City::NewYork, 926, 0, -360), (City::London, 1226, 0, -60), (City::Dubai, 26, 1, 180), (City::Tokyo, 326, 1, 480)]
+            .map(|(c, minutes, day, ahead)| WorldClock { name: c.name(Lang::Fr), minutes, day, ahead })
+            .into(),
+        drives: vec![
+            Drive { name: "C:".into(), free: 150 << 30, total: 931 << 30 },
+            Drive { name: "D:".into(), free: 640 << 30, total: 1863 << 30 },
+        ],
+        flow,
         desk_icons: ["Factures", "Vacances 2026", "Lettre de motivation.docx", "Budget.xlsx", "Studio"]
             .iter()
             .enumerate()

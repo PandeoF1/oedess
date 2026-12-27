@@ -1,7 +1,7 @@
 //! What the views show. Filled by `sys` on a real desktop and by `preview` when rendering pictures.
 
 use oedess_core::calendar::Date;
-use oedess_core::config::{Module, Widget};
+use oedess_core::config::{City, Module, Widget};
 use oedess_core::history::History;
 use oedess_core::smbios::MemoryModule;
 use oedess_core::tiling::Tile;
@@ -49,6 +49,8 @@ pub enum Action {
     DeskPick(String),
     DeskMenu(String),
     TidyDesk,
+    /// Show or hide the time of this place.
+    City(City),
     EditCity,
     /// Calendar pages forward or back; 0 returns to today.
     Month(i32),
@@ -444,14 +446,46 @@ pub struct Weather {
     /// WMO code, 0 for a clear sky.
     pub code: u8,
     pub daylight: bool,
-    pub days: Vec<Day>,
-}
-
-pub struct Day {
-    pub day: String,
-    pub code: u8,
     pub high: f32,
     pub low: f32,
+    /// The next ones.
+    pub hours: Vec<Hour>,
+    /// Sunrise and sunset, in minutes, today and tomorrow.
+    pub sun: Vec<(u32, u32)>,
+    /// Seconds between the time there and universal time.
+    pub offset: i32,
+}
+
+pub struct Hour {
+    pub hour: u32,
+    pub code: u8,
+    pub daylight: bool,
+    pub heat: f32,
+}
+
+pub struct WorldClock {
+    pub name: &'static str,
+    /// Since midnight there.
+    pub minutes: u32,
+    /// -1 when it is still yesterday there, 1 when it is already tomorrow.
+    pub day: i32,
+    /// Minutes ahead of here.
+    pub ahead: i32,
+}
+
+pub struct Drive {
+    /// `C:`
+    pub name: String,
+    pub free: u64,
+    pub total: u64,
+}
+
+/// Bytes per second.
+#[derive(Default)]
+pub struct Traffic {
+    pub down: f32,
+    pub up: f32,
+    pub past: History<SAMPLES>,
 }
 
 #[derive(Default)]
@@ -473,6 +507,11 @@ pub struct Model {
     pub weather_failed: bool,
     /// Hours and minutes.
     pub clock: (u32, u32),
+    /// Universal time, in minutes since midnight.
+    pub utc: u32,
+    pub world: Vec<WorldClock>,
+    pub drives: Vec<Drive>,
+    pub flow: Traffic,
     pub files: Vec<DeskFile>,
     pub desk_icons: std::collections::HashMap<String, IconId>,
     /// The file of the desktop that was clicked last.

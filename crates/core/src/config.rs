@@ -5,7 +5,9 @@
 
 use std::collections::BTreeMap;
 
+use crate::text::Lang;
 use serde::Deserialize;
+
 use toml_edit::{DocumentMut, Item, Table, Value};
 
 macro_rules! choice {
@@ -66,9 +68,75 @@ choice!(
         Center = "center",
     }
 );
-choice!(Widget {
-    Clock = "clock", Dial = "dial", Weather = "weather", Media = "music", System = "system", Calendar = "calendar",
-});
+choice!(
+    /// In the order they fill the desktop.
+    Widget {
+        Weather = "weather", World = "world-clocks", Media = "music", Calendar = "calendar", Sun = "sun", Clock = "clock",
+        Network = "network", System = "system", Disks = "disks", Date = "date", Dial = "dial",
+    }
+);
+choice!(
+    /// Places whose time the world clocks can show.
+    City {
+        Paris = "paris", London = "london", NewYork = "new-york", Montreal = "montreal", LosAngeles = "los-angeles", Mexico = "mexico",
+        SaoPaulo = "sao-paulo", Casablanca = "casablanca", Cairo = "cairo", Istanbul = "istanbul", Moscow = "moscow", Dubai = "dubai",
+        Mumbai = "mumbai", Bangkok = "bangkok", Beijing = "beijing", Seoul = "seoul", Tokyo = "tokyo", Sydney = "sydney",
+        Auckland = "auckland", Reunion = "reunion",
+    }
+);
+
+impl City {
+    pub fn name(self, l: Lang) -> &'static str {
+        let (en, fr) = match self {
+            Self::Paris => ("Paris", "Paris"),
+            Self::London => ("London", "Londres"),
+            Self::NewYork => ("New York", "New York"),
+            Self::Montreal => ("Montreal", "Montréal"),
+            Self::LosAngeles => ("Los Angeles", "Los Angeles"),
+            Self::Mexico => ("Mexico City", "Mexico"),
+            Self::SaoPaulo => ("São Paulo", "São Paulo"),
+            Self::Casablanca => ("Casablanca", "Casablanca"),
+            Self::Cairo => ("Cairo", "Le Caire"),
+            Self::Istanbul => ("Istanbul", "Istanbul"),
+            Self::Moscow => ("Moscow", "Moscou"),
+            Self::Dubai => ("Dubai", "Dubaï"),
+            Self::Mumbai => ("Mumbai", "Bombay"),
+            Self::Bangkok => ("Bangkok", "Bangkok"),
+            Self::Beijing => ("Beijing", "Pékin"),
+            Self::Seoul => ("Seoul", "Séoul"),
+            Self::Tokyo => ("Tokyo", "Tokyo"),
+            Self::Sydney => ("Sydney", "Sydney"),
+            Self::Auckland => ("Auckland", "Auckland"),
+            Self::Reunion => ("Réunion", "La Réunion"),
+        };
+        if l == Lang::Fr { fr } else { en }
+    }
+
+    /// What Windows calls its time zone.
+    pub fn zone(self) -> &'static str {
+        match self {
+            Self::Paris => "Romance Standard Time",
+            Self::London => "GMT Standard Time",
+            Self::NewYork | Self::Montreal => "Eastern Standard Time",
+            Self::LosAngeles => "Pacific Standard Time",
+            Self::Mexico => "Central Standard Time (Mexico)",
+            Self::SaoPaulo => "E. South America Standard Time",
+            Self::Casablanca => "Morocco Standard Time",
+            Self::Cairo => "Egypt Standard Time",
+            Self::Istanbul => "Turkey Standard Time",
+            Self::Moscow => "Russian Standard Time",
+            Self::Dubai => "Arabian Standard Time",
+            Self::Mumbai => "India Standard Time",
+            Self::Bangkok => "SE Asia Standard Time",
+            Self::Beijing => "China Standard Time",
+            Self::Seoul => "Korea Standard Time",
+            Self::Tokyo => "Tokyo Standard Time",
+            Self::Sydney => "AUS Eastern Standard Time",
+            Self::Auckland => "New Zealand Standard Time",
+            Self::Reunion => "Mauritius Standard Time",
+        }
+    }
+}
 choice!(Motion { Auto = "auto", Full = "full", Reduced = "reduced" });
 choice!(
     /// Pieces of the menu bar.
@@ -189,6 +257,8 @@ pub struct Weather {
 pub struct Widgets {
     pub enabled: bool,
     pub items: Vec<Widget>,
+    /// Of the world clocks. Four of them fit.
+    pub cities: Vec<City>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -279,8 +349,8 @@ impl Default for Bar {
             date: "ddd d MMM".into(),
             time: "HH:mm".into(),
             left: vec![Logo, App, Menus],
-            center: vec![],
-            right: vec![Media, Tray, Memory, Cpu, Gpu, Pads, Volume, Network, Battery, Input, Search, Control, Clock],
+            center: vec![Media],
+            right: vec![Tray, Memory, Cpu, Gpu, Pads, Volume, Network, Battery, Input, Search, Control, Clock],
             order: vec![],
             apps: BTreeMap::new(),
         }
@@ -295,7 +365,7 @@ impl Default for Launcher {
 
 impl Default for Widgets {
     fn default() -> Self {
-        Self { enabled: false, items: vec![Widget::Clock, Widget::Weather, Widget::Media, Widget::System, Widget::Calendar] }
+        Self { enabled: false, items: Widget::ALL[..8].to_vec(), cities: vec![City::NewYork, City::London, City::Dubai, City::Tokyo] }
     }
 }
 
@@ -339,7 +409,8 @@ pub fn upgrade(src: &str) -> Option<String> {
             set("dock.visibility", Visibility::Smart.key().into())?;
         }
     }
-    if old.widgets.items == [Widget::Clock, Widget::Calendar, Widget::System] {
+    let five = [Widget::Clock, Widget::Weather, Widget::Media, Widget::System, Widget::Calendar];
+    if old.widgets.items == [Widget::Clock, Widget::Calendar, Widget::System] || old.widgets.items == five {
         let all: toml_edit::Array = Widgets::default().items.iter().map(|w| w.key()).collect();
         set("widgets.items", all.into())?;
     }
@@ -353,7 +424,11 @@ pub fn upgrade(src: &str) -> Option<String> {
     use Module::*;
     let first = [Tray, Memory, Cpu, Volume, Network, Battery, Input, Search, Control, Clock];
     let second = [Tray, Memory, Cpu, Gpu, Pads, Volume, Network, Battery, Input, Search, Control, Clock];
-    if old.bar.right == first || old.bar.right == second {
+    let third = [Media, Tray, Memory, Cpu, Gpu, Pads, Volume, Network, Battery, Input, Search, Control, Clock];
+    if old.bar.right == first || old.bar.right == second || old.bar.right == third {
+        if old.bar.center.is_empty() {
+            set("bar.center", toml_edit::Array::from_iter([Media.key()]).into())?;
+        }
         let all: toml_edit::Array = Bar::default().right.iter().map(|m| m.key()).collect();
         set("bar.right", all.into())?;
     }

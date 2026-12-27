@@ -8,8 +8,8 @@ use crate::gfx::GlassSpec;
 use crate::gfx::atlas::{TextStyle, Weight};
 use crate::gfx::draw::{Align, IconDraw};
 use crate::gfx::glyphs::Glyph;
-use crate::model::{Action, Charge, Link, MenuKind, Model, PanelKind, TrayIcon};
-use crate::ui::{BODY, BODY_MEDIUM, Id, Node, Role, STRONG, Ui, id};
+use crate::model::{Action, Charge, Link, MenuKind, Model, PanelKind, Playing, TrayIcon};
+use crate::ui::{BODY, BODY_MEDIUM, Id, Node, Role, STRONG, Touch, Ui, id};
 
 const PAD: f32 = 8.0;
 const GLYPH: f32 = 17.0;
@@ -97,8 +97,14 @@ impl BarView<'_> {
             .map(|modules| modules.iter().flat_map(|&k| self.measure(ui, k, m)).collect::<Vec<Piece>>());
         // On a narrow screen the menus go first: they are shortcuts, not information.
         let mut room = to - from - width(&sides[2]) - 2.0 * edge - 36.0;
+        // The middle one moves aside when the right one reaches that far, and goes when that is not enough.
+        let middle = width(&sides[1]);
+        let center = ((to - from - middle) * 0.5).min(room - middle + edge + 18.0);
+        if center < width(&sides[0][..sides[0].len().min(2)]) + edge + 18.0 {
+            sides[1].clear();
+        }
         if !sides[1].is_empty() {
-            room = room.min((to - from - width(&sides[1])) * 0.5 - edge - 18.0);
+            room = room.min(center - edge - 18.0);
         }
         while width(&sides[0]) > room && sides[0].len() > 1 {
             sides[0].pop();
@@ -112,7 +118,7 @@ impl BarView<'_> {
             let total = total + 2.0 * inner;
             let x = match side {
                 0 => from + edge,
-                1 => (from + to - total) * 0.5,
+                1 => from + center - inner,
                 _ => to - edge - total,
             }
             .round();
@@ -174,6 +180,10 @@ impl BarView<'_> {
             Module::Cpu | Module::Memory => one(GLYPH + 5.0 + SPARK_W),
             Module::Gpu if m.stats.card.is_none() => vec![],
             Module::Gpu => one(GLYPH + 5.0 + SPARK_W + if self.heat(m).is_some() { HEAT_W } else { 0.0 }),
+            Module::Media if self.center.contains(&k) => m.playing.as_ref().map_or(vec![], |p| {
+                let title = ui.d.measure(&p.track.title, BODY_MEDIUM, 220.0).ceil();
+                vec![Piece { what: What::Module(k), width: title + ISLAND }]
+            }),
             Module::Media => m.playing.as_ref().map_or(vec![], |p| one(18.0 + 7.0 + ui.d.measure(&p.track.title, BODY, 150.0).ceil())),
             Module::Pads if m.bar.pads.is_empty() => vec![],
             Module::Pads => one(GLYPH + 2.0 + if m.bar.pads.len() > 1 { 10.0 } else { 0.0 }),
@@ -207,6 +217,11 @@ impl BarView<'_> {
             checked: None,
             range: None,
         });
+        if let (What::Module(Module::Media), Some(p)) = (&what, m.playing.as_ref().filter(|_| self.center.contains(&Module::Media))) {
+            island(ui, r, p, touch);
+            ui.focus_ring(key, r.inset_xy(0.0, 2.0), r.h * 0.5);
+            return;
+        }
         let pill = r.inset_xy(1.0, (r.h - 24.0).max(6.0) * 0.5);
         if self.open == Some(action) {
             ui.d.fill(pill, 7.0, ink.alpha(0.20));
@@ -276,6 +291,32 @@ impl BarView<'_> {
             },
         }
         ui.focus_ring(key, pill, 7.0);
+    }
+}
+
+/// Room around the title of the island: the cover, the bars and the gaps.
+const ISLAND: f32 = 76.0;
+
+/// What is playing, in the middle of the bar: a black drop, whatever the wallpaper.
+fn island(ui: &mut Ui, r: Rect, p: &Playing, touch: Touch) {
+    let r = r.inset_xy(0.0, 2.0);
+    ui.d.fill(r, r.h * 0.5, Color::hex(0x050507));
+    ui.wash(r, r.h * 0.5, touch, Color::WHITE);
+    let ink = Color::WHITE.alpha(if p.track.playing { 1.0 } else { 0.62 });
+    let s = r.h - 8.0;
+    let c = Rect::new(r.x + 9.0, r.y + 4.0, s, s);
+    match p.cover {
+        Some(icon) => ui.d.icon(IconDraw { id: icon, rect: c, radius: 5.0, glyph: 0.0, ink, opacity: ink.a }),
+        None => ui.d.glyph(Glyph::Music, c, ink),
+    }
+    let bars = Rect::new(r.right() - 33.0, r.y, 21.0, r.h);
+    let line = Rect::new(c.right() + 8.0, r.y, bars.x - c.right() - 16.0, r.h);
+    ui.d.text(&p.track.title, BODY_MEDIUM, line, Align::Center, ink);
+    // They stand still: moving them would keep the graphics card awake for as long as the music plays.
+    let accent = ui.t.accent.mix(Color::WHITE, 0.25);
+    for (i, h) in [0.45, 0.8, 1.0, 0.6, 0.85].into_iter().enumerate() {
+        let h = if p.track.playing { 13.0 * h } else { 3.0 };
+        ui.d.fill(Rect::new(bars.x + i as f32 * 4.4, r.y + (r.h - h) * 0.5, 2.6, h), 1.3, accent.alpha(ink.a));
     }
 }
 
