@@ -334,6 +334,9 @@ strings! {
     IconSize: "Icon size", "Taille des icônes";
     Magnification: "Magnification", "Agrandissement";
     ZoomOnHover: "Enlarge icons under the pointer", "Agrandir les icônes au survol";
+    IslandLook: "Music at the top", "Musique en haut de l'écran";
+    IslandCover: "Cover", "Pochette";
+    IslandHover: "Open it under the pointer", "L'ouvrir au passage de la souris";
     MergeTitles: "Merge title bars of maximized windows", "Fondre le titre des fenêtres agrandies";
     BarSolid: "Solid above maximized windows", "Pleine au-dessus d’une fenêtre agrandie";
     Icons: "Icons", "Icônes";

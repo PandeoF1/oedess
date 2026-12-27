@@ -36,30 +36,53 @@ use crate::ui::Ui;
 pub const MARGIN: f32 = 32.0;
 
 /// The opening motion shared by every popup: it slides a few pixels into place while fading in.
-pub struct Reveal(Spring, f32);
+pub struct Reveal(Spring, f32, Option<(f32, f32)>);
 
 impl Default for Reveal {
     fn default() -> Self {
         let mut s = Spring::new(0.0, 0.26, 0.86);
         s.target = 1.0;
-        Self(s, -12.0)
+        Self(s, -12.0, None)
     }
 }
 
 impl Reveal {
     /// Skips the motion.
     pub fn done() -> Self {
-        Self(Spring::new(1.0, 0.26, 0.86), 0.0)
+        Self(Spring::new(1.0, 0.26, 0.86), 0.0, None)
     }
 
     /// For what opens above the dock.
     pub fn rising() -> Self {
-        Self(Self::default().0, 12.0)
+        Self(Self::default().0, 12.0, None)
+    }
+
+    /// For what grows out of something of this size, at the middle of its upper edge.
+    pub fn growing(from: (f32, f32)) -> Self {
+        let mut s = Spring::new(0.0, 0.34, 0.80);
+        s.target = 1.0;
+        Self(s, 0.0, Some(from))
+    }
+
+    /// Stopped on its way.
+    pub fn held(from: (f32, f32), at: f32) -> Self {
+        Self(Spring::new(at, 0.34, 0.80), 0.0, Some(from))
+    }
+
+    /// What it grows out of, where it is now, and how far that is, a little past 1 at times.
+    pub fn grow(&mut self, ui: &mut Ui, r: Rect) -> (Rect, Rect, f32) {
+        if ui.still {
+            self.0.jump(self.0.target);
+        }
+        ui.moving |= self.0.step(ui.dt);
+        let (w, h) = self.2.unwrap_or((r.w, r.h));
+        let from = Rect::new(r.center().0 - w * 0.5, r.y, w, h);
+        (from, from.toward(&r, self.0.value.max(0.0)), self.0.value)
     }
 
     pub fn close(&mut self) {
         self.0.target = 0.0;
-        self.0.response = 0.11;
+        self.0.response = if self.2.is_some() { 0.20 } else { 0.11 };
         self.0.damping = 1.0;
     }
 

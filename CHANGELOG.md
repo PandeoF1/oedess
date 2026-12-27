@@ -12,6 +12,7 @@ Lighter panels, and music in its own colours.
 
 - **Control centre** in separate pieces of glass, with what is playing in the corner.
 - **Memory** on the desktop, as a liquid that rises when it fills up. Choose it in Settings, Desktop.
+- **Music opens out of its drop** at the top of the screen, as soon as the pointer stays on it. Black, glass, or its cover: choose in Settings, Glass.
 
 ### Better
 

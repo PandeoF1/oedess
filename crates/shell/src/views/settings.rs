@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use oedess_core::color::Color;
 use oedess_core::config::{
-    Appearance, City, Config, DeskIcons, Edge, GlassMode, IconLook, Module, Motion, Screens, Style, Visibility, Wide, Widget,
+    Appearance, City, Config, DeskIcons, Edge, GlassMode, IconLook, Island, Module, Motion, Screens, Style, Visibility, Wide, Widget,
 };
 use oedess_core::field::Field;
 use oedess_core::geom::Rect;
@@ -436,6 +436,12 @@ fn glass(ui: &mut Ui, p: &mut Page, c: &Config) {
     p.slide(ui, g, 2, S::Tint, unit(o.tint.a), pct(o.tint.a), |v| Action::Set("glass.tint", Setting::Number(v)));
     p.slide(ui, g, 3, S::Dispersion, unit(o.dispersion), pct(o.dispersion), |v| Action::Set("glass.dispersion", Setting::Number(v)));
     p.link(ui, S::Reset, Action::ResetGlass);
+    p.y += 10.0;
+    let g = p.group(ui, 2);
+    let look = |s, v: Island| (s, c.bar.island == v, text("bar.island", v.key()));
+    let looks = vec![look(S::Black, Island::Black), look(S::Glass, Island::Glass), look(S::IslandCover, Island::Cover)];
+    p.choice(ui, g, 0, S::IslandLook, "island", 270.0, looks);
+    p.switch(ui, g, 1, S::IslandHover, c.bar.island_hover, Action::Set("bar.island_hover", Setting::Flag(!c.bar.island_hover)));
 }
 
 fn dock(ui: &mut Ui, p: &mut Page, c: &Config) {

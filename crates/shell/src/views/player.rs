@@ -1,9 +1,13 @@
 //! What is playing: its cover, where it is, and the usual three buttons.
 
 use oedess_core::color::Color;
+use oedess_core::config::Island;
 use oedess_core::geom::Rect;
+use oedess_core::style::Optics;
 use oedess_core::text::S;
 
+use super::Reveal;
+use crate::gfx::GlassSpec;
 use crate::gfx::atlas::{TextStyle, Weight};
 use crate::gfx::draw::{Align, IconDraw};
 use crate::gfx::glyphs::Glyph;
@@ -251,6 +255,134 @@ pub fn card(ui: &mut Ui, r: Rect, radius: f32, m: &Model) {
         ui.icon_button(id(("player", i)), b, g, size, label, Action::Media(op));
     }
     volume(ui, Rect::new(c.x, c.bottom() - 20.0, c.w, 18.0), p);
+}
+
+/// How wide the island is once open.
+pub const ISLAND: f32 = 380.0;
+const EDGE: f32 = 18.0;
+const FACE: f32 = 54.0;
+
+/// Where the volume and the other players are, from the top of the island.
+fn island_lines(p: &Playing) -> (f32, f32) {
+    let volume = EDGE + FACE + 12.0 + if p.track.length >= 1.0 { 24.0 } else { 0.0 } + 42.0;
+    (volume, volume + if p.volume.is_some() { 26.0 } else { 2.0 })
+}
+
+pub fn island_height(m: &Model) -> f32 {
+    let Some(p) = &m.playing else { return 2.0 * EDGE + FACE };
+    let n = m.others.len().min(MOST) as f32;
+    island_lines(p).1 + if n > 0.0 { 14.0 + n * OTHER + 10.0 } else { 8.0 }
+}
+
+/// Bright enough to stand out on black, whatever the cover.
+pub(super) fn vivid(p: &Playing, accent: Color) -> Color {
+    let c = p.tone.unwrap_or(accent);
+    let most = c.r.max(c.g).max(c.b).max(0.05);
+    Color { r: c.r / most, g: c.g / most, b: c.b / most, a: 1.0 }.mix(Color::WHITE, 0.25)
+}
+
+/// The latest sound in the middle, on its way to the sides.
+pub(super) fn waves(ui: &mut Ui, r: Rect, p: &Playing, pulse: Option<[f32; 3]>, c: Color) {
+    let heights = pulse.map_or([0.45, 0.8, 1.0, 0.6, 0.85], |[a, b, c]| [c * 0.8, b * 0.9, a, b * 0.9, c * 0.8]);
+    let (step, w) = (r.w / 4.6, r.w * 0.13);
+    for (i, h) in heights.into_iter().enumerate() {
+        let h = if p.track.playing { w + (r.h - w) * h.clamp(0.0, 1.0) } else { w };
+        ui.d.fill(Rect::new(r.x + i as f32 * step, r.y + (r.h - h) * 0.5, w, h), w * 0.5, c);
+    }
+}
+
+/// The drop in the middle of the bar, grown into a panel: `a` once it is open.
+pub fn island(ui: &mut Ui, reveal: &mut Reveal, a: Rect, look: Island, p: &Playing, m: &Model) {
+    let (from, r, k) = reveal.grow(ui, a);
+    let t = ui.t;
+    let open = k.clamp(0.0, 1.0);
+    let radius = from.h * 0.5 + (30.0 - from.h * 0.5) * open;
+    ui.d.glass(GlassSpec {
+        rect: r,
+        second: None,
+        radius,
+        reach: 0.0,
+        optics: Optics { bezel: t.panel.bezel.min(r.h * 0.2), ..t.panel },
+        picture: ui.picture,
+        calm: 1.0,
+        shadow: t.shadow * open,
+        opacity: 1.0,
+    });
+    match look {
+        Island::Glass => {}
+        Island::Cover => ground(ui, r, radius, p),
+        Island::Black => {
+            // Twice the same: it stays black for longer, then clears up quickly.
+            let foot = Color::BLACK.alpha(1.0 - 0.88 * open);
+            ui.d.gradient(r, radius, Color::BLACK, foot);
+            ui.d.gradient(r, radius, Color::BLACK, foot);
+        }
+    }
+    // The cover and the sound were there before: they only move.
+    let small = Rect::new(from.x + 8.0, from.y + 4.0, from.h - 8.0, from.h - 8.0);
+    let big = Rect::new(a.x + EDGE, a.y + EDGE, FACE, FACE);
+    let face = small.toward(&big, k);
+    let bars = Rect::new(from.right() - 31.0, from.y + 6.0, 20.0, from.h - 12.0);
+    let bars = bars.toward(&Rect::new(a.right() - EDGE - 32.0, a.y + EDGE + 13.0, 30.0, 26.0), k);
+    waves(ui, bars, p, m.pulse, if look == Island::Glass { t.text } else { vivid(p, t.accent) });
+
+    // The rest keeps to what is there of the pane: each line comes in once there is room for it.
+    let whole = ui.d.opacity;
+    let come = whole * ((open - 0.45) / 0.45).clamp(0.0, 1.0);
+    let line = |bottom: f32| come * ((r.bottom() - bottom) / 14.0).clamp(0.0, 1.0);
+    let l = Rect { y: a.y, h: a.h, ..r };
+    ui.d.opacity = line(big.bottom());
+    let shown = swapped(ui, m);
+    let nid = id("cover");
+    let label = ui.tr(S::OpenPlayer);
+    let touch = ui.button(nid, big, label, Action::Open(format!("shell:AppsFolder\\{}", p.track.source)));
+    let x = face.right() + 14.0;
+    // Always as long, or it would be laid out again at every step.
+    let w = a.w - 2.0 * EDGE - FACE - 58.0;
+    let (title, artist) = (TextStyle::new(15.0, Weight::Semibold), Rect::new(x, big.y + 28.0, w, 18.0));
+    let before = ui.d.opacity;
+    ui.d.opacity *= shown;
+    ui.d.text(&p.track.title, title, Rect::new(x, big.y + 7.0, w, 21.0), Align::Left, t.text);
+    ui.d.text(&p.track.artist, BODY, artist, Align::Left, t.text_dim);
+    ui.d.opacity = before;
+    ui.label(id("track"), Rect::new(x, big.y, w, big.h), format!("{}, {}", p.track.title, p.track.artist));
+
+    let mut y = big.bottom() + 12.0;
+    // Radios and live streams have no end.
+    if p.track.length >= 1.0 {
+        let row = Rect::new(l.x + EDGE, y, l.w - 2.0 * EDGE, 16.0);
+        ui.d.opacity = line(row.bottom());
+        ui.d.text(&clock(p.now()), CAPTION, Rect { w: 60.0, ..row }, Align::Left, t.text_dim);
+        let left = format!("-{}", clock(p.track.length - p.now()));
+        ui.d.text(&left, CAPTION, Rect { x: row.right() - 60.0, w: 60.0, ..row }, Align::Right, t.text_dim);
+        progress(ui, Rect::new(row.x + 46.0, row.y + 1.0, row.w - 92.0, 14.0), p);
+        y += 24.0;
+    }
+    let toggle = if p.track.playing { Glyph::Pause } else { Glyph::Play };
+    let buttons = [
+        (Glyph::SkipBack, S::Previous, MediaOp::Previous, 23.0),
+        (toggle, S::PlayPause, MediaOp::Toggle, 28.0),
+        (Glyph::SkipNext, S::Next, MediaOp::Next, 23.0),
+    ];
+    ui.d.opacity = line(y + 36.0);
+    for (i, (g, s, op, size)) in buttons.into_iter().enumerate() {
+        let b = Rect::new(l.center().0 - 20.0 + (i as f32 - 1.0) * 66.0, y - 2.0, 40.0, 40.0);
+        let label = ui.tr(s);
+        ui.icon_button(id(("player", i)), b, g, size, label, Action::Media(op));
+    }
+    let (volume_at, rest) = island_lines(p);
+    ui.d.opacity = line(a.y + volume_at + 18.0);
+    volume(ui, Rect::new(l.x + EDGE, a.y + volume_at, l.w - 2.0 * EDGE, 18.0), p);
+    let below = Rect::new(a.x + EDGE, a.y + rest, a.w - 2.0 * EDGE, 0.0);
+    if !m.others.is_empty() {
+        ui.d.opacity = whole * ((open - 0.9) / 0.1).max(0.0);
+        others(ui, below, big, m, shown);
+    }
+    ui.d.opacity = whole;
+    let came = m.swap.as_ref().and_then(|s| s.from).map_or(face, |i| self::small(below, i.min(MOST - 1)));
+    cover(ui, came.toward(&face, shown), 5.0 + 7.0 * open, p);
+    ui.wash(face, 12.0, touch, t.text);
+    ui.focus_ring(nid, big, 12.0);
 }
 
 /// How far the track is, and a way to go elsewhere in it.

@@ -38,6 +38,16 @@ choice!(
         Solid = "solid",
     }
 );
+choice!(
+    /// What the drop with the music is made of, in the middle of the bar.
+    Island {
+        /// Black, and glass towards the bottom once it is open.
+        Black = "black",
+        Glass = "glass",
+        /// The cover of the track, out of focus.
+        Cover = "cover",
+    }
+);
 choice!(IconLook { Tile = "tile", Natural = "natural", Mono = "mono", Tinted = "tinted" });
 choice!(
     Visibility {
@@ -229,6 +239,9 @@ pub struct Bar {
     pub solid: bool,
     /// Take the title bar of maximised windows away: the bar right above shows the same name, and gets their buttons.
     pub merge_titles: bool,
+    pub island: Island,
+    /// It opens as soon as the pointer stays on it, without a click.
+    pub island_hover: bool,
     /// Windows date pattern, for example `ddd d MMM`. Empty hides the date.
     pub date: String,
     /// Windows time pattern, for example `HH:mm`.
@@ -445,6 +458,8 @@ impl Default for Bar {
             height: None,
             solid: true,
             merge_titles: false,
+            island: Island::Black,
+            island_hover: true,
             date: "ddd d MMM".into(),
             time: "HH:mm".into(),
             left: vec![Logo, App, Menus],

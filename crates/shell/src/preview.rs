@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 use oedess_core::calendar::Date;
 use oedess_core::color::Color;
-use oedess_core::config::{Appearance, City, Config, Edge, GlassMode, IconLook, Style, Wide, Widget};
+use oedess_core::config::{Appearance, City, Config, Edge, GlassMode, IconLook, Island, Style, Wide, Widget};
 use oedess_core::geom::Rect;
 use oedess_core::listing::Item;
 use oedess_core::smbios::MemoryModule;
@@ -66,6 +66,8 @@ struct Args {
     topped: bool,
     /// Milliseconds since another player came on display.
     swapped: Option<u64>,
+    /// How far the island has opened.
+    opening: Option<f32>,
     tab: Tab,
     config: Config,
     lang: Lang,
@@ -81,6 +83,7 @@ fn parse(args: &[String]) -> std::result::Result<Args, String> {
         wallpaper: None,
         topped: false,
         swapped: None,
+        opening: None,
         tab: Tab::Appearance,
         config: Config::default(),
         lang: Lang::Fr,
@@ -111,6 +114,8 @@ fn parse(args: &[String]) -> std::result::Result<Args, String> {
             "--dispersion" => a.config.glass.dispersion = Some(number()?),
             "--topped" => a.topped = v == "on",
             "--swapped" => a.swapped = Some(number()? as u64),
+            "--island" => a.config.bar.island = *Island::ALL.iter().find(|s| s.key() == v).ok_or("black, glass or cover")?,
+            "--opening" => a.opening = Some(number()?),
             "--merged" => a.config.bar.merge_titles = v == "on",
             "--widgets" => a.config.widgets.enabled = v == "on",
             "--font" => a.config.font = v.clone(),
@@ -144,6 +149,7 @@ fn draw(a: &Args) -> Result<()> {
     let mut p = Painter::new(&a.config.font, 1.0)?;
     let mut model = demo(&mut p, a.lang)?;
     model.bar.merged = a.config.bar.merge_titles;
+    model.bar.island = Some(a.config.bar.island);
     if let Some(ms) = a.swapped {
         let at = std::time::Instant::now() - std::time::Duration::from_millis(ms);
         model.swap = Some(crate::model::Swap { at, from: Some(0), left: "Firefox".into() });
@@ -154,6 +160,10 @@ fn draw(a: &Args) -> Result<()> {
     let (w, h) = ((a.size.0 * a.scale) as u32, (a.size.1 * a.scale) as u32);
     let theme = Theme::resolve(&a.config, &System { accent: Color::hex(0x3d8bff), ..Default::default() });
 
+    let night = Theme::resolve(
+        &Config { appearance: Appearance::Dark, ..a.config.clone() },
+        &System { accent: theme.accent, ..Default::default() },
+    );
     let res = Backdrop::resolution((w, h));
     let load = |res| match &a.wallpaper {
         Some(path) => image::load(path, (w, h), res, Fit::Fill, [0; 3]),
@@ -244,8 +254,17 @@ fn draw(a: &Args) -> Result<()> {
     shot.settle(at, Input { pointer, ..Default::default() }, |ui| dock.draw(ui, size, room, true))?;
 
     // Popups
+    if a.scene == "music" && a.config.bar.island != Island::Glass {
+        shot.theme = &night;
+    }
     let popup = |shot: &mut Shot, kind: PanelKind, x: f32| -> Result<f32> {
         let s = panel::size(kind, &model);
+        if let Some(pill) = nodes.iter().find(|n| kind == PanelKind::Media && n.action == Some(Action::Panel(kind))).map(|n| n.rect) {
+            let r = Rect::new(pill.center().0 - s.0 * 0.5, theme.bar_margin + 2.0 - crate::views::MARGIN, s.0, s.1);
+            let from = (pill.w, theme.bar_height - 4.0);
+            shot.settle(r, Input::default(), |ui| panel::draw(ui, &mut Reveal::held(from, a.opening.unwrap_or(1.0)), s, kind, &model))?;
+            return Ok(x);
+        }
         let x = x.min(a.size.0 - s.0 + 2.0 * crate::views::MARGIN - 8.0);
         let r = Rect::new(x - crate::views::MARGIN, below - crate::views::MARGIN, s.0, s.1);
         let view = |ui: &mut Ui| panel::draw(ui, &mut Reveal::done(), s, kind, &model);
@@ -784,6 +803,7 @@ fn demo(p: &mut Painter, lang: Lang) -> Result<Model> {
         bar: Bar {
             on_top: true,
             merged: false,
+            island: None,
             app: "Terminal".into(),
             has_window: true,
             menus: Vec::new(),

@@ -12,6 +12,7 @@ Des panneaux plus légers, et la musique dans ses propres couleurs.
 
 - **Centre de contrôle** en morceaux de verre séparés, avec la musique en cours dans un coin.
 - **Mémoire** sur le bureau, en liquide qui monte quand elle se remplit. À choisir dans Réglages, Bureau.
+- **La musique s'ouvre depuis sa pastille** en haut de l'écran, dès que la souris s'y pose. Noire, en verre ou sur sa pochette : à choisir dans Réglages, Verre.
 
 ### Mieux
 
