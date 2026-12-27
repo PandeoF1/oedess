@@ -84,10 +84,10 @@ Mesuré par `tools/smoke.ps1` en CI : Windows Server 2025, machines virtuelles E
 
 | | Processeur (un cœur) | Mémoire privée |
 | --- | --- | --- |
-| Au repos, au lancement | 0,13 à 0,16 % | 17 Mo |
-| Au repos, après avoir ouvert tous les panneaux, le lanceur et les réglages | 0,18 % | 21 Mo |
+| Au repos, au lancement | 0,13 à 0,18 % | 16 à 17 Mo |
+| Au repos, après avoir ouvert tous les panneaux, le lanceur et les réglages | 0,18 à 0,26 % | 19 à 21 Mo |
 | Au repos, deux écrans (simulés) | 0,20 à 0,27 % | 15 à 19 Mo |
-| Mode `live`, bureau immobile | 0,45 % | 25 Mo |
+| Mode `live`, bureau immobile | 0,45 à 0,55 % | 21 à 25 Mo |
 | Gardien de la barre des tâches | en attente | 1,0 à 1,3 Mo |
 
 Les icônes et la liste des programmes sont lues par un second processus qui disparaît quelques secondes plus tard, avec les
