@@ -17,8 +17,8 @@ font = "Segoe UI Variable Text"
 mode = "live"
 screenshots = true          # step into the picture when a screenshot is taken (Print Screen, Win+Shift+S)
 # refraction = 1.0          # 0..1
-# blur = 0.30               # 0..1
-# tint = 0.06               # 0..1
+# blur = 0.25               # 0..1
+# tint = 0.04               # 0..1
 # dispersion = 0.40         # 0..1
 
 [motion]

@@ -47,7 +47,7 @@ pub fn draw(ui: &mut Ui, items: &[Widget], m: &Model) {
             // Nothing but the wallpaper can be behind them.
             picture: 1.0,
             calm: 1.0,
-            clear: 0.0,
+            clear: false,
             shadow: t.shadow * 0.6,
             opacity: 1.0,
         });

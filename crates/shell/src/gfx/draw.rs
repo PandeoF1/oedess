@@ -29,6 +29,8 @@ const SHADOW: f32 = 2.0;
 const TEXT: f32 = 3.0;
 const ICON: f32 = 4.0;
 const GLASS: f32 = 5.0;
+/// Blur of clear glass at full frost.
+const HAZE: f32 = 20.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pane {
@@ -62,8 +64,8 @@ pub struct GlassSpec {
     pub picture: f32,
     /// Tames what is behind until text can be read on it: dims the bright parts for white text, lifts the dark ones for black.
     pub calm: f32,
-    /// How much of what is behind stays sharp in the body of the glass.
-    pub clear: f32,
+    /// The body only blurs what is behind as much as the optics say. Otherwise nothing behind it can be made out, for text.
+    pub clear: bool,
     pub shadow: f32,
     pub opacity: f32,
 }
@@ -208,7 +210,7 @@ impl<'a> Draw<'a> {
             rect: self.px(g.rect),
             aux: g.second.map_or([0.0; 4], |b| self.px(b)),
             c0: o.tint.array(),
-            c1: [g.picture, g.calm, g.opacity * self.opacity, g.clear],
+            c1: [g.picture, g.calm, g.opacity * self.opacity, if g.clear { (o.frost * HAZE).max(0.5) * s } else { 0.0 }],
             p: [g.radius * s, o.bezel * s, o.refraction, o.dispersion],
             q: [o.rim, o.saturation, g.reach * s, GLASS],
         };

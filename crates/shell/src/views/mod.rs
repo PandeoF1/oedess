@@ -76,7 +76,7 @@ impl Reveal {
             optics: t.panel,
             picture: ui.picture,
             calm: 1.0,
-            clear: 0.0,
+            clear: false,
             shadow: t.shadow,
             opacity: 1.0,
         });

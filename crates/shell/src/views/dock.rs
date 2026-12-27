@@ -370,7 +370,7 @@ impl DockView {
             optics: t.dock,
             picture: ui.picture,
             calm: 0.0,
-            clear: 0.30,
+            clear: true,
             shadow: t.shadow * 0.8,
             opacity: 1.0,
         });
@@ -484,7 +484,7 @@ impl DockView {
                 // A label may float over any window, where there is no system blur to help: keep it nearly opaque.
                 picture: 1.0,
                 calm: 1.0,
-                clear: 0.0,
+                clear: false,
                 shadow: t.shadow * 0.7,
                 opacity: self.label.value,
             });
@@ -561,7 +561,7 @@ fn pane(ui: &mut Ui, r: Rect, radius: f32) -> Color {
 fn tile(ui: &mut Ui, r: Rect, radius: f32, dark: bool) {
     if dark {
         // Smoked glass: enough of a ground for any colour, and what is behind still shows.
-        ui.d.gradient(r, radius, Color::hex(0x2b313b).alpha(0.62), Color::hex(0x12151a).alpha(0.70));
+        ui.d.gradient(r, radius, Color::hex(0x2b313b).alpha(0.46), Color::hex(0x12151a).alpha(0.56));
     } else {
         ui.d.gradient(r, radius, Color::hex(0xffffff).alpha(0.94), Color::hex(0xe6eaf0).alpha(0.90));
     }

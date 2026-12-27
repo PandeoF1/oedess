@@ -156,8 +156,28 @@ float4 ps_ui(Varying i) : SV_Target
     return premul(lerp(i.c0, i.c1, v), cover);
 }
 
+// The picture at `px`, blurred over a disc of `radius` pixels. One blur of the right width, never a sharp picture mixed with
+// a soft one: the eye reads that as text printed twice.
+float3 hazy(float2 px, float radius)
+{
+    const int TAPS = 28;
+    float3 sum = 0;
+    float weight = 0;
+    [loop] for (int k = 0; k < TAPS; k++)
+    {
+        float r = sqrt((k + 0.5) / TAPS);
+        float2 at;
+        sincos(k * 2.399963, at.y, at.x);
+        float w = exp(-1.6 * r * r);
+        sum += w * t_sharp.SampleLevel(s_linear, (px + at * r * radius) * g_backdrop.zw + g_backdrop.xy, 0).rgb;
+        weight += w;
+    }
+    return sum / weight;
+}
+
 // p: radius, bezel, refraction, dispersion
-// q: rim, saturation, reach of the neck, kind. c0: tint. c1: how much of the picture to draw, calm, opacity, clearness
+// q: rim, saturation, reach of the neck, kind. c0: tint. c1: how much of the picture to draw, calm, opacity, and the blur of
+// the body in pixels (0: the picture blurred beforehand, which is softer still)
 float4 ps_glass(Varying i) : SV_Target
 {
     float2 n;
@@ -170,31 +190,46 @@ float4 ps_glass(Varying i) : SV_Target
     // pulled towards the centre, more and more as the surface steepens.
     float bezel = max(min(i.p.y, min(i.rect.z, i.rect.w) * 0.5), 0.5);
     float t = saturate(1 + d / bezel);
-    float bend = 1 - sqrt(saturate(1 - t * t));
-    float2 pull = -n * bend * bezel * i.p.z * 1.9;
+    float bend = lerp(1 - sqrt(saturate(1 - t * t)), t * t * t, 0.3);
+    float2 pull = -n * bend * bezel * i.p.z * 2.4;
 
     float3 c = 0;
     if (i.c1.x > 0)
     {
-        float3 spread = 1 + float3(-0.16, 0, 0.16) * i.p.w;
-        float3 sharp, soft;
-        [unroll] for (int k = 0; k < 3; k++)
-        {
-            float2 uv = (i.px + pull * spread[k]) * g_backdrop.zw + g_backdrop.xy;
-            sharp[k] = t_sharp.SampleLevel(s_linear, uv, 0)[k];
-            soft[k] = t_blur.SampleLevel(s_linear, uv, 0)[k];
-        }
         // The rim is thin glass: less frosted than the body.
-        c = lerp(soft, sharp, lerp(i.c1.w, 1, 0.8 * bend));
+        const float WIDE = 10 * g_view.w;
+        float body_blur = i.c1.w > 0 ? i.c1.w : 2 * WIDE;
+        float radius = lerp(body_blur, 0.8 * g_view.w, smoothstep(0.02, 0.55, bend));
+        // Past what a few samples can cover, the picture blurred beforehand takes over.
+        float far = saturate(radius / WIDE - 1);
+        float3 spread = 1 + float3(-0.16, 0, 0.16) * i.p.w;
+        if (far < 1)
+        {
+            float wide = min(radius, 2 * WIDE);
+            c = hazy(i.px + pull, wide);
+            [branch] if (length(pull) * i.p.w * 0.16 > 0.4)
+            {
+                c.r = hazy(i.px + pull * spread.r, wide).r;
+                c.b = hazy(i.px + pull * spread.b, wide).b;
+            }
+        }
+        if (far > 0)
+        {
+            float3 soft = t_blur.SampleLevel(s_linear, (i.px + pull) * g_backdrop.zw + g_backdrop.xy, 0).rgb;
+            c = lerp(c, soft, far);
+        }
         c = saturate(lerp(luma(c), c, i.q.y));
         // See `calmed` in style.rs. Colours keep their hue: only the brightness changes.
-        const float legible = 0.46;
+        const float legible = 0.56;
         bool night = luma(i.c0.rgb) < 0.5;
         float l = luma(c);
         float x = night ? l : 1 - l;
         float y = lerp(x, legible * (1 - exp(-x / legible)), i.c1.y);
         c = night ? c * (y / max(x, 0.001)) : 1 - (1 - c) * (y / max(x, 0.001));
         c = lerp(c, i.c0.rgb, i.c0.a);
+        // A slab lit from above: a breath lighter at the top, darker at the foot.
+        float v = saturate((i.px.y - i.rect.y) / i.rect.w);
+        c = saturate(c + lerp(0.030, -0.025, v) * i.q.x);
     }
     // Nothing can be computed from the blur of the system: a plain veil stands in for all of the above.
     float veil = 1 - (1 - i.c0.a) * (1 - 0.55 * i.c1.y);
@@ -203,8 +238,8 @@ float4 ps_glass(Varying i) : SV_Target
     // Light from the upper left: a hairline that fades where the rim turns away, caught again on the opposite side.
     float facing = dot(n, normalize(float2(-0.55, -0.85)));
     float line_ = smoothstep(0, 1, 1 - abs(d + 1.1 * g_view.w) / (1.3 * g_view.w));
-    float glow = pow(t, 3) * 0.10;
-    float light = (line_ * (0.16 + 0.70 * pow(abs(facing), 2)) + glow * (0.4 + 0.6 * facing)) * i.q.x;
+    float glow = pow(t, 4) * 0.20;
+    float light = (line_ * (0.20 + 0.75 * pow(abs(facing), 2)) + glow * (0.35 + 0.65 * abs(facing))) * i.q.x;
     glass = light >= 0 ? glass + (1 - glass) * light : float4(glass.rgb * (1 + light), glass.a);
     glass.rgb += (noise(i.pos.xy) - 0.5) / 255 * glass.a;
     return glass * cover;

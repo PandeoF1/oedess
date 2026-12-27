@@ -112,7 +112,7 @@ impl BarView<'_> {
                     optics: t.bar,
                     picture: ui.picture,
                     calm: 1.0,
-                    clear: 0.0,
+                    clear: false,
                     shadow: t.shadow * 0.55,
                     opacity: 1.0,
                 });

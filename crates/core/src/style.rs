@@ -99,8 +99,8 @@ impl Theme {
 
         // (bezel, refraction, dispersion, frost, tint of the dock and of what holds text, rim)
         let (bezel, refraction, dispersion, frost, tints, rim) = match c.style {
-            Style::Onde => (24.0, 1.0, 0.40, 0.30, (0.06, 0.16), 1.0),
-            Style::Cupertino => (18.0, 0.80, 0.15, 0.45, (0.12, 0.24), 0.80),
+            Style::Onde => (30.0, 1.0, 0.40, 0.25, (0.04, 0.12), 1.0),
+            Style::Cupertino => (26.0, 0.85, 0.20, 0.30, (0.05, 0.14), 0.90),
             Style::Ilots => (9.0, 0.35, 0.0, 0.85, (0.50, 0.62), 0.30),
         };
         let optics = |tint: f32, k_tint: f32, k_bezel: f32| {
@@ -110,7 +110,7 @@ impl Theme {
                 refraction: c.glass.refraction.unwrap_or(refraction),
                 dispersion: c.glass.dispersion.unwrap_or(dispersion),
                 frost: c.glass.blur.unwrap_or(frost),
-                saturation: 1.35,
+                saturation: 1.6,
                 tint: base.alpha(if solid { 1.0 } else { t }),
                 rim: if sys.high_contrast { 0.0 } else { rim },
             }
@@ -175,7 +175,7 @@ impl Theme {
 }
 
 /// The brightest grey that white text can be read on, and by symmetry the darkest one for black text.
-pub const LEGIBLE: f32 = 0.46;
+pub const LEGIBLE: f32 = 0.56;
 
 /// What glass that carries text makes of the brightness behind it: dark places stay as they are under white text, and bright
 /// ones level off before it gets lost. The shader does the same.
