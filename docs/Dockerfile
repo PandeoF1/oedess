@@ -6,8 +6,8 @@ COPY CHANGELOG.md ./
 COPY assets ./assets
 COPY docs ./docs
 COPY tools/site.mjs ./tools/
-# Where it will be seen, for the picture that goes with shared links: https://example.com
-ARG SITE_URL=
+# Where it will be seen, for the picture that goes with shared links.
+ARG SITE_URL=https://oedess.pandeo.fr
 RUN SITE_URL="$SITE_URL" node tools/site.mjs /site
 
 FROM nginx:alpine
