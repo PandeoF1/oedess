@@ -54,6 +54,8 @@ struct Args {
     scale: f32,
     pointer: Option<f32>,
     wallpaper: Option<PathBuf>,
+    /// A maximised window right below the bar.
+    topped: bool,
     tab: Tab,
     config: Config,
     lang: Lang,
@@ -67,6 +69,7 @@ fn parse(args: &[String]) -> std::result::Result<Args, String> {
         scale: 1.0,
         pointer: None,
         wallpaper: None,
+        topped: false,
         tab: Tab::Appearance,
         config: Config::default(),
         lang: Lang::Fr,
@@ -91,6 +94,7 @@ fn parse(args: &[String]) -> std::result::Result<Args, String> {
             }
             "--edge" => a.config.dock.position = *Edge::ALL.iter().find(|s| s.key() == v).ok_or("unknown edge")?,
             "--ultrawide" => a.config.bar.ultrawide = *Wide::ALL.iter().find(|s| s.key() == v).ok_or("edges or center")?,
+            "--topped" => a.topped = v == "on",
             "--widgets" => a.config.widgets.enabled = v == "on",
             "--font" => a.config.font = v.clone(),
             "--lang" => a.lang = Lang::pick(v, ""),
@@ -172,7 +176,7 @@ fn draw(a: &Args) -> Result<()> {
         margin: theme.bar_margin,
         zone: if a.config.bar.ultrawide == Wide::Center { ((a.size.0 - middle) * 0.5, (a.size.0 + middle) * 0.5) } else { (0.0, a.size.0) },
         backdrop: under,
-        solid: 0.0,
+        solid: a.topped as u8 as f32,
         open: open.clone(),
     };
     let bar_h = theme.bar_height + 2.0 * theme.bar_margin + 10.0;

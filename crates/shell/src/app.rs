@@ -549,7 +549,7 @@ impl App {
 
     fn renew_strips(&mut self) -> Result<()> {
         if self.taskbar_state.is_some() {
-            taskbar::give_space_back();
+            taskbar::rehide();
         }
         for s in &mut self.screens {
             (s.bar_strip, s.dock_strip) = (None, None);

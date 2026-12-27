@@ -6,6 +6,7 @@
 
 use std::cell::RefCell;
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::sync::atomic::Ordering::Relaxed;
 use std::time::Instant;
 
 use oedess_core::icon;
@@ -90,6 +91,7 @@ impl Tray {
             // Icons arrive as WM_COPYDATA, including from programs with fewer rights than us.
             let _ = ChangeWindowMessageFilterEx(hwnd, WM_COPYDATA, MSGFLT_ALLOW, None);
             let me = Self { hwnd };
+            taskbar::IN_FRONT.store(hwnd.0 as isize, Relaxed);
             me.raise();
             // Well-behaved applications answer this by adding their icon again, which is how we learn about the existing ones.
             let _ = SendNotifyMessageW(HWND_BROADCAST, RegisterWindowMessageW(w!("TaskbarCreated")), WPARAM(0), LPARAM(0));
@@ -173,6 +175,7 @@ impl Icon {
 
 impl Drop for Tray {
     fn drop(&mut self) {
+        taskbar::IN_FRONT.store(0, Relaxed);
         let _ = unsafe { DestroyWindow(self.hwnd) };
     }
 }

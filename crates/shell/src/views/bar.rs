@@ -74,7 +74,9 @@ impl BarView<'_> {
 
     pub fn draw(&self, ui: &mut Ui, w: f32, m: &Model) {
         let ink = self.ink(ui);
-        let y = self.margin;
+        let solid = self.solid.clamp(0.0, 1.0);
+        // In a plain strip, half way between the top of the screen and the window below.
+        let y = self.margin * (1.0 - 0.5 * solid);
         let clear = ui.t.bar_shape == BarShape::Clear;
         if clear {
             if ui.t.high_contrast || ui.t.bar.tint.a >= 1.0 {
@@ -83,10 +85,10 @@ impl BarView<'_> {
                 // No glass here: just enough of a veil for the text to pass over a busy wallpaper.
                 let veil = if ink.r > 0.5 { Color::BLACK.alpha(0.16 + self.backdrop * 0.55) } else { Color::WHITE.alpha(0.40) };
                 ui.d.gradient(Rect::new(0.0, 0.0, w, self.height + 10.0), 0.0, veil, veil.alpha(0.0));
-                if self.solid > 0.0 {
-                    ui.d.fill(Rect::new(0.0, 0.0, w, self.height), 0.0, ui.t.bar.tint.alpha(self.solid.min(1.0)));
-                }
             }
+        }
+        if solid > 0.0 {
+            ui.d.fill(Rect::new(0.0, 0.0, w, self.height + self.margin), 0.0, ui.t.bar.tint.alpha(solid));
         }
         let edge = if clear { 10.0 } else { self.margin };
         let (from, to) = self.zone;
@@ -120,7 +122,9 @@ impl BarView<'_> {
                 _ => to - edge - total,
             }
             .round();
-            if !clear {
+            // What plays has a drop of its own: another one around it would only look like a thick outline.
+            let alone = pieces.iter().all(|p| matches!(p.what, What::Module(Module::Media)));
+            if !clear && !alone && solid < 1.0 {
                 let r = Rect::new(x, y, total, self.height);
                 let t = ui.t;
                 ui.d.glass(GlassSpec {
@@ -132,7 +136,7 @@ impl BarView<'_> {
                     picture: ui.picture,
                     calm: 1.0,
                     shadow: t.shadow * 0.55,
-                    opacity: 1.0,
+                    opacity: 1.0 - solid,
                 });
                 if t.high_contrast {
                     ui.d.stroke(r, self.height * 0.5, 2.0, t.text);

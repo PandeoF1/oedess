@@ -1,6 +1,8 @@
 //! Hiding the Windows taskbar, putting it back whatever happens, and reserving screen space.
 
-use windows::Win32::Foundation::{HWND, LPARAM, RECT};
+use std::sync::atomic::{AtomicIsize, Ordering::Relaxed};
+
+use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, RECT};
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -29,6 +31,24 @@ pub fn main_bar() -> Option<HWND> {
     bars().into_iter().next()
 }
 
+/// Our window that stands in front of the taskbar to see the icons go by. See `tray`.
+pub static IN_FRONT: AtomicIsize = AtomicIsize::new(0);
+
+/// `SHAppBarMessage`, to Explorer itself. The request goes to the first window that looks like a taskbar, and part of it can only be
+/// read by the process it was meant for: by way of our own window, Explorer agrees to everything and reserves nothing.
+unsafe fn ask(message: u32, d: &mut APPBARDATA) -> usize {
+    let ours = HWND(IN_FRONT.load(Relaxed) as _);
+    let place = |after: HWND| unsafe {
+        if !ours.is_invalid() {
+            let _ = SetWindowPos(ours, Some(after), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        }
+    };
+    place(HWND_BOTTOM);
+    let r = unsafe { SHAppBarMessage(message, d) };
+    place(HWND_TOPMOST);
+    r
+}
+
 fn data(hwnd: HWND) -> APPBARDATA {
     APPBARDATA { cbSize: size_of::<APPBARDATA>() as u32, hWnd: hwnd, ..Default::default() }
 }
@@ -37,26 +57,45 @@ fn data(hwnd: HWND) -> APPBARDATA {
 pub fn hide() -> u32 {
     unsafe {
         let mut d = data(HWND::default());
-        let state = SHAppBarMessage(ABM_GETSTATE, &mut d) as u32;
+        let state = ask(ABM_GETSTATE, &mut d) as u32;
         rehide();
         state
     }
 }
 
 /// In auto-hide mode the taskbar gives its strip of the screen back to the windows.
-pub fn give_space_back() {
+fn give_space_back() {
     let mut d = data(main_bar().unwrap_or_default());
     d.lParam = LPARAM(ABS_AUTOHIDE as isize);
-    unsafe { SHAppBarMessage(ABM_SETSTATE, &mut d) };
+    unsafe { ask(ABM_SETSTATE, &mut d) };
+}
+
+/// Explorer shows its taskbars for a second whenever the space left to windows changes, on every monitor: without colour, nobody
+/// sees them flash.
+unsafe fn fade(h: HWND, alpha: u8) {
+    unsafe {
+        let (mut now, mut how) = (255, LWA_ALPHA);
+        let ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
+        let layered = ex as u32 & WS_EX_LAYERED.0 != 0;
+        let known = layered && GetLayeredWindowAttributes(h, None, Some(&mut now), Some(&mut how)).is_ok() && how.contains(LWA_ALPHA);
+        if known && now == alpha || !known && alpha == 255 {
+            return;
+        }
+        if !layered {
+            SetWindowLongPtrW(h, GWL_EXSTYLE, ex | WS_EX_LAYERED.0 as isize);
+        }
+        let _ = SetLayeredWindowAttributes(h, COLORREF(0), alpha, LWA_ALPHA);
+    }
 }
 
 /// Explorer brings its taskbar back now and then; this sends it away again.
 pub fn rehide() {
     unsafe {
-        if SHAppBarMessage(ABM_GETSTATE, &mut data(HWND::default())) as u32 & ABS_AUTOHIDE == 0 {
+        if ask(ABM_GETSTATE, &mut data(HWND::default())) as u32 & ABS_AUTOHIDE == 0 {
             give_space_back();
         }
         for h in bars() {
+            fade(h, 0);
             if IsWindowVisible(h).as_bool() {
                 let _ = ShowWindowAsync(h, SW_HIDE);
             }
@@ -68,8 +107,9 @@ pub fn show(state: u32) {
     unsafe {
         let mut d = data(main_bar().unwrap_or_default());
         d.lParam = LPARAM(state as isize);
-        SHAppBarMessage(ABM_SETSTATE, &mut d);
+        ask(ABM_SETSTATE, &mut d);
         for h in bars() {
+            fade(h, 255);
             let _ = ShowWindowAsync(h, SW_SHOWNA);
         }
     }
@@ -116,7 +156,7 @@ impl Strip {
     pub fn new(hwnd: HWND, edge: u32) -> Self {
         let mut d = data(hwnd);
         d.uCallbackMessage = NOTIFY;
-        unsafe { SHAppBarMessage(ABM_NEW, &mut d) };
+        unsafe { ask(ABM_NEW, &mut d) };
         Self { hwnd, edge, thickness: 0 }
     }
 
@@ -129,9 +169,9 @@ impl Strip {
         unsafe {
             // The system may push us away from another bar; keep the thickness either way.
             self.slice(&mut d.rc);
-            SHAppBarMessage(ABM_QUERYPOS, &mut d);
+            ask(ABM_QUERYPOS, &mut d);
             self.slice(&mut d.rc);
-            SHAppBarMessage(ABM_SETPOS, &mut d);
+            ask(ABM_SETPOS, &mut d);
         }
     }
 }
@@ -154,6 +194,6 @@ impl Strip {
 
 impl Drop for Strip {
     fn drop(&mut self) {
-        unsafe { SHAppBarMessage(ABM_REMOVE, &mut data(self.hwnd)) };
+        unsafe { ask(ABM_REMOVE, &mut data(self.hwnd)) };
     }
 }
