@@ -1,5 +1,6 @@
 use oedess_core::calendar::{Date, WEEKS};
 use oedess_core::geom::Rect;
+use oedess_core::outlook::Trouble;
 use oedess_core::text::S;
 
 use super::panel::PAD;
@@ -22,7 +23,7 @@ const MOST: usize = 5;
 
 /// The events of the day that was picked, below the month.
 fn list_height(m: &Model) -> f32 {
-    if !m.agenda.linked {
+    if !m.has_agenda() {
         return 0.0;
     }
     38.0 + if m.calendar.list.is_empty() { 26.0 } else { m.calendar.list.len().min(MOST) as f32 * EVENT }
@@ -32,14 +33,26 @@ pub fn size(m: &Model) -> (f32, f32) {
     (PAGE.0 + 2.0 * PAD, 26.0 + PAGE.1 + list_height(m))
 }
 
+fn only_outlook(m: &Model) -> bool {
+    m.outlook.on && !m.agenda.linked
+}
+
 /// The page of a day in the calendar of the user, on the web.
-fn web(day: Date) -> Action {
+fn web(m: &Model, day: Date) -> Action {
+    if only_outlook(m) {
+        return Action::Open(format!("https://outlook.office.com/calendar/view/day/{}/{}/{}", day.year, day.month, day.day));
+    }
     Action::Open(format!("https://calendar.google.com/calendar/r/day/{}/{}/{}", day.year, day.month, day.day))
 }
 
-fn new_event(day: Date) -> Action {
-    let d = |d: Date| format!("{:04}{:02}{:02}", d.year, d.month, d.day);
+fn new_event(m: &Model, day: Date) -> Action {
     let next = Date::from_number(day.number() + 1);
+    if only_outlook(m) {
+        let d = |d: Date| format!("{:04}-{:02}-{:02}", d.year, d.month, d.day);
+        let page = "https://outlook.office.com/calendar/deeplink/compose";
+        return Action::Open(format!("{page}?allday=true&startdt={}&enddt={}", d(day), d(next)));
+    }
+    let d = |d: Date| format!("{:04}{:02}{:02}", d.year, d.month, d.day);
     Action::Open(format!("https://calendar.google.com/calendar/r/eventedit?dates={}/{}", d(day), d(next)))
 }
 
@@ -50,10 +63,15 @@ fn events(ui: &mut Ui, a: Rect, m: &Model) {
     ui.d.text(&title, BODY_MEDIUM, Rect::new(a.x + 6.0, a.y + 9.0, a.w - 44.0, 24.0), Align::Left, t.text);
     ui.label(id("picked-day"), Rect::new(a.x, a.y + 9.0, a.w - 44.0, 24.0), title);
     let label = ui.tr(S::NewEvent);
-    ui.icon_button(id("new-event"), Rect::new(a.right() - 30.0, a.y + 7.0, 28.0, 28.0), Glyph::Plus, 15.0, label, new_event(c.picked));
+    ui.icon_button(id("new-event"), Rect::new(a.right() - 30.0, a.y + 7.0, 28.0, 28.0), Glyph::Plus, 15.0, label, new_event(m, c.picked));
     let top = a.y + 38.0;
     if c.list.is_empty() {
-        let s = ui.tr(if m.agenda.failed { S::AgendaFailed } else { S::NoEvent });
+        let s = ui.tr(match m.outlook.trouble {
+            Some(Trouble::Again) => S::OutlookAgain,
+            Some(_) if m.outlook.on => S::AgendaFailed,
+            _ if m.agenda.failed => S::AgendaFailed,
+            _ => S::NoEvent,
+        });
         let r = Rect::new(a.x + 6.0, top, a.w - 12.0, 20.0);
         ui.d.text(s, BODY, r, Align::Left, t.text_dim);
         return ui.label(id("no-event"), r, s.into());
@@ -72,7 +90,8 @@ fn events(ui: &mut Ui, a: Rect, m: &Model) {
             when.push_str(&format!(" · {}", e.place));
         }
         let nid = id(("event", i));
-        let touch = ui.button(nid, r, &format!("{}, {when}", e.title), web(c.picked));
+        let page = if e.link.is_empty() { web(m, c.picked) } else { Action::Open(e.link.clone()) };
+        let touch = ui.button(nid, r, &format!("{}, {when}", e.title), page);
         ui.wash(r, 9.0, touch, t.text);
         ui.d.fill(Rect::new(r.x + 6.0, r.y + 4.0, 3.0, r.h - 8.0), 1.5, t.accent);
         ui.d.text(&e.title, BODY, Rect::new(r.x + 17.0, r.y, r.w - 22.0, 18.0), Align::Left, t.text);
@@ -91,7 +110,7 @@ pub fn draw(ui: &mut Ui, a: Rect, m: &Model) {
     ui.d.text(&capital(&c.long), STRONG, r.inset_xy(8.0, 0.0), Align::Left, ui.t.text);
     ui.focus_ring(nid, r, 9.0);
     page(ui, Rect::new(a.x, a.y + 26.0, PAGE.0, PAGE.1), m, true);
-    if m.agenda.linked {
+    if m.has_agenda() {
         events(ui, Rect::new(a.x, a.y + 26.0 + PAGE.1 + 4.0, a.w, list_height(m)), m);
     }
 }

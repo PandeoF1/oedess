@@ -22,22 +22,30 @@ impl Drop for Handle {
 
 /// The text at an `https` address, if there are fewer than `most` bytes of it.
 pub fn get(url: &str, most: usize) -> Option<String> {
+    ask(url, "", None, most).filter(|a| a.0 == 200).map(|a| a.1)
+}
+
+/// The same, with headers, each ending its line, and something to post. Returns the status too.
+pub fn ask(url: &str, headers: &str, body: Option<&str>, most: usize) -> Option<(u32, String)> {
     let (host, path) = url.strip_prefix("https://")?.split_once('/')?;
     unsafe {
         let s = Handle::new(WinHttpOpen(w!("oedess"), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, PCWSTR::null(), PCWSTR::null(), 0))?;
         let _ = WinHttpSetTimeouts(s.0, 5000, 5000, 8000, 15000);
         let c = Handle::new(WinHttpConnect(s.0, &wide(host), INTERNET_DEFAULT_HTTPS_PORT, 0))?;
         let path = wide(format!("/{path}"));
-        let r =
-            Handle::new(WinHttpOpenRequest(c.0, w!("GET"), &path, PCWSTR::null(), PCWSTR::null(), std::ptr::null(), WINHTTP_FLAG_SECURE))?;
-        WinHttpSendRequest(r.0, None, None, 0, 0, 0).ok()?;
+        let verb = if body.is_some() { w!("POST") } else { w!("GET") };
+        let r = Handle::new(WinHttpOpenRequest(c.0, verb, &path, PCWSTR::null(), PCWSTR::null(), std::ptr::null(), WINHTTP_FLAG_SECURE))?;
+        // What we show to one server is not for another.
+        if !headers.is_empty() {
+            WinHttpSetOption(Some(r.0), WINHTTP_OPTION_REDIRECT_POLICY, Some(&WINHTTP_OPTION_REDIRECT_POLICY_NEVER.to_ne_bytes())).ok()?;
+        }
+        let headers: Vec<u16> = headers.encode_utf16().collect();
+        let (body, size) = (body.map(|b| b.as_ptr().cast()), body.map_or(0, |b| b.len() as u32));
+        WinHttpSendRequest(r.0, (!headers.is_empty()).then_some(&headers[..]), body, size, size, 0).ok()?;
         WinHttpReceiveResponse(r.0, std::ptr::null_mut()).ok()?;
         let (mut status, mut size) = (0u32, 4u32);
         let what = WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER;
         WinHttpQueryHeaders(r.0, what, PCWSTR::null(), Some((&raw mut status).cast()), &mut size, std::ptr::null_mut()).ok()?;
-        if status != 200 {
-            return None;
-        }
         let mut all = Vec::new();
         let mut part = vec![0u8; 16384];
         loop {
@@ -51,6 +59,6 @@ pub fn get(url: &str, most: usize) -> Option<String> {
                 return None;
             }
         }
-        Some(String::from_utf8_lossy(&all).into_owned())
+        Some((status, String::from_utf8_lossy(&all).into_owned()))
     }
 }

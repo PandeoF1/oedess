@@ -189,6 +189,7 @@ impl App {
                 return Ok(());
             }
             Action::EditCity => return self.edit_field(Tab::Widgets, Written::City),
+            Action::Outlook(on) => return self.sign_in(on),
             Action::EditAgenda => return self.edit_field(Tab::Plugins, Written::Agenda),
             Action::Connect(name) => {
                 self.ask(Ask::Connect(name));

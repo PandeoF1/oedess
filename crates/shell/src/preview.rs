@@ -877,6 +877,7 @@ fn demo(p: &mut Painter, lang: Lang) -> Result<Model> {
         pulled: None,
         naming: None,
         agenda: Agenda { linked: true, failed: false },
+        outlook: Outlook { offered: true, ..Default::default() },
         weather: Some(Weather {
             city: "Paris".into(),
             now: 7.6,

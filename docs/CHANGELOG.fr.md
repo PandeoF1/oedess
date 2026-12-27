@@ -4,6 +4,14 @@ Ce qui change pour ceux qui utilisent oedess, version par version. [In English](
 
 Les dates sont celles du travail. Ce qui peut être téléchargé se trouve sur la [page des versions](https://github.com/PandeoF1/oedess/releases).
 
+## 0.3.0 - 2026-12-27
+
+Votre calendrier du travail, tout seul.
+
+### Nouveau
+
+- **Outlook et Teams dans le calendrier** : connexion à Microsoft depuis les réglages, dans votre navigateur. Les réunions sont relues toutes les 15 minutes, et un clic rejoint celle de Teams.
+
 ## 0.2.0 - 2026-12-27
 
 Un bureau à soi, des fenêtres en verre, et un verre qui déforme vraiment ce qui se trouve derrière.

@@ -6,6 +6,7 @@ use oedess_core::field::Field;
 use oedess_core::history::History;
 use oedess_core::ics::Event;
 use oedess_core::listing::Sort;
+use oedess_core::outlook::Trouble;
 use oedess_core::smbios::MemoryModule;
 use oedess_core::tiling::Tile;
 
@@ -67,6 +68,8 @@ pub enum Action {
     City(City),
     EditCity,
     EditAgenda,
+    /// Sign in to Microsoft, or out.
+    Outlook(bool),
     /// A day of the calendar.
     Day(Date),
     /// Of the program that plays, 0..=1.
@@ -561,6 +564,24 @@ pub struct Agenda {
     pub failed: bool,
 }
 
+/// The one of a Microsoft account.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Outlook {
+    /// One can sign in.
+    pub offered: bool,
+    /// The browser is open on the page of Microsoft.
+    pub asking: bool,
+    pub on: bool,
+    pub trouble: Option<Trouble>,
+}
+
+impl Model {
+    /// There is a calendar to show the events of, or there was one until the user had to sign in again.
+    pub fn has_agenda(&self) -> bool {
+        self.agenda.linked || self.outlook.on || self.outlook.trouble == Some(Trouble::Again)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Program {
     pub name: String,
@@ -751,6 +772,7 @@ pub struct Model {
     /// The one being given a name.
     pub naming: Option<(String, Field)>,
     pub agenda: Agenda,
+    pub outlook: Outlook,
     pub pulled: Option<Pulled>,
     /// How loud the player has just been, the latest first. `None` while nothing can be heard of it.
     pub pulse: Option<[f32; 3]>,

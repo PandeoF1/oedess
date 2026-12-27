@@ -70,6 +70,7 @@ Filename: "{app}\oedess.exe"; Flags: nowait; Check: SilentUpdate
 Type: files; Name: "{app}\oedess-old*.exe"
 Type: files; Name: "{localappdata}\oedess\windows.txt"
 Type: files; Name: "{localappdata}\oedess\oedess.log"
+Type: files; Name: "{localappdata}\oedess\microsoft.key"
 Type: dirifempty; Name: "{localappdata}\oedess"
 
 [Code]
