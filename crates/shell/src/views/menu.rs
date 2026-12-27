@@ -107,6 +107,14 @@ pub fn entries(kind: MenuKind, l: Lang, space: Space) -> Vec<Entry> {
             Entry::rule(),
             Entry::new(S::Quit.get(l), "", Action::Quit),
         ],
+        MenuKind::Quick => vec![
+            sys(S::TaskManager, SystemOp::TaskManager),
+            Entry::rule(),
+            sys(S::WindowsSettings, SystemOp::Settings),
+            Entry::new(S::SettingsMenu.get(l), "", Action::OpenSettings),
+            Entry::rule(),
+            Entry::new(S::ThisPc.get(l), "", Action::Panel(PanelKind::About)),
+        ],
         MenuKind::File => vec![
             keys(S::New, "Ctrl N", &[CTRL, b'N' as u16]),
             keys(S::Open, "Ctrl O", &[CTRL, b'O' as u16]),

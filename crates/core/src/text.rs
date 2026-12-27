@@ -178,8 +178,10 @@ strings! {
     Solid: "Solid", "Opaque";
     HybridHint: "Refracts the wallpaper once, then costs nothing. Windows behind are blurred by the system.",
         "Réfracte le fond d’écran une seule fois, puis ne coûte rien. Les fenêtres derrière sont floutées par le système.";
-    LiveHint: "Refracts windows and videos too. Uses the GPU while something moves behind, and hides oedess from screenshots.",
-        "Réfracte aussi les fenêtres et les vidéos. Utilise le GPU quand ça bouge derrière, et masque oedess des captures d’écran.";
+    LiveHint: "Refracts windows and games too. Uses the GPU only while they are behind the glass, which screen recordings then leave out.",
+        "Réfracte aussi les fenêtres et les jeux. N’utilise le GPU que quand ils sont derrière le verre, alors absent des vidéos d’écran.";
+    MotionHint: "Windows is set to show no animations, and oedess follows. Choose Full to have them here anyway.",
+        "Windows est réglé sans animations, et oedess suit. Choisir Complètes pour les avoir ici quand même.";
     SolidHint: "No transparency: the lightest and the most readable.", "Aucune transparence : le plus léger et le plus lisible.";
     Refraction: "Refraction", "Réfraction";
     Frost: "Blur", "Flou";

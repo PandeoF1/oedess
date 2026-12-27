@@ -50,7 +50,7 @@ impl Reveal {
 
     pub fn close(&mut self) {
         self.0.target = 0.0;
-        self.0.response = 0.16;
+        self.0.response = 0.11;
         self.0.damping = 1.0;
     }
 
@@ -75,7 +75,8 @@ impl Reveal {
             reach: 0.0,
             optics: t.panel,
             picture: ui.picture,
-            calm: 0.45,
+            calm: 1.0,
+            clear: 0.0,
             shadow: t.shadow,
             opacity: 1.0,
         });
@@ -91,5 +92,7 @@ fn tray_icon(ui: &mut Ui, t: &TrayIcon, r: Rect, ink: Color, opacity: f32) {
     // Windows expects these to sit on a taskbar, whose colour is not ours.
     let lost = ui.d.icons.info(id).is_some_and(|i| i.lost_on(ink.r > 0.5));
     let (glyph, ink) = if lost { (-1.0, ink) } else { (0.0, Color::WHITE) };
-    ui.d.icon(IconDraw { id, rect: r, radius: 0.0, glyph, ink, opacity });
+    // They are drawn pixel by pixel: half a pixel off, and they blur.
+    let rect = ui.d.snap(r);
+    ui.d.icon(IconDraw { id, rect, radius: 0.0, glyph, ink, opacity });
 }

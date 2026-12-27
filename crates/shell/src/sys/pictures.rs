@@ -18,7 +18,7 @@ use windows::core::{Error, HRESULT, Result};
 
 use oedess_core::search;
 
-use super::wide;
+use super::{apps, wide};
 use crate::gfx::icons::SIDE;
 use crate::gfx::image::{self, Fit, Image};
 use crate::model::Program;
@@ -400,9 +400,11 @@ fn plain((w, h): (u32, u32), [r, g, b]: [u8; 3]) -> Image {
 /// The best picture Windows has for a file, a shortcut or a packaged application.
 fn icon(target: &str) -> Result<Vec<u8>> {
     match from_shell(target) {
+        // Now and then the shell answers with the picture of any program at all, although this one has its own.
+        Ok(px) if apps::faceless(target) => Ok(apps::icon_places(target).iter().find_map(|(file, i)| from_file(file, *i)).unwrap_or(px)),
         Ok(px) => Ok(px),
         // The shell may be confused by an extension; the file still holds its icon.
-        Err(e) => from_file(target).ok_or(e),
+        Err(e) => from_file(target, 0).ok_or(e),
     }
 }
 
@@ -435,13 +437,13 @@ fn from_shell(target: &str) -> Result<Vec<u8>> {
     if adrift(&px) { at(&f, 48, SIIGBF_ICONONLY).or(Ok(px)) } else { Ok(px) }
 }
 
-fn from_file(path: &str) -> Option<Vec<u8>> {
+fn from_file(path: &str, index: i32) -> Option<Vec<u8>> {
     let mut name = [0u16; MAX_PATH as usize];
     let w: Vec<u16> = path.encode_utf16().collect();
     name.get_mut(..w.len()).filter(|n| n.len() < MAX_PATH as usize)?.copy_from_slice(&w);
     let mut found = [HICON::default()];
     unsafe {
-        let n = PrivateExtractIconsW(&name, 0, 256, 256, Some(&mut found), None, 0);
+        let n = PrivateExtractIconsW(&name, index, 256, 256, Some(&mut found), None, 0);
         if n == 0 || n == u32::MAX || found[0].is_invalid() {
             return None;
         }
@@ -462,7 +464,12 @@ pub fn of_window(h: HWND) -> Option<Vec<u8>> {
         let r = unsafe { GetClassLongPtrW(h, GCLP_HICON) };
         (r != 0).then_some(HICON(r as _))
     };
-    let icon = ask(ICON_BIG).or_else(class).or_else(|| ask(ICON_SMALL2))?;
+    of_icon(ask(ICON_BIG).or_else(class).or_else(|| ask(ICON_SMALL2))?)
+}
+
+/// Pixels of an icon at the size it was drawn for: asked for another one, Windows skips or repeats pixels. The handle stays
+/// owned by its application.
+pub fn of_icon(icon: HICON) -> Option<Vec<u8>> {
     let mut i = ICONINFO::default();
     let mut b = BITMAP::default();
     unsafe {
@@ -501,8 +508,8 @@ unsafe fn from_bitmap(bmp: HBITMAP) -> Option<Vec<u8>> {
     }
 }
 
-/// Pixels of a notification icon. The handle stays owned by its application.
-pub fn from_hicon(icon: HICON, side: i32) -> Option<Vec<u8>> {
+/// The handle stays owned by its application.
+fn from_hicon(icon: HICON, side: i32) -> Option<Vec<u8>> {
     unsafe {
         let dc = CreateCompatibleDC(None);
         let info = header(side, side);
@@ -515,11 +522,21 @@ pub fn from_hicon(icon: HICON, side: i32) -> Option<Vec<u8>> {
             let px = std::slice::from_raw_parts(bits.cast::<u8>(), (side * side * 4) as usize).to_vec();
             SelectObject(dc, old);
             let _ = DeleteObject(bmp.into());
-            ok.then(|| resize(&fix_alpha(px), side as usize, side as usize))
+            ok.then(|| {
+                let (px, side) = (fix_alpha(px), side as usize);
+                // Small ones are shown at their own size: enlarged without smoothing here, they come out exactly as drawn.
+                if side <= 32 && SIDE.is_multiple_of(side) { repeat(&px, side) } else { resize(&px, side, side) }
+            })
         });
         let _ = DeleteDC(dc);
         out
     }
+}
+
+fn repeat(px: &[u8], side: usize) -> Vec<u8> {
+    let k = SIDE / side;
+    let at = |i: usize| ((i / SIDE / k) * side + i % SIDE / k) * 4;
+    (0..SIDE * SIDE).flat_map(|i| px[at(i)..at(i) + 4].iter().copied()).collect()
 }
 
 fn header(w: i32, h: i32) -> BITMAPINFO {
@@ -589,6 +606,15 @@ fn resize(src: &[u8], w: usize, h: usize) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repeating_pixels_changes_none() {
+        let px: Vec<u8> = (0..16 * 16u32).flat_map(|i| [i as u8, (i / 16) as u8, 7, 255]).collect();
+        let big = repeat(&px, 16);
+        assert_eq!(big.len(), SIDE * SIDE * 4);
+        let at = |x: usize, y: usize| &big[(y * SIDE + x) * 4..][..4];
+        assert_eq!((at(0, 0), at(7, 7), at(8, 0), at(127, 127)), (&px[..4], &px[..4], &px[4..8], &px[255 * 4..]));
+    }
 
     #[test]
     fn resizing_keeps_flat_colours_and_centres() {

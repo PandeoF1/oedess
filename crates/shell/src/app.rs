@@ -37,7 +37,7 @@ use crate::sys::audio::Audio;
 use crate::sys::helper::{Answer, Ask, Helper, Topic};
 use crate::sys::pictures::{Done, Job, Loader, Source};
 use crate::sys::tray::Tray;
-use crate::sys::winkey::{PHANTOM, WinKey};
+use crate::sys::winkey::{self, PHANTOM, WinKey};
 use crate::sys::{about, commands, config_dir, look, menus, net, pictures, stats, taskbar, wallpaper};
 use crate::ui::{Id, Input, Node};
 use crate::views::bar::BarView;
@@ -158,6 +158,11 @@ pub struct App {
     sample_at: Instant,
     refresh_at: Option<Instant>,
     tray_at: Option<Instant>,
+    /// Until when the live picture stands still for a screenshot.
+    shot_until: Option<Instant>,
+    /// Our windows are left out of captures.
+    hidden: bool,
+    seen: Vec<bool>,
     /// When a notification icon was last clicked.
     tray_click: Option<Instant>,
     save_at: Option<Instant>,
@@ -304,6 +309,9 @@ impl App {
             sample_at: now,
             refresh_at: None,
             tray_at: None,
+            shot_until: None,
+            hidden: false,
+            seen: Vec::new(),
             tray_click: None,
             save_at: None,
             trim_at: Some(now + Duration::from_secs(3)),
@@ -424,11 +432,12 @@ impl App {
     fn sleep(&mut self) {
         let now = Instant::now();
         let sampling = self.samples().then_some(self.sample_at);
-        let next = [Some(self.clock_at), sampling, self.refresh_at, self.tray_at, self.save_at, self.trim_at, self.strips_at]
-            .into_iter()
-            .chain(self.screens.iter().map(|s| s.hide_at))
-            .flatten()
-            .min();
+        let next =
+            [Some(self.clock_at), sampling, self.refresh_at, self.tray_at, self.shot_until, self.save_at, self.trim_at, self.strips_at]
+                .into_iter()
+                .chain(self.screens.iter().flat_map(|s| [s.hide_at, s.live_idle]))
+                .flatten()
+                .min();
         let ms = next.map_or(INFINITE, |t| (t.saturating_duration_since(now).as_millis() as u32).saturating_add(1));
         let handles = [self.folder];
         let handles = (self.folder != INVALID_HANDLE_VALUE).then_some(&handles[..]);
@@ -471,6 +480,19 @@ impl App {
         if due(self.tray_at) {
             self.tray_at = None;
             self.read_tray();
+        }
+        if due(self.shot_until) {
+            self.shot_until = None;
+            self.covered();
+        }
+        for s in self.screens.iter_mut().filter(|s| due(s.live_idle)) {
+            s.stop_live();
+        }
+        // The dock came or went, a menu has finished fading: what is under our glass is no longer the same.
+        let seen: Vec<bool> = self.screens.iter().map(Screen::dock_seen).chain(self.closing.iter().map(|_| true)).collect();
+        if seen != self.seen {
+            self.seen = seen;
+            self.covered();
         }
         if due(self.strips_at) {
             self.strips_at = None;
@@ -538,11 +560,13 @@ impl App {
         let open = self.popup.as_ref().map(|p| (p.screen, &p.source));
 
         for (i, s) in self.screens.iter_mut().enumerate() {
-            // In live mode the glass looks at the captured screen instead of the wallpaper.
-            let picture = s.live_picture.as_ref().or(s.wallpaper.as_deref());
+            // Glass with a window behind it looks at the captured screen instead of the wallpaper.
+            let (wallpaper, live) = (s.wallpaper.as_deref(), s.live_picture.as_ref());
+            let pick = |s: &Surface| live.filter(|_| s.live).or(wallpaper);
             let screen = s.at.rect;
             let (room, zone, height) = (s.dock_room(theme), s.zone(cfg.bar.ultrawide), s.size().1);
             if let Some(s) = s.bar.as_mut().filter(|s| s.shown() && (s.dirty || s.moving)) {
+                let picture = pick(s);
                 let view = BarView {
                     left: &cfg.bar.left,
                     center: &cfg.bar.center,
@@ -559,6 +583,7 @@ impl App {
             }
             let view = &mut s.dock_view;
             if let Some(s) = s.dock.as_mut().filter(|s| s.shown() && (s.dirty || s.moving)) {
+                let picture = pick(s);
                 let size = s.size();
                 let labels = cfg.dock.labels && open.is_none();
                 s.paint(&mut self.p, screen, env(theme, lang, pace, picture), |ui| view.draw(ui, size, room, labels))?;
@@ -569,14 +594,14 @@ impl App {
             let covered = s.widgets_covered;
             let items = &cfg.widgets.items[..s.widgets_fit.min(cfg.widgets.items.len())];
             if let Some(s) = s.widgets.as_mut().filter(|s| !covered && (s.dirty || s.moving)) {
-                s.paint(&mut self.p, screen, env(theme, lang, pace, picture), |ui| widgets::draw(ui, items, model))?;
+                s.paint(&mut self.p, screen, env(theme, lang, pace, wallpaper), |ui| widgets::draw(ui, items, model))?;
                 moving |= s.moving;
             }
         }
 
         if let Some((s, view)) = self.settings.as_mut().filter(|(s, _)| s.dirty || s.moving) {
             let on = &self.screens[home(&self.screens, &s.screen_rect())];
-            let picture = on.live_picture.as_ref().or(on.wallpaper.as_deref());
+            let picture = on.live_picture.as_ref().filter(|_| s.live).or(on.wallpaper.as_deref());
             s.paint(&mut self.p, on.at.rect, env(theme, lang, pace, picture), |ui| view.draw(ui, cfg, model))?;
             moving |= s.moving;
         }
@@ -585,7 +610,7 @@ impl App {
             let size = p.surface.size();
             let (reveal, content) = (&mut p.reveal, &p.content);
             let on = &self.screens[p.screen];
-            let picture = on.live_picture.as_ref().or(on.wallpaper.as_deref());
+            let picture = on.live_picture.as_ref().filter(|_| p.surface.live).or(on.wallpaper.as_deref());
             p.surface.paint(&mut self.p, on.at.rect, env(theme, lang, pace, picture), |ui| match content {
                 Content::Menu { entries, armed } => menu::draw(ui, reveal, size, entries, *armed),
                 Content::Panel(kind) => panel::draw(ui, reveal, size, *kind, model),
@@ -794,8 +819,11 @@ impl App {
             self.strips_at = Some(Instant::now() + Duration::from_millis(700));
         }
 
-        if self.cfg.launcher.windows_key != self.winkey.is_some() {
-            self.winkey = if self.cfg.launcher.windows_key { WinKey::start() } else { None };
+        let (tap, shots) = (self.cfg.launcher.windows_key, self.may_live() && self.cfg.glass.screenshots);
+        self.model.motionless = !self.sys.animations;
+        winkey::listen(self.ctl, tap, shots);
+        if (tap || shots) != self.winkey.is_some() {
+            self.winkey = if tap || shots { WinKey::start() } else { None };
         }
 
         // Notification icons
@@ -810,24 +838,12 @@ impl App {
         }
         self.read_tray();
 
-        // Live refraction, unless Windows is trying to save the battery.
-        let live = self.cfg.glass.mode == GlassMode::Live && !self.saver && self.theme.dock.tint.a < 1.0;
         for s in &mut self.screens {
-            if !live {
-                s.stop_live();
-            } else if s.live.is_none() && (s.bar.is_some() || s.dock.is_some()) {
-                let (w, h) = s.size_px();
-                let b = Backdrop::blank(&self.p.gfx, w as u32, h as u32, s.wallpaper.as_deref())?;
-                match Live::start(&self.p.gfx, HMONITOR(s.at.monitor as _), &b.sharp.tex, self.ctl) {
-                    // Shown once the first picture has arrived.
-                    Ok(l) => (s.live, s.live_picture, s.live_waiting) = (Some(l), None, Some(b)),
-                    Err(e) => crate::log(&format!("live glass unavailable, using hybrid: {e}")),
-                }
-            }
+            s.live_failed = false;
         }
-        let on = self.is_live();
+        let hidden = self.hidden;
         for s in self.surfaces() {
-            s.exclude_from_capture(on);
+            s.exclude_from_capture(hidden);
             s.dirty = true;
         }
         self.screens.iter_mut().for_each(Screen::show_fixtures);
@@ -835,8 +851,17 @@ impl App {
         Ok(())
     }
 
-    fn is_live(&self) -> bool {
-        self.screens.iter().any(|s| s.live.is_some())
+    /// Whether windows behind our glass may be refracted, rather than blurred by the system.
+    fn may_live(&self) -> bool {
+        // Without a graphics card, or while saving the battery, it would cost more than it is worth.
+        let able = !self.p.gfx.software || std::env::var_os("OEDESS_LIVE").is_some();
+        self.cfg.glass.mode == GlassMode::Live && !self.saver && self.theme.dock.tint.a < 1.0 && able
+    }
+
+    /// A screenshot is being taken. Our glass must be on it: the live picture freezes while we are visible to captures.
+    fn photograph(&mut self) {
+        self.shot_until = Some(Instant::now() + Duration::from_secs(4));
+        self.covered();
     }
 
     fn surfaces(&mut self) -> impl Iterator<Item = &mut Surface> {
@@ -1184,50 +1209,107 @@ impl App {
         let up = self.wins.iter().map(|w| HWND(w.hwnd as _)).filter(|h| !unsafe { IsIconic(*h) }.as_bool());
         let rects: Vec<RECT> = if blur || self.cfg.widgets.enabled { up.map(visible_rect).collect() } else { Vec::new() };
         let settings = self.settings.as_ref().map(|(s, _)| (s.hwnd, shrink(s.screen_rect(), MARGIN * s.scale)));
-        let judge = |s: &mut Surface, r: RECT, live: bool| {
+        let may_live = self.may_live();
+        // While a screenshot is taken the picture stands still, and new glass makes do with the blur of the system.
+        let shot = self.shot_until.is_some();
+        // The rectangle to watch, if a window is behind this glass and the live picture is worth having.
+        let judge = |s: &mut Surface, r: RECT, ready: bool, reach: f32| {
             let behind = rects.iter().any(|w| overlap(w, &r)) || settings.is_some_and(|(h, w)| h != s.hwnd && overlap(&w, &r));
-            let target = if blur && !live && behind { 0.0 } else { 1.0 };
+            let live = behind && ready && (!shot || s.live);
+            let target = if blur && behind && !live { 0.0 } else { 1.0 };
+            s.dirty |= s.live != live || s.picture.target != target;
+            s.live = live;
             if s.picture.target != target {
                 s.picture.target = target;
                 if !s.shown() {
                     s.picture.jump(target);
                 }
-                s.dirty = true;
             }
+            behind.then(|| shrink(r, -reach * s.scale))
         };
         let inner = |s: &Surface| shrink(s.screen_rect(), MARGIN * s.scale * 0.9);
+        let islands = self.theme.bar_shape == BarShape::Islands;
+        let mut areas: Vec<Vec<RECT>> = Vec::new();
         for s in &mut self.screens {
-            let live = s.live_picture.is_some();
+            let ready = s.live_picture.is_some();
+            let mut mine = Vec::new();
             if let Some(b) = &mut s.bar {
-                judge(b, inner(b), live);
+                let r = judge(b, inner(b), ready, 40.0);
+                // Without islands there is no glass up there.
+                mine.extend(r.filter(|_| islands && b.shown()));
             }
             // The surface is much larger than the dock it holds. Where the dock rests, not where it is on its way in: it would
             // arrive over a window with the picture of the wallpaper.
+            let seen = s.dock_seen();
             if let (Some(r), Some(d)) = (s.dock_rect(), &mut s.dock) {
-                judge(d, r, live);
+                // As far as the names of the icons go.
+                mine.extend(judge(d, r, ready, 84.0).filter(|_| seen));
             }
             if let Some(w) = &s.widgets {
                 let r = inner(w);
                 s.widgets_covered = !s.widgets_raised && rects.iter().any(|w| contains(w, &r));
             }
+            areas.push(mine);
         }
         for s in self.settings.iter_mut().map(|s| &mut s.0).chain(self.popup.iter_mut().chain(&mut self.closing).map(|p| &mut p.surface)) {
             let on = home(&self.screens, &s.screen_rect());
-            judge(s, inner(s), self.screens[on].live_picture.is_some());
+            areas[on].extend(judge(s, inner(s), self.screens[on].live_picture.is_some(), 40.0));
         }
-        if self.is_live() {
-            let ours: Vec<RECT> = self.surfaces().map(|s| s.screen_rect()).collect();
-            for s in &self.screens {
-                let r = s.at.rect;
-                let here = ours.iter().filter(|o| overlap(o, &r));
-                if let Some(l) = &s.live {
-                    let relative = |o: &RECT| RECT {
-                        left: (o.left - r.left).max(0),
-                        top: (o.top - r.top).max(0),
-                        right: o.right.min(r.right) - r.left,
-                        bottom: o.bottom.min(r.bottom) - r.top,
-                    };
-                    l.watch(here.map(relative).collect());
+        if !may_live {
+            self.screens.iter_mut().for_each(Screen::stop_live);
+        } else if !shot {
+            self.watch(areas);
+        }
+        let hidden = may_live && !shot && self.screens.iter().any(|s| !s.live_areas.is_empty());
+        if self.hidden != hidden {
+            self.hidden = hidden;
+            self.surfaces().for_each(|s| s.exclude_from_capture(hidden));
+        }
+        for s in &self.screens {
+            if let Some(l) = &s.live {
+                let at = s.at.rect;
+                let relative =
+                    |r: &RECT| RECT { left: r.left - at.left, top: r.top - at.top, right: r.right - at.left, bottom: r.bottom - at.top };
+                // After hiding from captures, or it would see us.
+                l.watch(&if shot { Vec::new() } else { s.live_areas.iter().map(relative).collect::<Vec<_>>() });
+            }
+        }
+    }
+
+    /// Starts, moves or rests the live picture of each monitor.
+    fn watch(&mut self, areas: Vec<Vec<RECT>>) {
+        for (s, areas) in self.screens.iter_mut().zip(areas) {
+            let at = s.at.rect;
+            let cut = |r: RECT| RECT {
+                left: r.left.max(at.left),
+                top: r.top.max(at.top),
+                right: r.right.min(at.right),
+                bottom: r.bottom.min(at.bottom),
+            };
+            s.live_areas = areas.into_iter().map(cut).filter(|r| r.left < r.right && r.top < r.bottom).collect();
+            if s.live_areas.is_empty() {
+                // What it holds is out of date from now on.
+                if let Some(b) = s.live_picture.take() {
+                    s.live_waiting = Some(b);
+                    s.fixtures().for_each(|s| s.live = false);
+                }
+                if s.live.is_some() && s.live_idle.is_none() {
+                    s.live_idle = Some(Instant::now() + Duration::from_secs(30));
+                }
+                continue;
+            }
+            s.live_idle = None;
+            if s.live.is_none() && !s.live_failed {
+                let (w, h) = s.size_px();
+                let start = Backdrop::blank(&self.p.gfx, w as u32, h as u32, s.wallpaper.as_deref())
+                    .and_then(|b| Ok((Live::start(&self.p.gfx, HMONITOR(s.at.monitor as _), &b.sharp.tex, self.ctl)?, b)));
+                match start {
+                    // Shown once the first picture has arrived.
+                    Ok((l, b)) => (s.live, s.live_waiting) = (Some(l), Some(b)),
+                    Err(e) => {
+                        s.live_failed = true;
+                        crate::log(&format!("live glass unavailable, Windows blurs instead: {e}"));
+                    }
                 }
             }
         }

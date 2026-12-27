@@ -1,6 +1,6 @@
 # Runs oedess on a real desktop, uses it like a person would, and measures what it costs.
 # Needs an interactive session (GitHub's Windows runners have one).
-# -Parts: 'all', or some of pictures, panels, tray, launcher, menus, edges, windows, settings, taskbar, screens, figures. Starting,
+# -Parts: 'all', or some of pictures, panels, tray, launcher, menus, edges, windows, settings, live, taskbar, screens, figures. Starting,
 # showing up and leaving are always checked. `tools/changed.sh` says which parts a change calls for.
 param([string]$Exe = 'target/release/oedess.exe', [string]$Out = 'shots', [string]$Parts = 'all')
 
@@ -45,6 +45,8 @@ public static class Win {
         }
         return false;
     }
+    [DllImport("user32.dll")] static extern bool GetWindowDisplayAffinity(IntPtr h, out uint a);
+    public static bool Hidden(IntPtr h) { uint a; return GetWindowDisplayAffinity(h, out a) && a != 0; }
     [DllImport("user32.dll")] static extern int GetWindowRgnBox(IntPtr h, out RECT r);
     [DllImport("user32.dll")] static extern int SetWindowLong(IntPtr h, int i, int v);
     [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int w, int t, uint f);
@@ -244,6 +246,14 @@ if (Want 'panels') {
         }
     }
 
+    # A right click on the bar, away from anything: the task manager comes first
+    Click 960 12 -Right
+    $menu = Surfaces '^Menu$' | Select-Object -First 1
+    $e = Find '^Menu$' 'Task Manager|Gestionnaire'
+    Shot '14-quick-menu'
+    Check 'a right click on the bar offers the task manager first' ($null -ne $e -and $e.Current.BoundingRectangle.Y - $menu.Current.BoundingRectangle.Y -lt 60)
+    Send '{ESC}'
+
     # About this PC, from the menu of the mark
     $e = Find 'Menu Bar|Barre des menus' '^oedess$'
     if ($e) { $x, $y = Middle $e; Click $x $y }
@@ -277,11 +287,13 @@ Add-Type 'using System; using System.Runtime.InteropServices; public static clas
     `$r = New-Object Drawing.Rectangle; `$hr = [T]::Shell_NotifyIconGetRect([ref]`$i, [ref]`$r)
     Add-Content '$said' "click `$(`$_.Button) `$hr `$(`$r.X) `$(`$r.Y) `$(`$r.Width) `$(`$r.Height)"
 })
-`$n.add_MouseDoubleClick({ Add-Content '$said' 'double' })
+`$n.add_MouseDoubleClick({ Set-Content '$said.double' 'yes' })
 `$n.Visible = `$true
+Set-Content '$said.ready' 'yes'
 [Windows.Forms.Application]::Run()
 "@
     $chat = Start-Process powershell.exe -PassThru -WindowStyle Hidden -ArgumentList '-NoProfile', '-EncodedCommand', ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($chat)))
+    Check 'the application has started' (Until 30 { Test-Path "$said.ready" }); Start-Sleep -Milliseconds 500
     # PowerShell is a part of Windows, whose icons stay behind the arrows.
     $e = $null
     [void](Until 20 { $null -ne ($script:e = Find 'Menu Bar|Barre des menus' 'Background|arri.re-plan') })
@@ -301,15 +313,15 @@ Add-Type 'using System; using System.Runtime.InteropServices; public static clas
         Check 'which receives the clicks' (Until 5 { (Get-Content $said -ErrorAction SilentlyContinue) -match '^click Left' })
         [Win]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); [Win]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 90
         [Win]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); [Win]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
-        Check 'and the double clicks' (Until 5 { (Get-Content $said) -contains 'double' })
+        Check 'and the double clicks' (Until 5 { Test-Path "$said.double" })
         Get-Content $said | Write-Host
         $at = @((Get-Content $said) -match '^click Left')[0] -split ' '
-        Check 'Windows says it is where we show it' ($at[2] -eq '0' -and [Math]::Abs([int]$at[3] - $x) -lt 30 -and [Math]::Abs([int]$at[4] - $y) -lt 30)
+        Check 'Windows says it is where we show it' ($at[2] -eq '0' -and [Math]::Abs([int]$at[3] - $x) -lt 30 -and [Math]::Abs([int]$at[4] - $y) -lt 30 -and [int]$at[5] - $x -in 0..60)
         Click $x $y -Right
         $menu = [Win]::FindWindowEx([IntPtr]::Zero, [IntPtr]::Zero, '#32768', [NullString]::Value)
         Shot '8-tray-menu'
         Check 'its own menu opens over the bar' ([Win]::IsWindowVisible($menu) -and [Win]::Above($menu, [Win]::Ours('Menu Bar')))
-        Send '{DOWN}{ENTER}'
+        Click ($x - 50) ($y + 14)
         Check 'and it goes with its application' (Until 5 { $null -eq (Find 'Menu Bar|Barre des menus' '^Chat') })
     }
     $chat | Stop-Process -Force -ErrorAction SilentlyContinue
@@ -475,13 +487,8 @@ if (Want 'settings') {
         Shot "style-$style"
         Check "$style is applied" ([Win]::Answers())
     }
-    (Get-Content $config -Raw) -replace '(?m)^mode = "hybrid"', 'mode = "live"' | Set-Content $config -NoNewline
-    Start-Sleep 3
-    Check 'live mode keeps answering' ([Win]::Answers())
-    $cpu = Measure-Idle 'live, still desktop' 5
-    Check 'live mode rests when nothing moves' ($cpu -lt 2)
-    (Get-Content $config -Raw) -replace '(?m)^mode = "live"', 'mode = "hybrid"' -replace '(?m)^style = "\w+"', 'style = "onde"' | Set-Content $config -NoNewline
-    Start-Sleep 2
+    (Get-Content $config -Raw) -replace '(?m)^style = "\w+"', 'style = "onde"' | Set-Content $config -NoNewline
+    Start-Sleep 1
 }
 
 if (Want 'figures') {
@@ -489,6 +496,34 @@ if (Want 'figures') {
     Check 'still idle after use' ($cpu -lt 0.5)
 }
 Check 'still answering' ([Win]::Answers())
+
+if (Want 'live') {
+    # Real refraction of windows. Without a graphics card it has to be asked for.
+    Start-Process $Exe -ArgumentList '--quit' -Wait
+    [void]$p.WaitForExit(5000)
+    $env:OEDESS_LIVE = '1'
+    Start-Oedess
+    $env:OEDESS_LIVE = $null
+    $dock = [Win]::Ours('Dock')
+    $notepad.Refresh()
+    [void][Win]::ShowWindow($notepad.MainWindowHandle, 3); Start-Sleep 2
+    Check 'nothing hides from captures while the dock is away' (-not [Win]::Hidden($dock))
+    [void][Win]::SetCursorPos(960, 1079); Start-Sleep -Milliseconds 300
+    [void][Win]::SetCursorPos(962, 1079)
+    Check 'the glass turns to the window behind it' (Until 5 { [Win]::Hidden($dock) })
+    Start-Sleep 1
+    Check 'and keeps answering' ([Win]::Answers())
+    [Win]::Tap(0x2C)
+    Check 'a screenshot has the dock on it' (Until 2 { -not [Win]::Hidden($dock) })
+    Check 'then the glass is live again' (Until 8 { [Win]::Hidden($dock) })
+    [void][Win]::SetCursorPos(960, 500)
+    Check 'and rests once the dock has left' (Until 5 { -not [Win]::Hidden($dock) })
+    $cpu = Measure-Idle 'after live glass' 5
+    Check 'it rests for good' ($cpu -lt 1)
+    Get-Process SnippingTool, ScreenClippingHost -ErrorAction SilentlyContinue | Stop-Process -Force
+    [void][Win]::ShowWindow($notepad.MainWindowHandle, 9)
+    Check 'glass was never unavailable' (-not (Select-String -Path "$env:LOCALAPPDATA\oedess\oedess.log" -Pattern 'live glass unavailable' -Quiet -ErrorAction SilentlyContinue))
+}
 
 if (Want 'taskbar') {
     # Explorer crashes and comes back: it must not bring its taskbar with it, nor lose the space we reserved.

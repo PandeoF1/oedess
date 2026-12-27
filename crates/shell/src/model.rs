@@ -76,6 +76,8 @@ pub enum Setting {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum MenuKind {
     System,
+    /// A right click on the bar or on the dock, away from anything else.
+    Quick,
     File,
     Edit,
     View,
@@ -381,6 +383,8 @@ pub struct Model {
     pub about: About,
     pub dark: bool,
     pub autostart: bool,
+    /// Windows is set to show no animations.
+    pub motionless: bool,
     pub config_error: Option<String>,
 }
 

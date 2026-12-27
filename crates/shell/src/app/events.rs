@@ -222,6 +222,13 @@ impl App {
             && let Some(n) = s.nodes.iter().find(|n| n.id == id && n.rect.contains(at.0, at.1)).cloned()
         {
             self.trigger(h, &n, right)?;
+        } else if right
+            && matches!(gesture, Gesture::None)
+            && !s.nodes.iter().any(|n| n.action.is_some() && n.rect.contains(at.0, at.1))
+            && let Some(i) = self.screens.iter().position(|s| s.holds(h))
+        {
+            self.at = i;
+            self.act(Action::Menu(MenuKind::Quick))?;
         }
         Ok(())
     }
@@ -454,26 +461,32 @@ impl App {
             WM_LIVE => {
                 let Some(i) = self.screens.iter().position(|s| s.at.monitor == wp as isize) else { return Ok(()) };
                 let s = &mut self.screens[i];
+                if lp == crate::live::FAILED {
+                    s.stop_live();
+                    s.live_failed = true;
+                    self.covered();
+                    return Ok(());
+                }
                 if let Some(l) = &s.live {
                     l.handled();
+                }
+                // Sent before it was told to rest.
+                if s.live_areas.is_empty() || self.shot_until.is_some() {
+                    return Ok(());
                 }
                 if let Some(b) = s.live_waiting.take() {
                     s.live_picture = Some(b);
                     self.covered();
                 }
-                let r = self.screens[i].at.rect;
-                let mut areas = Vec::new();
-                for s in self.surfaces().filter(|s| overlap(&s.screen_rect(), &r)) {
-                    s.dirty = true;
-                    areas.push(s.screen_rect());
-                }
                 let s = &self.screens[i];
                 if let Some(b) = &s.live_picture {
-                    for a in areas {
-                        b.blur(&self.p.gfx, self.theme.dock.frost, s.share(&a))?;
+                    for a in &s.live_areas {
+                        b.blur(&self.p.gfx, self.theme.dock.frost, s.share(a))?;
                     }
                 }
+                self.surfaces().filter(|s| s.live).for_each(|s| s.dirty = true);
             }
+            WM_SHOT => self.photograph(),
             WM_HELPER => self.hear()?,
             WM_AUDIO => {
                 if let Some(a) = &mut self.audio {

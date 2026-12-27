@@ -111,7 +111,8 @@ impl BarView<'_> {
                     reach: 0.0,
                     optics: t.bar,
                     picture: ui.picture,
-                    calm: 0.30,
+                    calm: 1.0,
+                    clear: 0.0,
                     shadow: t.shadow * 0.55,
                     opacity: 1.0,
                 });
@@ -172,7 +173,16 @@ impl BarView<'_> {
             What::Menu(k, s) => (id(("menu", k)), s.clone(), Action::Menu(*k)),
             &What::Module(k) => (id(("module", k.key())), describe(ui, k, m), act(k)),
         };
-        let touch = ui.button(key, r, &label, action.clone());
+        let touch = ui.node(Node {
+            id: key,
+            rect: r,
+            role: Role::Button,
+            label,
+            action: Some(action.clone()),
+            alt: Some(Action::Menu(MenuKind::Quick)),
+            checked: None,
+            range: None,
+        });
         let pill = r.inset_xy(1.0, (r.h - 24.0).max(6.0) * 0.5);
         if self.open == Some(action) {
             ui.d.fill(pill, 7.0, ink.alpha(0.20));

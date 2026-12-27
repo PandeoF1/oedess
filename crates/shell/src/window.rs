@@ -42,6 +42,8 @@ pub const WM_AUDIO: u32 = WM_APP + 4;
 pub const WM_NETWORK: u32 = WM_APP + 5;
 pub const WM_TRAY: u32 = WM_APP + 6;
 pub const WM_LIVE: u32 = WM_APP + 7;
+/// The user is taking a screenshot.
+pub const WM_SHOT: u32 = WM_APP + 10;
 pub const WM_WINEVENT: u32 = WM_APP + 8;
 pub const WM_HELPER: u32 = WM_APP + 9;
 
@@ -251,6 +253,8 @@ pub struct Surface {
     pub moving: bool,
     /// 1 = refracted picture, 0 = the system blurs what is behind.
     pub picture: Spring,
+    /// That picture is the live one, not the wallpaper.
+    pub live: bool,
     swap: IDXGISwapChain1,
     rtv: Option<ID3D11RenderTargetView>,
     comp: Compositor,
@@ -301,6 +305,7 @@ impl Surface {
                 dirty: true,
                 moving: false,
                 picture: Spring::smooth(1.0),
+                live: false,
                 swap,
                 rtv: None,
                 comp: compositor,

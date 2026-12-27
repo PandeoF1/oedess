@@ -157,7 +157,7 @@ float4 ps_ui(Varying i) : SV_Target
 }
 
 // p: radius, bezel, refraction, dispersion
-// q: rim, saturation, reach of the neck, kind. c0: tint. c1: how much of the picture to draw, contrast squeeze, opacity
+// q: rim, saturation, reach of the neck, kind. c0: tint. c1: how much of the picture to draw, calm, opacity, clearness
 float4 ps_glass(Varying i) : SV_Target
 {
     float2 n;
@@ -185,17 +185,24 @@ float4 ps_glass(Varying i) : SV_Target
             soft[k] = t_blur.SampleLevel(s_linear, uv, 0)[k];
         }
         // The rim is thin glass: less frosted than the body.
-        c = lerp(soft, sharp, 0.8 * bend);
+        c = lerp(soft, sharp, lerp(i.c1.w, 1, 0.8 * bend));
         c = saturate(lerp(luma(c), c, i.q.y));
-        c = lerp(c, i.c0.rgb, i.c1.y);
+        // See `calmed` in style.rs. Colours keep their hue: only the brightness changes.
+        const float legible = 0.46;
+        bool night = luma(i.c0.rgb) < 0.5;
+        float l = luma(c);
+        float x = night ? l : 1 - l;
+        float y = lerp(x, legible * (1 - exp(-x / legible)), i.c1.y);
+        c = night ? c * (y / max(x, 0.001)) : 1 - (1 - c) * (y / max(x, 0.001));
         c = lerp(c, i.c0.rgb, i.c0.a);
     }
-    float veil = 1 - (1 - i.c0.a) * (1 - i.c1.y);
+    // Nothing can be computed from the blur of the system: a plain veil stands in for all of the above.
+    float veil = 1 - (1 - i.c0.a) * (1 - 0.55 * i.c1.y);
     float4 glass = lerp(float4(i.c0.rgb, 1) * veil, float4(c, 1), i.c1.x);
 
     // Light from the upper left: a hairline that fades where the rim turns away, caught again on the opposite side.
     float facing = dot(n, normalize(float2(-0.55, -0.85)));
-    float line_ = saturate(1 - abs(d + 0.9 * g_view.w) / (0.9 * g_view.w));
+    float line_ = smoothstep(0, 1, 1 - abs(d + 1.1 * g_view.w) / (1.3 * g_view.w));
     float glow = pow(t, 3) * 0.10;
     float light = (line_ * (0.16 + 0.70 * pow(abs(facing), 2)) + glow * (0.4 + 0.6 * facing)) * i.q.x;
     glass = light >= 0 ? glass + (1 - glass) * light : float4(glass.rgb * (1 + light), glass.a);

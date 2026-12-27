@@ -103,6 +103,8 @@ pub struct Glass {
     pub blur: Option<f32>,
     pub tint: Option<f32>,
     pub dispersion: Option<f32>,
+    /// Come out of hiding while a screenshot is taken.
+    pub screenshots: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -194,7 +196,7 @@ impl Default for Config {
 
 impl Default for Glass {
     fn default() -> Self {
-        Self { mode: GlassMode::Hybrid, refraction: None, blur: None, tint: None, dispersion: None }
+        Self { mode: GlassMode::Live, refraction: None, blur: None, tint: None, dispersion: None, screenshots: true }
     }
 }
 
@@ -281,19 +283,26 @@ impl Config {
     }
 }
 
-/// Early versions wrote `visibility = "always"` in every file, for lack of anything better. Their files have no `[launcher]`
-/// section; what they say about the dock was never a choice. Returns the file to write, if it needs one.
+/// Early versions wrote every default in the file, for lack of anything better: what those files say was never a choice. Later
+/// ones added a key each time a default changed, which tells them apart. Returns the file to write, if it needs one.
 pub fn upgrade(src: &str) -> Option<String> {
     let doc: DocumentMut = src.parse().ok()?;
-    if doc.contains_key("launcher") || !doc.contains_key("dock") {
-        return None;
-    }
     let old = Config::parse(src).ok()?;
-    let src = edit(src, "launcher.windows_key", Some(true.into())).ok()?;
-    if old.dock.visibility != Visibility::Always {
-        return Some(src);
+    let mut new = src.to_owned();
+    let mut set = |path: &str, v: Value| edit(&new, path, Some(v)).map(|s| new = s).ok();
+    if doc.contains_key("dock") && !doc.contains_key("launcher") {
+        set("launcher.windows_key", true.into())?;
+        if old.dock.visibility == Visibility::Always {
+            set("dock.visibility", Visibility::Smart.key().into())?;
+        }
     }
-    edit(&src, "dock.visibility", Some(Visibility::Smart.key().into())).ok()
+    if doc.get("glass").is_some_and(|g| g.get("mode").is_some() && g.get("screenshots").is_none()) {
+        set("glass.screenshots", true.into())?;
+        if old.glass.mode == GlassMode::Hybrid {
+            set("glass.mode", GlassMode::Live.key().into())?;
+        }
+    }
+    (new != src).then_some(new)
 }
 
 /// Sets `path` (`"dock.icon_size"`) in a TOML document, keeping the user's comments and formatting. `None` removes the key.
@@ -380,6 +389,16 @@ mod tests {
         assert!(upgrade(&new).is_none() && upgrade(include_str!("../../../config.example.toml")).is_none());
         let kept = upgrade("[dock]\nvisibility = \"overlay\"").unwrap();
         assert_eq!(Config::parse(&kept).unwrap().dock.visibility, Visibility::Overlay);
+    }
+
+    #[test]
+    fn glass_that_was_never_chosen_becomes_the_real_one() {
+        let new = upgrade("[glass]\nmode = \"hybrid\"\n").unwrap();
+        assert_eq!(Config::parse(&new).unwrap().glass.mode, GlassMode::Live);
+        let chosen = new.replace("live", "hybrid");
+        assert!(upgrade(&new).is_none() && upgrade(&chosen).is_none());
+        let solid = upgrade("[glass]\nmode = \"solid\"\n").unwrap();
+        assert_eq!(Config::parse(&solid).unwrap().glass.mode, GlassMode::Solid);
     }
 
     #[test]

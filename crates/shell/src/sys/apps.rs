@@ -7,14 +7,14 @@ use oedess_core::search;
 use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, MAX_PATH};
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
 use windows::Win32::Storage::EnhancedStorage::{PKEY_AppUserModel_ID, PKEY_Link_TargetParsingPath};
-use windows::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW};
+use windows::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_NORMAL, GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW};
 use windows::Win32::Storage::Packaging::Appx::GetApplicationUserModelId;
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree, IPersistFile, STGM_READ};
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{BOOL, Interface, PWSTR, w};
+use windows::core::{BOOL, Interface, PCWSTR, PWSTR, w};
 
 use super::{from_wide, wide};
 use crate::model::Program;
@@ -210,6 +210,54 @@ fn link_target(i: &IShellItem) -> Option<String> {
     unsafe {
         let p = i.cast::<IShellItem2>().ok()?.GetString(&PKEY_Link_TargetParsingPath).ok()?;
         taken(p).filter(|p| p.to_ascii_lowercase().ends_with(".exe")).map(|p| key_of(Path::new(&p)))
+    }
+}
+
+/// Whether the shell shows this item with the picture of any program at all.
+pub fn faceless(target: &str) -> bool {
+    let index = |path: PCWSTR, flags| unsafe {
+        let mut i = SHFILEINFOW::default();
+        let size = size_of::<SHFILEINFOW>() as u32;
+        (SHGetFileInfoW(path, FILE_ATTRIBUTE_NORMAL, Some(&mut i), size, SHGFI_SYSICONINDEX | flags) != 0).then_some(i.iIcon)
+    };
+    let Some(item) = item(target) else { return false };
+    let Ok(list) = (unsafe { SHGetIDListFromObject(&item) }) else { return false };
+    let own = index(PCWSTR(list.cast()), SHGFI_PIDL);
+    unsafe { CoTaskMemFree(Some(list.cast())) };
+    own.is_some() && own == index(w!("any.exe"), SHGFI_USEFILEATTRIBUTES)
+}
+
+/// Files that may hold the icon of an item, best first: what its shortcut in the Start menu says, then the program itself.
+pub fn icon_places(target: &str) -> Vec<(String, i32)> {
+    let mut out = Vec::new();
+    let mut links = Vec::new();
+    if target.to_ascii_lowercase().ends_with(".lnk") {
+        links.push(PathBuf::from(target));
+    } else if let Some(name) = shell_name(target) {
+        for root in ["ProgramData", "APPDATA"].iter().filter_map(std::env::var_os) {
+            let root = PathBuf::from(root).join("Microsoft\\Windows\\Start Menu\\Programs");
+            let folders = std::fs::read_dir(&root).into_iter().flatten().flatten().map(|f| f.path()).filter(|p| p.is_dir());
+            let file = format!("{name}.lnk");
+            links.extend(std::iter::once(root.clone()).chain(folders).map(|f| f.join(&file)).filter(|p| p.is_file()));
+        }
+    }
+    for l in links {
+        out.extend(link_icon(&l));
+        out.extend(shortcut_target(&l).map(|p| (p.to_string_lossy().into_owned(), 0)));
+    }
+    let program = item(target).and_then(|i| unsafe { taken(i.cast::<IShellItem2>().ok()?.GetString(&PKEY_Link_TargetParsingPath).ok()?) });
+    out.extend(program.map(|p| (p, 0)));
+    out
+}
+
+fn link_icon(lnk: &Path) -> Option<(String, i32)> {
+    unsafe {
+        let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
+        link.cast::<IPersistFile>().ok()?.Load(&wide(lnk), STGM_READ).ok()?;
+        let (mut b, mut i) = ([0u16; MAX_PATH as usize], 0);
+        link.GetIconLocation(&mut b, &mut i).ok()?;
+        let file = from_wide(&b);
+        (!file.is_empty()).then(|| (expand(&file), i))
     }
 }
 

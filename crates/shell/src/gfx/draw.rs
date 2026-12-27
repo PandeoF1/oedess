@@ -60,8 +60,10 @@ pub struct GlassSpec {
     pub optics: Optics,
     /// How much of the refracted picture to draw; the rest lets the system's own blur show through.
     pub picture: f32,
-    /// Pulls the background towards the tint, for panels that carry small text.
+    /// Tames what is behind until text can be read on it: dims the bright parts for white text, lifts the dark ones for black.
     pub calm: f32,
+    /// How much of what is behind stays sharp in the body of the glass.
+    pub clear: f32,
     pub shadow: f32,
     pub opacity: f32,
 }
@@ -119,6 +121,13 @@ impl<'a> Draw<'a> {
     }
 
     /// Snapped to whole pixels: straight edges stay sharp.
+    /// The same rectangle on whole pixels.
+    pub fn snap(&self, r: Rect) -> Rect {
+        let at = |v: f32, o: f32| ((v + o) * self.scale).round() / self.scale - o;
+        let long = |v: f32| (v * self.scale).round() / self.scale;
+        Rect::new(at(r.x, self.offset.0), at(r.y, self.offset.1), long(r.w), long(r.h))
+    }
+
     fn snapped(&self, r: Rect) -> [f32; 4] {
         let [x, y, w, h] = self.px(r);
         let (l, t) = (x.round(), y.round());
@@ -199,7 +208,7 @@ impl<'a> Draw<'a> {
             rect: self.px(g.rect),
             aux: g.second.map_or([0.0; 4], |b| self.px(b)),
             c0: o.tint.array(),
-            c1: [g.picture, g.calm, g.opacity * self.opacity, 0.0],
+            c1: [g.picture, g.calm, g.opacity * self.opacity, g.clear],
             p: [g.radius * s, o.bezel * s, o.refraction, o.dispersion],
             q: [o.rim, o.saturation, g.reach * s, GLASS],
         };

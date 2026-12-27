@@ -105,7 +105,7 @@ impl SettingsView {
         );
         let mut p = Page { a: area, y: area.y + GRIP + 10.0, thumbs: &mut self.thumbs };
         match self.tab {
-            Tab::Appearance => appearance(ui, &mut p, c),
+            Tab::Appearance => appearance(ui, &mut p, c, m),
             Tab::Glass => glass(ui, &mut p, c),
             Tab::Dock => dock(ui, &mut p, c),
             Tab::Bar => bar(ui, &mut p, c, m),
@@ -173,7 +173,7 @@ impl Page<'_> {
     }
 }
 
-fn appearance(ui: &mut Ui, p: &mut Page, c: &Config) {
+fn appearance(ui: &mut Ui, p: &mut Page, c: &Config, m: &Model) {
     // Style cards: a miniature of each desktop, drawn with the real tokens of that style.
     let w = (p.a.w - 24.0) / 3.0;
     for (i, &style) in Style::ALL.iter().enumerate() {
@@ -255,6 +255,12 @@ fn appearance(ui: &mut Ui, p: &mut Page, c: &Config) {
         270.0,
         vec![motion(S::Auto, Motion::Auto), motion(S::Full, Motion::Full), motion(S::Reduced, Motion::Reduced)],
     );
+    if m.motionless && c.motion.mode == Motion::Auto {
+        let hint = ui.tr(S::MotionHint);
+        let h = ui.d.paragraph(hint, CAPTION, p.a.x + 14.0, p.y - 4.0, p.a.w - 28.0, ui.t.text_dim);
+        ui.label(id("motion-hint"), Rect::new(p.a.x, p.y, p.a.w, h), hint.into());
+        p.y += h + 10.0;
+    }
 }
 
 fn miniature(ui: &mut Ui, r: Rect, style: Style, c: &Config) {

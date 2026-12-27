@@ -467,6 +467,7 @@ fn demo(p: &mut Painter) -> Result<Model> {
         active: false,
     });
     Ok(Model {
+        motionless: true,
         dock,
         bar: Bar {
             app: "Terminal".into(),

@@ -81,11 +81,14 @@ Démarrer), `Ctrl+Alt+D` va au dock, `Ctrl+Alt+B` à la barre. Ensuite flèches,
 
 | `glass.mode` | Ce qui est réfracté | Coût |
 | --- | --- | --- |
-| `hybrid` | Le fond d'écran, une fois. Les fenêtres derrière sont floutées par Windows. | Rien au repos |
-| `live` | Tout ce qui se trouve derrière, en direct | Le GPU travaille quand quelque chose bouge dessous |
+| `live` (par défaut) | Tout. Le fond d'écran est préparé une fois ; les fenêtres et les jeux sont suivis en direct. | Le GPU travaille seulement quand une fenêtre est derrière le verre et que quelque chose y bouge, 60 fois par seconde au plus |
+| `hybrid` | Le fond d'écran. Les fenêtres derrière sont floutées par Windows. | Rien au repos |
 | `solid` | Rien | Le minimum |
 
-En mode `live`, Windows impose d'exclure oedess des captures d'écran, sinon il se filmerait lui-même.
+Sans carte graphique, ou en économie d'énergie, `live` se comporte comme `hybrid`.
+
+Pendant qu'il suit une fenêtre, Windows impose d'exclure oedess des captures, sinon il se filmerait lui-même. Il se montre de
+nouveau le temps d'une capture avec `Impr. écran` ou `Win+Maj+S`, mais reste absent des vidéos et des partages d'écran.
 
 Tout le reste (réfraction, flou, teinte, tailles, vitesse des animations, modules) est décrit dans
 [`config.example.toml`](config.example.toml), à placer dans `%APPDATA%\oedess\config.toml`.
@@ -99,7 +102,6 @@ Mesuré par `tools/smoke.ps1` en CI : Windows Server 2025, machines virtuelles E
 | Au repos, au lancement | 0,13 à 0,18 % | 16 à 17 Mo |
 | Au repos, après avoir ouvert tous les panneaux, le lanceur et les réglages | 0,18 à 0,26 % | 19 à 21 Mo |
 | Au repos, deux écrans (simulés) | 0,20 à 0,27 % | 15 à 19 Mo |
-| Mode `live`, bureau immobile | 0,45 à 0,55 % | 21 à 25 Mo |
 | Gardien de la barre des tâches | en attente | 1,0 à 1,3 Mo |
 
 Les icônes et la liste des programmes sont lues par un second processus qui disparaît quelques secondes plus tard, avec les
@@ -127,7 +129,7 @@ suivies depuis Windows, contraste du texte testé sur fond clair et sombre.
 - Les notifications restent celles de Windows.
 - Essayé en CI avec deux écrans simulés, mais pas encore avec deux vrais. Wi-Fi, Bluetooth, luminosité, batterie et
   lecture en cours n'existent pas sur ces machines : ce code n'a pas encore rencontré de matériel.
-- Le flou système derrière les fenêtres et le rendu du mode `live` n'ont pas encore été vus sur une machine avec GPU : la
+- Le flou système derrière les fenêtres et le rendu du verre en direct n'ont pas encore été vus sur une machine avec GPU : la
   CI n'en a pas, et ce mode est par nature invisible sur ses captures.
 - L'exécutable n'est pas signé : SmartScreen préviendra au premier lancement.
 

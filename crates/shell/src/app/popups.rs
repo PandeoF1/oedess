@@ -51,7 +51,7 @@ impl App {
             .get(self.lang),
         };
         let mut surface = Surface::new(&self.p.gfx, &self.comp, title, Level::Popup, at, k)?;
-        surface.exclude_from_capture(self.is_live());
+        surface.exclude_from_capture(self.hidden);
         if matches!(content, Content::Panel(PanelKind::Launcher)) {
             surface.input.focus = Some(launcher::query());
         }
@@ -90,6 +90,13 @@ impl App {
         }
         self.trim_at = Some(Instant::now() + Duration::from_secs(2));
         self.leave(screen);
+        // Dismissed on purpose, with the pointer elsewhere: everything goes together.
+        if refocus && let Some(s) = self.screens.get_mut(screen) {
+            let held = s.bar.iter().chain(&s.dock).any(|f| f.input.pointer.is_some());
+            if s.hide_at.is_some() && !held {
+                s.hide_at = Some(Instant::now());
+            }
+        }
         self.redraw_bar();
         self.redraw_dock();
     }
@@ -98,8 +105,9 @@ impl App {
         let l = self.lang;
         if key == "launcher" {
             return vec![
-                Entry::new(S::OpenTrash.get(l), "", Action::Panel(PanelKind::Launcher)),
+                Entry::new(S::TaskManager.get(l), "", Action::System(SystemOp::TaskManager)),
                 Entry::rule(),
+                Entry::new(S::OpenTrash.get(l), "", Action::Panel(PanelKind::Launcher)),
                 Entry::new(S::SettingsMenu.get(l), "", Action::OpenSettings),
             ];
         }
@@ -144,6 +152,19 @@ impl App {
         let find = |s: &Option<Surface>, f: &dyn Fn(&Node) -> bool| s.as_ref().and_then(|s| s.nodes.iter().find(|n| f(n)).map(|n| n.rect));
         if matches!(a, Action::Panel(PanelKind::Launcher | PanelKind::About)) {
             return Anchor::Middle;
+        }
+        if *a == Action::Menu(MenuKind::Quick) {
+            let mut p = POINT::default();
+            let _ = unsafe { GetCursorPos(&mut p) };
+            let k = s.at.scale;
+            let at = Rect::new((p.x - s.at.rect.left) as f32 / k, (p.y - s.at.rect.top) as f32 / k, 0.0, 0.0);
+            return match &s.dock {
+                Some(d) if d.input.pointer.is_some() => Anchor::Dock(
+                    at,
+                    s.dock_view.glass.translate((d.pos.0 - s.at.rect.left) as f32 / k, (d.pos.1 - s.at.rect.top) as f32 / k),
+                ),
+                _ => Anchor::Below(Rect { y: 0.0, ..at }),
+            };
         }
         if let (Some(r), Some(d)) = (find(&s.dock, &|n| n.alt.as_ref() == Some(a)), &s.dock) {
             let (left, top) = ((d.pos.0 - s.at.rect.left) as f32 / d.scale, (d.pos.1 - s.at.rect.top) as f32 / d.scale);
@@ -292,7 +313,7 @@ impl App {
         let at = [s.at.rect.left + (sw - w) / 2, s.at.rect.top + ((sh - h) as f32 * 0.42) as i32, w, h];
         let title = format!("oedess — {}", S::Settings.get(self.lang));
         let s = Surface::new(&self.p.gfx, &self.comp, &title, Level::Window, at, k)?;
-        s.exclude_from_capture(self.is_live());
+        s.exclude_from_capture(self.hidden);
         self.settings = Some((s, SettingsView::default()));
         self.covered();
         self.frame()?;

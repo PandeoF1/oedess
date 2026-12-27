@@ -72,8 +72,8 @@ pub struct Whereabouts {
     pub window: u32,
     pub id: u32,
     pub guid: Option<[u8; 16]>,
-    /// It asks twice: for the top left corner, then for the bottom right one.
-    pub far: bool,
+    /// It asks twice: for the top left corner, then for the size.
+    pub size: bool,
 }
 
 pub fn whereabouts(data: &[u8]) -> Option<Whereabouts> {
@@ -81,13 +81,13 @@ pub fn whereabouts(data: &[u8]) -> Option<Whereabouts> {
     if u(0)? != SIGNATURE {
         return None;
     }
-    let far = match u(4)? {
+    let size = match u(4)? {
         1 => false,
         2 => true,
         _ => return None,
     };
     let guid: [u8; 16] = data.get(24..40)?.try_into().ok()?;
-    Some(Whereabouts { window: u(16)?, id: u(20)?, guid: (guid != [0; 16]).then_some(guid), far })
+    Some(Whereabouts { window: u(16)?, id: u(20)?, guid: (guid != [0; 16]).then_some(guid), size })
 }
 
 #[cfg(test)]
@@ -100,7 +100,7 @@ mod tests {
         for (o, v) in [(0, SIGNATURE), (4, 2), (8, 40), (16, 0x1234), (20, 7)] {
             m[o..o + 4].copy_from_slice(&u32::to_le_bytes(v));
         }
-        assert_eq!(whereabouts(&m), Some(Whereabouts { window: 0x1234, id: 7, guid: None, far: true }));
+        assert_eq!(whereabouts(&m), Some(Whereabouts { window: 0x1234, id: 7, guid: None, size: true }));
         m[4] = 9;
         assert_eq!(whereabouts(&m), None);
         assert_eq!(whereabouts(&m[..20]), None);

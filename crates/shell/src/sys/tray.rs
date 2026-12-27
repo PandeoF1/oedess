@@ -206,14 +206,14 @@ unsafe fn forward(m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     LRESULT(out as isize)
 }
 
-/// One corner of an icon the user has clicked in our bar. Explorer would answer with a place on its hidden taskbar.
+/// The place or the size of an icon the user has clicked in our bar. Explorer would answer with a place on its hidden taskbar.
 fn locate(data: &[u8]) -> Option<(i32, i32)> {
     let w = wire::whereabouts(data)?;
     STATE.with(|s| {
         let s = s.try_borrow().ok()?;
         let same = |i: &&Icon| if w.guid.is_some() { i.guid == w.guid } else { (i.window, i.id) == (w.window, w.id) };
         let [l, t, r, b] = s.icons.iter().find(same)?.place?;
-        Some(if w.far { (r, b) } else { (l, t) })
+        Some(if w.size { (r - l, b - t) } else { (l, t) })
     })
 }
 
@@ -231,7 +231,7 @@ fn owner_of(window: u32) -> (String, bool) {
 fn note(data: &[u8]) {
     let Some(n) = wire::parse(data) else { return };
     // Read the pixels before borrowing: drawing an icon may pump messages.
-    let pixels = n.icon.filter(|i| *i != 0).and_then(|i| pictures::from_hicon(HICON(i as usize as _), 32));
+    let pixels = n.icon.filter(|i| *i != 0).and_then(|i| pictures::of_icon(HICON(i as usize as _)));
     STATE.with(|s| {
         let Ok(mut s) = s.try_borrow_mut() else { return };
         let same = |i: &Icon| if n.guid.is_some() { i.guid == n.guid } else { (i.window, i.id) == (n.window, n.id) };

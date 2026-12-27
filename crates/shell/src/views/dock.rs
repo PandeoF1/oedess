@@ -369,6 +369,7 @@ impl DockView {
             optics: t.dock,
             picture: ui.picture,
             calm: 0.0,
+            clear: 0.30,
             shadow: t.shadow * 0.8,
             opacity: 1.0,
         });
@@ -481,7 +482,8 @@ impl DockView {
                 optics: oedess_core::style::Optics { bezel: 9.0, ..t.panel },
                 // A label may float over any window, where there is no system blur to help: keep it nearly opaque.
                 picture: 1.0,
-                calm: 0.72,
+                calm: 1.0,
+                clear: 0.0,
                 shadow: t.shadow * 0.7,
                 opacity: self.label.value,
             });
@@ -556,11 +558,14 @@ fn pane(ui: &mut Ui, r: Rect, radius: f32) -> Color {
 }
 
 fn tile(ui: &mut Ui, r: Rect, radius: f32, dark: bool) {
-    let (top, bottom) = if dark { (0x3b414c, 0x20242b) } else { (0xffffff, 0xe6eaf0) };
-    ui.d.gradient(r, radius, Color::hex(top), Color::hex(bottom));
+    if dark {
+        // Smoked glass: enough of a ground for any colour, and what is behind still shows.
+        ui.d.gradient(r, radius, Color::hex(0x2b313b).alpha(0.62), Color::hex(0x12151a).alpha(0.70));
+    } else {
+        ui.d.gradient(r, radius, Color::hex(0xffffff).alpha(0.94), Color::hex(0xe6eaf0).alpha(0.90));
+    }
 }
 
-/// The edge every icon shares: it is what makes a row of unrelated icons look like a set.
 fn sheen(ui: &mut Ui, r: Rect, radius: f32) {
-    ui.d.stroke(r, radius, 1.0, Color::WHITE.alpha(0.16));
+    ui.d.stroke(r, radius, 1.0, Color::WHITE.alpha(0.20));
 }

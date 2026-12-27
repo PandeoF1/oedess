@@ -94,6 +94,12 @@ pub struct Screen {
     pub live_picture: Option<Backdrop>,
     /// Capture target that has not received its first picture yet.
     pub live_waiting: Option<Backdrop>,
+    /// Places it is watching, in pixels of the desktop.
+    pub live_areas: Vec<RECT>,
+    /// Since when it has had nothing to do.
+    pub live_idle: Option<Instant>,
+    /// It does not work here: do not try again before something changes.
+    pub live_failed: bool,
 
     /// An application fills this monitor: stay out of its way.
     pub fullscreen: bool,
@@ -121,6 +127,9 @@ impl Screen {
             live: None,
             live_picture: None,
             live_waiting: None,
+            live_areas: Vec::new(),
+            live_idle: None,
+            live_failed: false,
             fullscreen: false,
             crowded: false,
             called: false,
@@ -235,7 +244,9 @@ impl Screen {
     }
 
     pub fn stop_live(&mut self) {
-        (self.live, self.live_picture, self.live_waiting) = (None, None, None);
+        (self.live, self.live_picture, self.live_waiting, self.live_idle) = (None, None, None, None);
+        self.live_areas.clear();
+        self.fixtures().for_each(|s| s.live = false);
     }
 
     /// Games and players may also claim to be above everything. Windows then puts the last one that moved in front.
@@ -259,6 +270,12 @@ impl Screen {
         let r = self.dock_view.rest_area(d.size()).scale(d.scale);
         let (left, top) = (d.pos.0 + r.x as i32, d.pos.1 + r.y as i32);
         (r.w > 0.0).then_some(RECT { left, top, right: left + r.w as i32, bottom: top + r.h as i32 })
+    }
+
+    /// Whether any of the dock is in sight, or about to be.
+    pub fn dock_seen(&self) -> bool {
+        let v = &self.dock_view.shown;
+        self.dock.as_ref().is_some_and(Surface::shown) && (v.target > 0.0 || v.value > 0.02)
     }
 
     /// The dock slides away once the pointer has left it.

@@ -42,17 +42,18 @@ while read -r f; do
         */views/widgets.rs) want pictures edges ;;
         */views/*.rs) want pictures panels ;;
         */src/preview.rs) want pictures ;;
-        */src/gfx/* | */src/paint.rs | */src/ui.rs) want pictures panels settings ;;
+        */src/gfx/* | */src/paint.rs | */src/ui.rs) want pictures panels settings live ;;
 
         */sys/tray.rs) want tray ;;
         */sys/pictures.rs | */sys/apps.rs) want icons launcher screens ;;
         */sys/menus.rs) want menus ;;
-        */sys/winkey.rs) want windows ;;
+        */sys/winkey.rs) want windows live ;;
+        */src/live.rs) want live ;;
         */sys/taskbar.rs) want taskbar edges ;;
         */sys/about.rs | */sys/audio.rs | */sys/net.rs | */sys/stats.rs) want panels ;;
 
         */app/popups.rs | */app/actions.rs) want panels menus launcher tray ;;
-        */src/app.rs | */app/events.rs | */src/screen.rs | */src/window.rs) want windows edges screens taskbar ;;
+        */src/app.rs | */app/events.rs | */src/screen.rs | */src/window.rs) want windows edges screens taskbar live ;;
         *) want all ;;
     esac
 done < <(git diff --name-only "$since" HEAD)

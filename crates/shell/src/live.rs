@@ -3,14 +3,17 @@
 //! A thread sleeps until the compositor reports a change, ignores it unless pixels under our glass really are different,
 //! and copies just those regions. A still desktop costs nothing; a video behind the dock costs one small copy per frame.
 //!
+//! It only runs while a window is behind a piece of our glass: over the wallpaper, a picture prepared once does as well. A game
+//! that covers the screen is left alone unless something of ours is open over it.
+//!
 //! Our own windows must stay out of the picture, or the glass would refract itself. That is why they are excluded from
-//! every capture in this mode, screenshots included.
+//! every capture meanwhile. `App::photograph` steps aside when a screenshot is being taken.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
 
-use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
+use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_UNKNOWN;
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::*;
@@ -22,19 +25,29 @@ use crate::gfx::{Gfx, device_on};
 use crate::screen::overlap;
 use crate::window::WM_LIVE;
 
+/// No need to look more often than this, however fast a game runs.
+const PACE: Duration = Duration::from_millis(15);
+
 #[derive(Default)]
 struct Shared {
-    /// Windows made of glass, relative to the monitor.
-    regions: Vec<RECT>,
-    fresh: bool,
+    /// Places seen through glass, relative to the monitor. None: rest.
+    regions: Mutex<Vec<RECT>>,
+    /// Rung when they change, and to stop.
+    bell: Condvar,
+    fresh: AtomicBool,
+    stop: AtomicBool,
+    /// A change was announced and not handled yet.
+    pending: AtomicBool,
 }
 
-pub struct Live {
-    stop: Arc<AtomicBool>,
-    /// A change was announced and not handled yet.
-    pending: Arc<AtomicBool>,
-    shared: Arc<Mutex<Shared>>,
-}
+pub struct Live(Arc<Shared>);
+
+/// What `WM_LIVE` says in its second parameter.
+pub const FAILED: isize = 1;
+
+/// Handed from one thread to the other, and used by one at a time.
+struct Parcel(IDXGIAdapter, HANDLE);
+unsafe impl Send for Parcel {}
 
 /// What the thread works with. It has a device of its own: waiting for the next frame holds the device's lock, and on a
 /// shared one that would freeze the interface. The picture itself is a texture both devices can see.
@@ -45,8 +58,6 @@ struct Remote {
     output: IDXGIOutput1,
     done: ID3D11Query,
 }
-// Built on the main thread, then used by the capture thread alone.
-unsafe impl Send for Remote {}
 
 impl Remote {
     /// Sends the copies off and waits for them, so that the picture is complete before anyone hears about it.
@@ -68,44 +79,63 @@ impl Remote {
 }
 
 impl Live {
+    /// Everything that takes time happens on the new thread. `window` hears about pictures, or about a failure.
     pub fn start(gfx: &Gfx, monitor: HMONITOR, into: &ID3D11Texture2D, window: HWND) -> Result<Self> {
-        let tag = monitor.0 as usize;
-        unsafe {
-            let adapter = gfx.device.cast::<IDXGIDevice>()?.GetAdapter()?;
-            let output = find_output(&adapter, monitor)?;
-            let (device, ctx) = device_on(Some(&adapter), D3D_DRIVER_TYPE_UNKNOWN)?;
-            // Fails early, on this thread, when the desktop cannot be duplicated (remote session, another adapter).
-            drop(output.DuplicateOutput(&device)?);
-            let mut shared_into: Option<ID3D11Texture2D> = None;
-            device.OpenSharedResource(into.cast::<IDXGIResource>()?.GetSharedHandle()?, &mut shared_into)?;
-            let mut done = None;
-            device.CreateQuery(&D3D11_QUERY_DESC { Query: D3D11_QUERY_EVENT, MiscFlags: 0 }, Some(&mut done))?;
-            let me = Self { stop: Arc::default(), pending: Arc::default(), shared: Arc::default() };
-            let remote = Remote { device, ctx, into: shared_into.unwrap(), output, done: done.unwrap() };
-            let (stop, pending, shared, window) = (me.stop.clone(), me.pending.clone(), me.shared.clone(), window.0 as isize);
-            std::thread::spawn(move || run(remote, &stop, &pending, &shared, (window, tag)));
-            Ok(me)
-        }
+        let parcel = unsafe { Parcel(gfx.device.cast::<IDXGIDevice>()?.GetAdapter()?, into.cast::<IDXGIResource>()?.GetSharedHandle()?) };
+        let (shared, tell) = (Arc::<Shared>::default(), (window.0 as isize, monitor.0 as usize));
+        let mine = shared.clone();
+        std::thread::spawn(move || {
+            let parcel = parcel;
+            match unsafe { Remote::new(&parcel, HMONITOR(tell.1 as _)) } {
+                Ok(r) => run(&r, &mine, tell),
+                Err(e) => fail(&e, tell),
+            }
+        });
+        Ok(Self(shared))
     }
 
-    pub fn watch(&self, regions: Vec<RECT>) {
-        let mut s = self.shared.lock().unwrap();
-        if s.regions != regions {
-            s.regions = regions;
-            s.fresh = true;
+    /// Where to look from now on. Nowhere: the thread sleeps, and the picture is out of date when it wakes up.
+    pub fn watch(&self, regions: &[RECT]) {
+        let mut r = self.0.regions.lock().unwrap();
+        if *r != regions {
+            *r = regions.to_vec();
+            self.0.fresh.store(true, Ordering::Release);
+            self.0.bell.notify_all();
         }
     }
 
     /// Call when a `WM_LIVE` message has been dealt with.
     pub fn handled(&self) {
-        self.pending.store(false, Ordering::Release);
+        self.0.pending.store(false, Ordering::Release);
     }
 }
 
 impl Drop for Live {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::Release);
+        self.0.stop.store(true, Ordering::Release);
+        // Taken so that the bell cannot ring between its last look and its falling asleep.
+        let _r = self.0.regions.lock().unwrap();
+        self.0.bell.notify_all();
     }
+}
+
+impl Remote {
+    unsafe fn new(p: &Parcel, monitor: HMONITOR) -> Result<Self> {
+        unsafe {
+            let output = find_output(&p.0, monitor)?;
+            let (device, ctx) = device_on(Some(&p.0), D3D_DRIVER_TYPE_UNKNOWN)?;
+            let mut into: Option<ID3D11Texture2D> = None;
+            device.OpenSharedResource(p.1, &mut into)?;
+            let mut done = None;
+            device.CreateQuery(&D3D11_QUERY_DESC { Query: D3D11_QUERY_EVENT, MiscFlags: 0 }, Some(&mut done))?;
+            Ok(Self { device, ctx, into: into.unwrap(), output, done: done.unwrap() })
+        }
+    }
+}
+
+fn fail(e: &windows::core::Error, (window, monitor): (isize, usize)) {
+    crate::log(&format!("live glass unavailable, Windows blurs instead: {e}"));
+    let _ = unsafe { PostMessageW(Some(HWND(window as _)), WM_LIVE, WPARAM(monitor), LPARAM(FAILED)) };
 }
 
 unsafe fn find_output(adapter: &IDXGIAdapter, monitor: HMONITOR) -> Result<IDXGIOutput1> {
@@ -121,25 +151,57 @@ unsafe fn find_output(adapter: &IDXGIAdapter, monitor: HMONITOR) -> Result<IDXGI
     }
 }
 
-fn run(r: Remote, stop: &AtomicBool, pending: &AtomicBool, shared: &Mutex<Shared>, window: (isize, usize)) {
-    while !stop.load(Ordering::Acquire) {
-        // The duplication dies on every mode change, UAC prompt or exclusive full screen; try again quietly.
-        let _ = unsafe { duplicate(&r, stop, pending, shared, window) };
-        std::thread::sleep(Duration::from_millis(500));
+fn run(r: &Remote, shared: &Shared, tell: (isize, usize)) {
+    let mut failures = 0;
+    loop {
+        {
+            let mut regions = shared.regions.lock().unwrap();
+            while regions.is_empty() && !shared.stop.load(Ordering::Acquire) {
+                regions = shared.bell.wait(regions).unwrap();
+            }
+        }
+        if shared.stop.load(Ordering::Acquire) {
+            return;
+        }
+        match unsafe { duplicate(r, shared, tell) } {
+            Ok(()) => failures = 0,
+            // The duplication dies on every mode change, UAC prompt or exclusive full screen. When it cannot even start
+            // (remote session, another graphics card), there is no point in insisting.
+            Err(e) => {
+                failures += 1;
+                if failures == 6 {
+                    return fail(&e, tell);
+                }
+                std::thread::sleep(Duration::from_millis(80 * failures));
+            }
+        }
     }
 }
 
-unsafe fn duplicate(r: &Remote, stop: &AtomicBool, pending: &AtomicBool, shared: &Mutex<Shared>, window: (isize, usize)) -> Result<()> {
+/// Until there is nothing to look at.
+unsafe fn duplicate(r: &Remote, shared: &Shared, window: (isize, usize)) -> Result<()> {
     unsafe {
         let dup = r.output.DuplicateOutput(&r.device)?;
         let mut rects: Vec<u8> = Vec::new();
         let mut probes: Vec<Probe> = Vec::new();
         let mut first = true;
-        while !stop.load(Ordering::Acquire) {
+        let pending = &shared.pending;
+        shared.fresh.store(true, Ordering::Release);
+        while !shared.stop.load(Ordering::Acquire) {
+            let began = Instant::now();
             let (mut info, mut res) = (DXGI_OUTDUPL_FRAME_INFO::default(), None);
-            match dup.AcquireNextFrame(300, &mut info, &mut res) {
+            match dup.AcquireNextFrame(100, &mut info, &mut res) {
                 Ok(()) => {}
-                Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT => continue,
+                Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT => {
+                    if shared.regions.lock().unwrap().is_empty() {
+                        return Ok(());
+                    }
+                    if !shared.fresh.load(Ordering::Acquire) || first {
+                        continue;
+                    }
+                    // Nothing moves, and yet there is a new place to look at: starting over brings the whole picture.
+                    return Ok(());
+                }
                 Err(e) => return Err(e),
             }
             // 0 means that only the pointer moved.
@@ -147,10 +209,10 @@ unsafe fn duplicate(r: &Remote, stop: &AtomicBool, pending: &AtomicBool, shared:
                 let desk: ID3D11Texture2D = res.as_ref().unwrap().cast()?;
                 let mut size = D3D11_TEXTURE2D_DESC::default();
                 desk.GetDesc(&mut size);
-                let moved = {
-                    let mut s = shared.lock().unwrap();
-                    std::mem::take(&mut s.fresh).then(|| s.regions.clone())
-                };
+                let moved = shared.fresh.swap(false, Ordering::AcqRel).then(|| shared.regions.lock().unwrap().clone());
+                if moved.as_ref().is_some_and(|m| m.is_empty()) {
+                    return Ok(());
+                }
                 let fresh = moved.is_some();
                 if let Some(regions) = moved {
                     probes = regions.iter().filter_map(|a| Probe::new(r, a, &size).transpose()).collect::<Result<_>>()?;
@@ -181,6 +243,8 @@ unsafe fn duplicate(r: &Remote, stop: &AtomicBool, pending: &AtomicBool, shared:
             }
             drop(res);
             dup.ReleaseFrame()?;
+            // What happens meanwhile comes with the next one.
+            std::thread::sleep(PACE.saturating_sub(began.elapsed()));
         }
         Ok(())
     }

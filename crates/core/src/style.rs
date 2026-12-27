@@ -97,21 +97,21 @@ impl Theme {
         let ink = if dark { Color::WHITE } else { Color::hex(0x101216) };
         let base = if dark { Color::hex(0x15181d) } else { Color::hex(0xf4f6f9) };
 
-        // (bezel, refraction, dispersion, frost, tint amount, rim)
-        let (bezel, refraction, dispersion, frost, tint, rim) = match c.style {
-            Style::Onde => (18.0, 0.85, 0.35, 0.42, 0.30, 0.85),
-            Style::Cupertino => (13.0, 0.55, 0.12, 0.62, 0.36, 0.60),
-            Style::Ilots => (9.0, 0.35, 0.0, 0.85, 0.58, 0.30),
+        // (bezel, refraction, dispersion, frost, tint of the dock and of what holds text, rim)
+        let (bezel, refraction, dispersion, frost, tints, rim) = match c.style {
+            Style::Onde => (24.0, 1.0, 0.40, 0.30, (0.06, 0.16), 1.0),
+            Style::Cupertino => (18.0, 0.80, 0.15, 0.45, (0.12, 0.24), 0.80),
+            Style::Ilots => (9.0, 0.35, 0.0, 0.85, (0.50, 0.62), 0.30),
         };
-        let optics = |k_tint: f32, k_bezel: f32| {
-            let t = c.glass.tint.unwrap_or(tint);
+        let optics = |tint: f32, k_tint: f32, k_bezel: f32| {
+            let t = c.glass.tint.map_or(tint, |t| (t * k_tint).min(1.0));
             Optics {
                 bezel: bezel * k_bezel,
                 refraction: c.glass.refraction.unwrap_or(refraction),
                 dispersion: c.glass.dispersion.unwrap_or(dispersion),
                 frost: c.glass.blur.unwrap_or(frost),
                 saturation: 1.35,
-                tint: base.alpha(if solid { 1.0 } else { (t * k_tint).min(1.0) }),
+                tint: base.alpha(if solid { 1.0 } else { t }),
                 rim: if sys.high_contrast { 0.0 } else { rim },
             }
         };
@@ -149,9 +149,9 @@ impl Theme {
                 0.10
             }),
             shadow: if dark { 0.42 } else { 0.24 },
-            panel: optics(1.9, 0.9),
-            dock: optics(1.0, 1.0),
-            bar: optics(1.15, 0.6),
+            panel: optics(tints.1, 1.9, 0.9),
+            dock: optics(tints.0, 1.0, 1.0),
+            bar: optics(tints.0 * 1.15, 1.15, 0.6),
 
             bar_shape: if c.style == Style::Ilots { BarShape::Islands } else { BarShape::Clear },
             bar_height: c.bar.height.unwrap_or(if c.style == Style::Ilots { 34.0 } else { 30.0 }),
@@ -174,6 +174,16 @@ impl Theme {
     }
 }
 
+/// The brightest grey that white text can be read on, and by symmetry the darkest one for black text.
+pub const LEGIBLE: f32 = 0.46;
+
+/// What glass that carries text makes of the brightness behind it: dark places stay as they are under white text, and bright
+/// ones level off before it gets lost. The shader does the same.
+pub fn calmed(luma: f32, dark: bool) -> f32 {
+    let curve = |v: f32| LEGIBLE * (1.0 - (-v / LEGIBLE).exp());
+    if dark { curve(luma) } else { 1.0 - curve(1.0 - luma) }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -189,8 +199,8 @@ mod tests {
         for (c, s) in all() {
             let t = Theme::resolve(&c, &s);
             let worst = if t.dark { Color::WHITE } else { Color::BLACK };
-            // The shader compresses the background towards the tint before tinting; see `glass.hlsl`.
-            let bg = worst.mix(t.panel.tint.alpha(1.0), 0.45).mix(t.panel.tint.alpha(1.0), t.panel.tint.a);
+            let v = calmed(worst.r, t.dark);
+            let bg = Color::rgba(v, v, v, 1.0).mix(t.panel.tint.alpha(1.0), t.panel.tint.a);
             let ratio = bg.mix(t.text.alpha(1.0), t.text.a).contrast(bg);
             assert!(ratio >= 4.5, "{:?} dark={}: {ratio}", c.style, s.dark);
         }

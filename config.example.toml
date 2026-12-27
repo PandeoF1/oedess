@@ -10,14 +10,16 @@ language = "auto"           # auto | fr | en
 font = "Segoe UI Variable Text"
 
 [glass]
-# hybrid: refracts the wallpaper once, windows behind are blurred by the system. No cost at rest.
-# live:   refracts everything behind. Uses the GPU while something moves, and hides oedess from screenshots.
+# live:   refracts everything. The wallpaper costs nothing; windows use the GPU, and only while they are behind the glass.
+#         Windows then leaves oedess out of screen recordings.
+# hybrid: refracts the wallpaper only, windows behind are blurred by the system.
 # solid:  no transparency.
-mode = "hybrid"
-# refraction = 0.85         # 0..1
-# blur = 0.42               # 0..1
-# tint = 0.30               # 0..1
-# dispersion = 0.35         # 0..1
+mode = "live"
+screenshots = true          # step into the picture when a screenshot is taken (Print Screen, Win+Shift+S)
+# refraction = 1.0          # 0..1
+# blur = 0.30               # 0..1
+# tint = 0.06               # 0..1
+# dispersion = 0.40         # 0..1
 
 [motion]
 mode = "auto"               # auto (follows Windows) | full | reduced

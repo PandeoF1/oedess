@@ -1,15 +1,17 @@
-//! The Windows key, pressed and released alone.
+//! The Windows key, pressed and released alone; and the keys that take a screenshot.
 //!
 //! Combinations such as Win+E stay what they are. The hook has a thread of its own: Windows waits for its answer at every key
 //! press, and a frame being drawn must never delay what the user types.
 
-use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering::Relaxed};
 
-use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
+
+use crate::window::WM_SHOT;
 
 /// A key that exists on no keyboard. Win+this is registered as the shortcut of the launcher: Windows sees a combination, keeps
 /// the Start menu closed and lets us take the focus, as for any shortcut.
@@ -23,6 +25,17 @@ const UP: u32 = 0;
 const USED: u32 = 1;
 /// One of these, or the code of the key while it is held alone.
 static STATE: AtomicU32 = AtomicU32::new(UP);
+
+static TAP: AtomicBool = AtomicBool::new(false);
+static SHOTS: AtomicBool = AtomicBool::new(false);
+static OWNER: AtomicIsize = AtomicIsize::new(0);
+
+/// What to listen to: the lone Windows key, and screenshots, which `owner` hears about as `WM_SHOT`.
+pub fn listen(owner: HWND, tap: bool, shots: bool) {
+    OWNER.store(owner.0 as isize, Relaxed);
+    TAP.store(tap, Relaxed);
+    SHOTS.store(shots, Relaxed);
+}
 
 pub struct WinKey(u32);
 
@@ -71,12 +84,16 @@ unsafe extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 let held = |k: VIRTUAL_KEY| GetAsyncKeyState(k.0 as i32) < 0;
                 let modifiers = || held(VK_CONTROL) || held(VK_SHIFT) || held(VK_MENU);
                 let key = VIRTUAL_KEY(k.vkCode as u16);
+                let win = || held(VK_LWIN) || held(VK_RWIN);
+                if down && SHOTS.load(Relaxed) && (key == VK_SNAPSHOT || key == VK_S && held(VK_SHIFT) && win()) {
+                    let _ = PostMessageW(Some(HWND(OWNER.load(Relaxed) as _)), WM_SHOT, WPARAM(0), LPARAM(0));
+                }
                 let state = STATE.load(Relaxed);
                 let (state, tapped) = next(state, key, down, state == UP && down && modifiers());
                 STATE.store(state, Relaxed);
                 // The release goes out again after the phantom key. If that fails, the real one must pass: a Windows key that
                 // stays down would be far worse than a Start menu.
-                if tapped && press(key) {
+                if tapped && TAP.load(Relaxed) && press(key) {
                     return LRESULT(1);
                 }
             }
