@@ -105,6 +105,11 @@ impl Default for System {
 }
 
 impl Theme {
+    /// How much lower than the bar the pill of the music is, above and below: among other pills, it is one of them.
+    pub fn island_inset(&self) -> f32 {
+        if self.bar_shape == BarShape::Islands { 0.0 } else { 2.0 }
+    }
+
     pub fn resolve(c: &Config, sys: &System) -> Self {
         let dark = match c.appearance {
             Appearance::Auto => sys.dark,

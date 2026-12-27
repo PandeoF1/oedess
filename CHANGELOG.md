@@ -4,6 +4,15 @@ What changed for the people who use oedess, version by version. [En français](d
 
 The dates are those of the work. What can be downloaded is on the [releases page](https://github.com/PandeoF1/oedess/releases).
 
+## 0.3.1 - 2026-12-27
+
+Buttons that work beside a game too.
+
+### Better
+
+- Screenshot, Displays, Windows Quick Settings, Notifications and Show Desktop no longer depend on the Windows key, which some games block.
+- The music pill is as tall as the others in the bar of Îlots and Aurore.
+
 ## 0.3.0 - 2026-12-27
 
 Lighter panels, music in its own colours, and your work calendar by itself.

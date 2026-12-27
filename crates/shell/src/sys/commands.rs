@@ -4,12 +4,13 @@ use oedess_core::tiling::{Area, carry, tile};
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow};
+use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance};
 use windows::Win32::System::Power::SetSuspendState;
 use windows::Win32::System::Shutdown::LockWorkStation;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
-use windows::Win32::UI::Shell::ShellExecuteW;
+use windows::Win32::UI::Shell::{IShellDispatch4, Shell, ShellExecuteW};
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::w;
+use windows::core::{PCWSTR, w};
 
 use super::apps;
 use crate::model::{SystemOp, WindowOp};
@@ -26,6 +27,22 @@ pub fn press(keys: &[u16]) {
     unsafe { SendInput(&all, size_of::<INPUT>() as i32) };
 }
 
+/// Opens a part of Windows by its address: some games make the Windows key disappear, and every shortcut with it. `keys` are for
+/// a Windows that does not know the address.
+fn reach(address: PCWSTR, keys: &[u16]) {
+    let done = unsafe { ShellExecuteW(None, w!("open"), address, None, None, SW_SHOWNORMAL) };
+    if done.0 as isize <= 32 {
+        press(keys);
+    }
+}
+
+fn show_desktop() {
+    let ask = || unsafe { CoCreateInstance::<_, IShellDispatch4>(&Shell, None, CLSCTX_ALL)?.ToggleDesktop() };
+    if ask().is_err() {
+        press(&[VK_LWIN.0, b'D' as u16]);
+    }
+}
+
 pub fn is_on_top(hwnd: isize) -> bool {
     unsafe { GetWindowLongPtrW(HWND(hwnd as _), GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0 }
 }
@@ -34,7 +51,7 @@ pub fn window(op: WindowOp, hwnd: isize) {
     let h = HWND(hwnd as _);
     unsafe {
         match op {
-            WindowOp::ShowDesktop => press(&[VK_LWIN.0, b'D' as u16]),
+            WindowOp::ShowDesktop => show_desktop(),
             _ if !IsWindow(Some(h)).as_bool() => (),
             WindowOp::Minimize => apps::minimize(hwnd),
             WindowOp::Close => apps::close(hwnd),
@@ -115,7 +132,6 @@ unsafe fn next_screen(h: HWND) {
 }
 
 pub fn system(op: SystemOp) {
-    let win = |c: u16| press(&[VK_LWIN.0, c]);
     let shutdown = |args| unsafe {
         ShellExecuteW(None, None, w!("shutdown.exe"), args, None, SW_HIDE);
     };
@@ -134,10 +150,10 @@ pub fn system(op: SystemOp) {
         SystemOp::WifiSettings => apps::open("ms-availablenetworks:"),
         SystemOp::PowerSettings => apps::open("ms-settings:powersleep"),
         SystemOp::TaskManager | SystemOp::WindowsTaskManager => apps::open("taskmgr.exe"),
-        SystemOp::QuickSettings => win(b'A' as u16),
-        SystemOp::Notifications => win(b'N' as u16),
-        SystemOp::Displays => win(b'P' as u16),
-        SystemOp::Screenshot => press(&[VK_LWIN.0, VK_SHIFT.0, b'S' as u16]),
+        SystemOp::QuickSettings => reach(w!("ms-actioncenter:controlcenter/&showFooter=true"), &[VK_LWIN.0, b'A' as u16]),
+        SystemOp::Notifications => reach(w!("ms-actioncenter:"), &[VK_LWIN.0, b'N' as u16]),
+        SystemOp::Displays => reach(w!("DisplaySwitch.exe"), &[VK_LWIN.0, b'P' as u16]),
+        SystemOp::Screenshot => reach(w!("ms-screenclip:"), &[VK_LWIN.0, VK_SHIFT.0, b'S' as u16]),
         SystemOp::LocationSettings => apps::open("ms-settings:privacy-location"),
         SystemOp::LanguageSettings => apps::open("ms-settings:regionlanguage"),
         SystemOp::About => apps::open("ms-settings:about"),

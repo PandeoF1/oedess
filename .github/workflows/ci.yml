@@ -16,21 +16,22 @@ permissions:
   contents: read
   actions: read # to find the last commit that passed
 
+env:
+  CARGO_TERM_COLOR: never
+
 jobs:
-  windows:
+  # Everything is tried on `main`, for a release, by hand, or when the commit message says [full]. Elsewhere, only what the
+  # changes since the last commit that passed call for: see tools/changed.sh.
+  plan:
     # A branch of this repository was already tested when it was pushed.
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork
-    runs-on: windows-2025
-    timeout-minutes: 40
-    env:
-      CARGO_TERM_COLOR: never
+    runs-on: ubuntu-latest
+    outputs:
+      parts: ${{ steps.plan.outputs.parts }}
+      desktops: ${{ steps.plan.outputs.desktops }}
     steps:
       - uses: actions/checkout@v4
-      # Everything is tried on `main`, for a release, by hand, or when the commit message says [full]. Elsewhere, only what
-      # the changes since the last commit that passed call for: see tools/changed.sh.
-      - name: What to try
-        id: plan
-        shell: bash
+      - id: plan
         env:
           GH_TOKEN: ${{ github.token }}
           MESSAGE: ${{ github.event.head_commit.message }}
@@ -49,27 +50,47 @@ jobs:
           fi
           echo "parts since ${since:-the beginning}: ${parts:-none}"
           echo "parts=,$parts," >> "$GITHUB_OUTPUT"
-          echo "rust=$(rustc --version | tr -c 'a-z0-9.\n' '-')" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@v4
+          echo "desktops=$(tools/share.sh "$parts" | tee /dev/stderr)" >> "$GITHUB_OUTPUT"
+
+  check:
+    needs: plan
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/cargo
         with:
-          path: |
-            ~/.cargo/registry
-            target
-          key: cargo-${{ steps.plan.outputs.rust }}-${{ hashFiles('Cargo.lock') }}
+          name: check
       - name: Format
         run: cargo fmt --all --check
+      - name: Lint
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Test
         run: cargo test --workspace --locked
+
+  build:
+    needs: plan
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/cargo
+        with:
+          name: release
       - name: Build
         run: cargo build --release --locked
-      # Before the long part: a build to try is ready within minutes, whatever comes next.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: program
+          path: target/release/oedess.exe
+          retention-days: 3
       - name: Installer
         shell: pwsh
         run: |
           if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
             choco install innosetup --version 6.7.1 --yes --no-progress
           }
-          $parts = '${{ steps.plan.outputs.parts }}'
+          $parts = '${{ needs.plan.outputs.parts }}'
           ./tools/installer.ps1 -Exe target/release/oedess.exe -Try:($parts -match ',(all|installer),')
       - name: Package
         shell: pwsh
@@ -86,19 +107,33 @@ jobs:
         with:
           name: oedess
           path: dist
+
+  # Several desktops at once, each with a share of the parts.
+  desktop:
+    needs: [plan, build]
+    name: desktop (${{ matrix.name }})
+    runs-on: windows-2025
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.desktops) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: program
+          path: target/release
       - name: Icons
-        if: contains(steps.plan.outputs.parts, ',icons,') || contains(steps.plan.outputs.parts, ',all,')
+        if: matrix.icons
         shell: pwsh
         run: ./tools/icons.ps1 -Exe target/release/oedess.exe
       - name: Run on a real desktop
         shell: pwsh
-        run: ./tools/smoke.ps1 -Exe target/release/oedess.exe -Out shots -Parts '${{ steps.plan.outputs.parts }}'
+        run: ./tools/smoke.ps1 -Exe target/release/oedess.exe -Out shots -Parts '${{ matrix.parts }}'
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: shots
+          name: shots-${{ matrix.name }}
           path: shots
           if-no-files-found: ignore
-      - name: Lint
-        if: always()
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings

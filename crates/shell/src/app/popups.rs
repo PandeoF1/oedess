@@ -34,8 +34,8 @@ impl App {
         let (x, y, reveal) = match anchor {
             Anchor::Below(r) if drop.is_some() => (
                 r.center().0 - w * 0.5,
-                self.theme.bar_margin * (1.0 - 0.5 * self.screens[screen].bar_solid.target) + 2.0,
-                Reveal::growing((r.w, self.theme.bar_height - 4.0)),
+                self.theme.bar_margin * (1.0 - 0.5 * self.screens[screen].bar_solid.target) + self.theme.island_inset(),
+                Reveal::growing((r.w, self.theme.bar_height - 2.0 * self.theme.island_inset())),
             ),
             // The pill is in the middle of the screen, and so is what hangs from it.
             Anchor::Below(r) if source == Action::Panel(PanelKind::Media) && self.cfg.bar.center.contains(&Module::Media) => {

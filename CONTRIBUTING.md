@@ -7,6 +7,7 @@ Windows 11 and a recent stable Rust, with the MSVC tools.
 ```
 cargo test --workspace
 cargo build --release
+cargo build --profile quick              the same in seconds, once the libraries are there: for trying things out
 ```
 
 - `crates/core` is pure logic: geometry, springs, settings, colours, texts, the terminal emulator. It is tested on any system.
@@ -26,7 +27,7 @@ Code, comments and commit messages are in English. Texts of the interface go in 
 
 `tools/smoke.ps1` uses oedess like a person would, and measures it. **It is made for a machine one can throw away**: it clicks everywhere, changes the wallpaper and restarts the Explorer. `tools/installer.ps1` installs, upgrades and uninstalls. The CI runs both.
 
-On a branch, the CI only tries what the changes touch since the last run that passed: `tools/changed.sh` says what. Everything is tried on `main`, for a release, by hand, or when the commit message contains `[full]`.
+On a branch, the CI only tries what the changes touch since the last run that passed: `tools/changed.sh` says what. Everything is tried on `main`, for a release, by hand, or when the commit message contains `[full]`. `tools/share.sh` shares it between several desktops that run at once.
 
 ## Pictures and site
 
@@ -46,4 +47,4 @@ With Coolify: this repository, branch `main`, build pack *Dockerfile*, base dire
 2. Describe it in `CHANGELOG.md` and `docs/CHANGELOG.fr.md`, under `## x.y.z - yyyy-mm-dd`. The release takes its notes from there.
 3. `git tag vx.y.z && git push origin vx.y.z`, or run `release` from the Actions tab.
 
-Everything is tried again, and the version is only published if it passes. A tag that differs from `Cargo.toml`, or a version the changelog does not know, is refused. Do not tag a commit marked `[skip ci]`: GitHub would ignore the tag too.
+The version is only published if everything passes on that very commit: the release takes the files that the CI has tried on `main`, or tries them itself. A tag that differs from `Cargo.toml`, or a version the changelog does not know, is refused. Do not tag a commit marked `[skip ci]`: GitHub would ignore the tag too.
