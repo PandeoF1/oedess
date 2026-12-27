@@ -255,7 +255,7 @@ if (Want 'panels') {
     Send '{ESC}'
 
     # About this PC, from the menu of the mark
-    $e = Find 'Menu Bar|Barre des menus' '^oedess$'
+    $e = Find 'Menu Bar|Barre des menus' '^(oe|.)dess$'
     if ($e) { $x, $y = Middle $e; Click $x $y }
     $e = Find '^Menu$' 'About This PC|propos de ce PC'
     Check 'the system menu leads to the description of this PC' ($null -ne $e)
@@ -387,7 +387,7 @@ if (Want 'edges') {
     # Widgets, and a dock on the side
     $area = [Win]::WorkArea()
     Edit-Config '(\[widgets\]\s*enabled = )false' '${1}true'
-    Check 'widgets show up on the desktop' ($null -ne (Find '^Widgets$' 'Memory|M.moire'))
+    Check 'widgets show up on the desktop' ($null -ne (Find '^(Desktop|Bureau)$' 'RAM'))
     $notepad | Stop-Process -ErrorAction SilentlyContinue
     Edit-Config '(?m)^visibility = "smart"' 'visibility = "always"'
     # Explorer sometimes loses a strip that replaces another. It must be asked again within seconds, every time.
