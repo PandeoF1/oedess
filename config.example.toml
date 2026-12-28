@@ -3,7 +3,7 @@
 # Lives in %APPDATA%\oedess\config.toml and is applied as soon as you save it.
 # Everything is optional: this file lists the defaults. Commented keys follow the chosen style.
 
-version = 2                 # of this file: oedess raises it when it adds something to it
+version = 3                 # of this file: oedess raises it when it adds something to it
 style = "onde"              # onde | cupertino | ilots | cristal | aurore
 appearance = "auto"         # auto | dark | light
 accent = "auto"             # auto (Windows accent) or "#rrggbb"
@@ -68,7 +68,7 @@ date = "ddd d MMM"          # Windows date pattern, empty to hide
 time = "HH:mm"
 left = ["logo", "app", "menus"]
 center = ["music"]
-right = ["tray", "memory", "cpu", "gpu", "gamepads", "phone", "volume", "network", "battery", "input", "search", "control", "clock"]
+right = ["tray", "memory", "cpu", "gpu", "gamepads", "phone", "volume", "network", "battery", "input", "search", "notifications", "control", "clock"]
 
 [bar.apps]                  # notification icons, by program name: true = in the bar, false = behind the arrows
 # discord = true
@@ -81,6 +81,10 @@ favorites = []              # the star of an application in the launcher puts it
 
 [desktop]
 icons = "windows"           # windows | own (ours, wherever you put them) | none (only the widgets, or nothing at all)
+
+[notifications]
+bubbles = true              # in glass, below the bar. false: those of Windows
+games = false               # also while a game or a film fills the screen
 
 [calendar]
 address = ""                # private iCal address of your calendar, such as the secret one of Google Calendar

@@ -1,6 +1,6 @@
 <p align="center"><img src="assets/logo.png" width="112" alt=""></p>
 <h1 align="center">Œdess</h1>
-<p align="center">A liquid glass desktop for Windows 11: dock, menu bar, launcher, terminal and files.<br>One 2.6 MB program written in Rust, without a web view, WinUI or a background service.</p>
+<p align="center">A liquid glass desktop for Windows 11: dock, menu bar, launcher, terminal and files.<br>One 2.8 MB program written in Rust, without a web view, WinUI or a background service.</p>
 <p align="center">
   <a href="https://oedess.pandeo.fr">Website</a> ·
   <a href="https://github.com/PandeoF1/oedess/releases">Download</a> ·
@@ -29,6 +29,7 @@
 - **Terminal**: tabs, PowerShell, command prompt, Git Bash and WSL.
 - **Files**: tabs, list or grid, thumbnails, search, drag and drop, recycle bin.
 - **Desktop**: that of Windows, ours, or without icons. On ours, files and widgets go where you put them.
+- **Notifications**: bubbles of glass below the bar instead of those of Windows, and a bell that lists those that wait. [Picture](docs/img/en/bubbles.jpg).
 - **Panels**: control centre, calendar, network, battery, processor, memory, graphics card, controllers, volume, music.
 - **Task manager** made of glass.
 - **Keep on top**: right click on any title bar, or `Ctrl+Alt+T`. With `Shift`, the menu of Windows opens instead.
@@ -109,7 +110,7 @@ Nothing is sent anywhere, with three exceptions that you turn on: the weather as
 - The temperature of the processor needs an Intel processor and the [PawnIO](https://pawnio.eu) driver, or an open program that shares it (MSI Afterburner, HWiNFO, Core Temp). The first way asks for administrator rights once, for a small reader that only does that.
 - Since Windows 11 24H2, the list of Wi-Fi networks requires access to the location. The panel says so.
 - The brightness of an external monitor requires DDC/CI.
-- Notifications and the lock screen remain those of Windows.
+- The lock screen remains the one of Windows. So do the buttons of notifications, such as Reply: ours open the program.
 - An event written in another time zone shows at the time of that zone.
 
 ## Accessibility

@@ -62,6 +62,8 @@ pub const WM_TURNED: u32 = WM_APP + 17;
 pub const WM_HEAT: u32 = WM_APP + 18;
 /// The phones at the end of a cable have answered.
 pub const WM_PHONE: u32 = WM_APP + 19;
+/// A notification has come or gone, or they have been read.
+pub const WM_NOTICES: u32 = WM_APP + 40;
 /// A key of Alt+Tab. See `winkey::Turn`.
 pub const WM_SWITCH: u32 = WM_APP + 15;
 pub const WM_WINEVENT: u32 = WM_APP + 8;

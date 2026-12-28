@@ -78,6 +78,7 @@ impl App {
                 PanelKind::Launcher => S::Launcher,
                 PanelKind::Displays => S::ScreensLabel,
                 PanelKind::About => S::ThisPc,
+                PanelKind::Notices => S::Notices,
             }
             .get(self.lang),
         };

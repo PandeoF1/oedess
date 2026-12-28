@@ -19,6 +19,7 @@ pub mod http;
 pub mod look;
 pub mod menus;
 pub mod net;
+pub mod notices;
 pub mod outlook;
 pub mod own;
 pub mod pads;

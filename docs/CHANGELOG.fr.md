@@ -4,6 +4,17 @@ Ce qui change pour ceux qui utilisent oedess, version par version. [In English](
 
 Les dates sont celles du travail. Ce qui peut être téléchargé se trouve sur la [page des versions](https://github.com/PandeoF1/oedess/releases).
 
+## 0.4.0 - 2026-12-28
+
+Les notifications en verre.
+
+### Nouveau
+
+- **Notifications** : des bulles en verre sous la barre, à la place de celles de Windows. Un clic ouvre le programme, la croix l'efface. Elles se taisent en jeu, et quand Windows est sur Ne pas déranger.
+- Une cloche dans la barre liste celles qui attendent. Elle n'est là que s'il y en a.
+- Les appels, alarmes et rappels qui attendent une réponse montrent toujours la bulle de Windows, avec ses boutons, après quelques secondes.
+- Réglages, Notifications : retrouver celles de Windows, ou avoir les nôtres aussi pendant les jeux.
+
 ## 0.3.4 - 2026-12-27
 
 Le verre revient tout de suite après une capture.

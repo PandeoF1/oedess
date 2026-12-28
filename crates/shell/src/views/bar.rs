@@ -209,6 +209,8 @@ impl BarView<'_> {
             Module::Pads => one(GLYPH + 2.0 + if m.bar.pads.len() > 1 { 10.0 } else { 0.0 }),
             Module::Phone if m.bar.phones.is_empty() => vec![],
             Module::Phone => one(PHONE + if lowest(m).is_some() { 4.0 + LEVEL_W } else { 0.0 }),
+            Module::Notices if m.notices.is_empty() => vec![],
+            Module::Notices => one(GLYPH + 3.0 + ui.d.measure(&waiting(m), SMALL, 40.0).ceil()),
             Module::Volume if m.bar.sound.is_none() => vec![],
             Module::Volume | Module::Network | Module::Search | Module::Control => one(GLYPH),
             Module::Battery if m.bar.battery.is_none() => vec![],
@@ -339,6 +341,10 @@ impl BarView<'_> {
                     }
                 }
                 Module::Phone => phone(ui, inner, m, ink),
+                Module::Notices => {
+                    ui.d.glyph(Glyph::Bell, square, ink);
+                    ui.d.text(&waiting(m), SMALL, inner, Align::Right, ink);
+                }
                 Module::Volume => ui.d.glyph(speaker(m), square, ink),
                 Module::Network => ui.d.glyph(link(m.bar.link), square, ink),
                 Module::Battery => battery(ui, inner, m, ink),
@@ -497,6 +503,7 @@ fn act(k: Module) -> Action {
         Module::Battery => Action::Panel(PanelKind::Battery),
         Module::Input => Action::Menu(MenuKind::Input),
         Module::Search => Action::Panel(PanelKind::Launcher),
+        Module::Notices => Action::Panel(PanelKind::Notices),
         Module::Control => Action::Panel(PanelKind::Control),
         Module::Clock => Action::Panel(PanelKind::Calendar),
     }
@@ -539,6 +546,7 @@ fn describe(ui: &Ui, k: Module, m: &Model) -> String {
             format!("{} {}{state}", S::Battery.get(l), percent(b.level, l))
         }),
         Module::Input => format!("{}, {}", S::InputLanguage.get(l), m.bar.input),
+        Module::Notices => format!("{} {}", S::Notices.get(l), m.notices.len()),
         Module::Search => S::Search.get(l).into(),
         Module::Control => S::ControlCenter.get(l).into(),
         Module::Clock => format!("{} {}", m.bar.date, m.bar.time),
@@ -560,6 +568,14 @@ pub fn link(l: Link) -> Glyph {
         Link::Wifi(3..) => Glyph::Wifi3,
         Link::Wifi(2) => Glyph::Wifi2,
         Link::Wifi(_) => Glyph::Wifi1,
+    }
+}
+
+/// How many notifications.
+fn waiting(m: &Model) -> String {
+    match m.notices.len() {
+        n @ 0..=9 => n.to_string(),
+        _ => "9+".into(),
     }
 }
 

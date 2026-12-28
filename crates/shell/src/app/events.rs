@@ -12,6 +12,7 @@ impl App {
             .chain(self.tasks.iter_mut().map(|t| &mut t.0))
             .chain(self.probe.iter_mut().map(|t| &mut t.0))
             .chain(self.popup.iter_mut().map(|p| &mut p.surface))
+            .chain(self.bubbles.iter_mut().map(|b| &mut b.surface))
             .find(|s| s.hwnd.0 as isize == h)
     }
 
@@ -848,6 +849,8 @@ impl App {
                 self.outlook_came()?;
             }
             WM_PHONE => self.phones_came()?,
+            WM_NOTICES if wp == 1 => self.notices_came()?,
+            WM_NOTICES => self.notice_heard(),
             WM_LAYOUT => {
                 self.read_layout();
                 self.layout_at = Some(Instant::now() + Duration::from_millis(250));
@@ -977,6 +980,7 @@ impl App {
             WM_DISPLAYCHANGE => {
                 self.close_popup(false);
                 self.closing.clear();
+                self.bubbles = None;
                 self.gesture = Gesture::None;
                 self.find_screens();
                 self.screens.iter_mut().for_each(Screen::stop_live);
@@ -1051,6 +1055,7 @@ impl App {
         }
         self.tray = None;
         self.helper = None;
+        self.unveil();
         // While our strip is still there: without it, they would cover the monitor.
         caption::give_back();
         if self.icons_hidden {

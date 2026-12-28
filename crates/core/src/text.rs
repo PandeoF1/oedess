@@ -419,6 +419,19 @@ strings! {
     Reduced: "Reduced", "Réduites";
     BarHeight: "Height", "Hauteur";
     OpenConfig: "Open config.toml", "Ouvrir config.toml";
+    Notices: "Notifications", "Notifications";
+    NoNotices: "Nothing new", "Rien de neuf";
+    ClearAll: "Clear all", "Tout effacer";
+    Dismiss: "Dismiss", "Effacer";
+    JustNow: "now", "à l’instant";
+    GlassNotices: "Notifications in glass", "Notifications en verre";
+    GlassNoticesHint: "Below the bar, instead of those of Windows. Quiet when Windows is set to Do not disturb.",
+        "Sous la barre, à la place de celles de Windows. En silence quand Windows est sur Ne pas déranger.";
+    NoticesDenied: "Windows does not let programs read them. See its settings, Privacy, Notifications.",
+        "Windows ne laisse pas les programmes les lire. Voir ses paramètres, Confidentialité, Notifications.";
+    PlainNoticesHint: "Windows shows them. The bell in the bar still lists them.",
+        "Windows les affiche. La cloche de la barre les liste toujours.";
+    NoticesInGames: "Also during games", "Aussi pendant les jeux";
     ConfigError: "config.toml could not be read", "config.toml est illisible";
     Close: "Close", "Fermer";
     NewTab: "New tab", "Nouvel onglet";
@@ -505,6 +518,17 @@ pub fn percent(v: f32, l: Lang) -> String {
 pub fn decimal(v: f64, l: Lang) -> String {
     let s = format!("{v:.1}");
     if l == Lang::Fr { s.replace('.', ",") } else { s }
+}
+
+/// How long ago something happened, in as few words as possible.
+pub fn ago(minutes: u32, l: Lang) -> String {
+    match (minutes, l) {
+        (0, _) => S::JustNow.get(l).into(),
+        (1..60, _) => format!("{minutes} min"),
+        (60..1440, _) => format!("{} h", minutes / 60),
+        (_, Lang::En) => format!("{} d", minutes / 1440),
+        (_, Lang::Fr) => format!("{} j", minutes / 1440),
+    }
 }
 
 #[cfg(test)]

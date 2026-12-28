@@ -329,6 +329,11 @@ impl<'a> Draw<'a> {
         e.height
     }
 
+    /// Of a paragraph, without drawing it.
+    pub fn height_of(&mut self, text: &str, style: TextStyle, width: f32) -> f32 {
+        self.atlas.paragraph(self.gfx, text, style, self.scale, width).map_or(0.0, |e| e.height)
+    }
+
     pub fn glyph(&mut self, g: Glyph, r: Rect, c: Color) {
         let size = r.w.min(r.h);
         let Some(e) = self.atlas.glyph(self.gfx, g, size, self.scale) else { return };
