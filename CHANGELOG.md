@@ -4,6 +4,14 @@ What changed for the people who use oedess, version by version. [En français](d
 
 The dates are those of the work. What can be downloaded is on the [releases page](https://github.com/PandeoF1/oedess/releases).
 
+## 0.5.1 - 2026-12-28
+
+A crash less.
+
+### Fixed
+
+- oedess could crash when the sound output changed: as Windows starts, or when headphones are plugged in.
+
 ## 0.5.0 - 2026-12-28
 
 It asks before it goes, keeps itself up to date, and does the same for less.
