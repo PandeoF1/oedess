@@ -135,6 +135,23 @@ jobs:
       - name: Run on a real desktop
         shell: pwsh
         run: ./tools/smoke.ps1 -Exe target/release/oedess.exe -Out shots -Parts '${{ needs.check.outputs.parts }}'
+      # The figures of two versions only compare on the same machine: [against 123] in the commit message measures the program of run 123
+      # and this one, in turns.
+      - name: Against another version
+        if: contains(github.event.head_commit.message, '[against ')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          if ($env:MESSAGE -notmatch '\[against (\d+)\]') { throw 'which run?' }
+          gh run download $Matches[1] --repo $env:GITHUB_REPOSITORY --name program --dir target/other
+          foreach ($round in 1, 2) {
+            foreach ($which in 'other', 'release') {
+              Write-Host "=== $which, round $round"
+              ./tools/smoke.ps1 -Exe "target/$which/oedess.exe" -Out "shots/$which-$round" -Parts figures | Out-Host
+            }
+          }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
