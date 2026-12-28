@@ -51,7 +51,7 @@ From the [releases page](https://github.com/PandeoF1/oedess/releases):
 - `oedess-x.y.z-portable.zip` holds only the program and an example of settings.
 - `SHA256SUMS` checks both.
 
-The program is not signed: SmartScreen warns at the first start. Uninstalling gives the taskbar back and leaves your settings in `%APPDATA%\oedess`.
+The program is not signed yet: SmartScreen warns at the first start, and an antivirus may take a new program that listens to the keyboard for something else. See the [code signing policy](docs/code-signing.md). Uninstalling gives the taskbar back and leaves your settings in `%APPDATA%\oedess`.
 
 ## Using it
 
@@ -120,6 +120,10 @@ Once a day, the list of versions is read on GitHub, which learns what any visito
 ## Accessibility
 
 Everything has a name, a role and an action for Narrator and NVDA. The keyboard goes everywhere. Reduced motion, transparency off and high contrast are followed from Windows.
+
+## Code signing policy
+
+Who may sign a release, how it is built, which servers the program talks to and what it changes in Windows: [docs/code-signing.md](docs/code-signing.md). Releases are not signed yet.
 
 ## License
 
