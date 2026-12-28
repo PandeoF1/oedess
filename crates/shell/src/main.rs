@@ -58,6 +58,7 @@ mod imp {
   oedess --quit              stop, and put the Windows taskbar back
   oedess --open terminal     a terminal made of glass; a folder may follow
   oedess --open files        a file window; a folder may follow
+  oedess --update            look for a newer version on GitHub, and put it in place
   oedess --restore           put the Windows taskbar back, nothing else
   oedess --preview FILE.png  draw the interface into a picture
                              [--style onde|cupertino|ilots] [--scene desktop|menu|control|launcher|settings|...]
@@ -106,6 +107,15 @@ mod imp {
                 }
             }
             Some("--clerk") => sys::pictures::clerk(),
+            Some("--update") => match sys::update::by_hand() {
+                Ok(s) => println!("{s}"),
+                Err(e) => {
+                    eprintln!("oedess: {e}");
+                    std::process::exit(1);
+                }
+            },
+            // From a copy of this program, to put another in its place.
+            Some("--renew") => sys::update::renew(&args[1..]),
             Some("--after") => {
                 sys::taskbar::wait_for(args.get(1).and_then(|a| a.parse().ok()).unwrap_or(0));
                 start();

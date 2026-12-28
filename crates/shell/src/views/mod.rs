@@ -18,6 +18,7 @@ pub mod player;
 pub mod power;
 pub mod probe;
 pub mod settings;
+pub mod snow;
 pub mod switcher;
 pub mod tasks;
 pub mod terminal;

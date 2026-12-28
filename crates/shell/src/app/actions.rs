@@ -53,6 +53,7 @@ impl App {
                             screens: self.screens.len(),
                             on_top: self.model.bar.on_top,
                             twice: self.cfg.power.confirm == Confirm::Click,
+                            update: self.updates.ready.as_ref().map(|r| r.0),
                         };
                         Content::Menu { entries: menu::entries(*k, self.lang, space), armed: None }
                     }
@@ -510,6 +511,13 @@ impl App {
             }
             Action::Files(op) => self.file_op(op),
             Action::OpenSettings => self.open_settings()?,
+            Action::LookForUpdate => self.look_for_update()?,
+            Action::InstallUpdate => self.install_update(),
+            Action::Sweep => self.sweep_snow(),
+            Action::SnowSettings => {
+                self.open_settings()?;
+                self.act(Action::Tab(Tab::Snow))?;
+            }
             Action::ChooseWidgets => {
                 self.open_settings()?;
                 self.act(Action::Tab(Tab::Widgets))?;

@@ -10,7 +10,7 @@ use super::power;
 use crate::gfx::atlas::{TextStyle, Weight};
 use crate::gfx::draw::Align;
 use crate::gfx::glyphs::Glyph;
-use crate::model::{Action, Hit, Launcher, Model, PanelKind, SystemOp, Tool};
+use crate::model::{Action, Hit, Launcher, Model, PanelKind, Setting, SystemOp, Tool};
 use crate::ui::{BODY, BODY_MEDIUM, CAPTION, Id, Node, Role, Ui, id};
 
 pub const COLS: usize = 7;
@@ -28,7 +28,7 @@ const QUERY: TextStyle = TextStyle::new(17.0, Weight::Regular);
 const RESULT: TextStyle = TextStyle::new(56.0, Weight::Semibold);
 
 impl Tool {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 15] = [
         Self::ShutDown,
         Self::Restart,
         Self::Sleep,
@@ -42,6 +42,8 @@ impl Tool {
         Self::Mute,
         Self::Screens,
         Self::About,
+        Self::Update,
+        Self::Snow,
     ];
 
     /// Its picture, its name, and what else people call it, ready to be searched.
@@ -62,6 +64,12 @@ impl Tool {
             Self::Mute => (Glyph::Muted, S::Mute, &["mute", "unmute", "silence", "couper le son", "muet"]),
             Self::Screens => (Glyph::ScreenOff, S::TurnScreens, &["turn screens off", "monitors", "eteindre les ecrans", "ecrans"]),
             Self::About => (Glyph::Mark, S::ThisPc, &["about this pc", "a propos", "system information", "informations systeme"]),
+            Self::Snow => {
+                (Glyph::Snowman, S::TabSnow, &["snow", "let it snow", "snowman", "winter", "neige", "bonhomme de neige", "hiver"])
+            }
+            Self::Update => {
+                (Glyph::Download, S::LookUpdates, &["check for updates", "update", "upgrade", "mise a jour", "nouvelle version"])
+            }
         }
     }
 
@@ -80,6 +88,8 @@ impl Tool {
             Self::Mute => Action::ToggleMute,
             Self::Screens => Action::Panel(PanelKind::Displays),
             Self::About => Action::Panel(PanelKind::About),
+            Self::Update => Action::LookForUpdate,
+            Self::Snow => Action::Set("snow.enabled", Setting::Flag(!m.snows)),
         }
     }
 

@@ -35,6 +35,7 @@ pub mod taskbar;
 pub mod thermometer;
 pub mod title;
 pub mod tray;
+pub mod update;
 pub mod wallpaper;
 pub mod weather;
 pub mod winkey;

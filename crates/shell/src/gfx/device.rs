@@ -1,5 +1,6 @@
 //! The one Direct3D device, its pipeline, and the compiled shaders.
 
+use std::cell::OnceCell;
 use std::path::PathBuf;
 
 use oedess_core::geom::Rect;
@@ -19,6 +20,7 @@ use windows::core::{Interface, PCSTR, Result, s};
 use super::draw::Inst;
 
 const SOURCE: &str = include_str!("shader.hlsl");
+const SNOW: &str = concat!(include_str!("shader.hlsl"), include_str!("snow.hlsl"));
 const MAX_INSTANCES: usize = 512;
 
 pub struct Gfx {
@@ -30,6 +32,8 @@ pub struct Gfx {
     vs: ID3D11VertexShader,
     ps_ui: ID3D11PixelShader,
     ps_glass: ID3D11PixelShader,
+    /// Made the first time it snows: most people never see it.
+    ps_snow: OnceCell<Option<ID3D11PixelShader>>,
     layout: ID3D11InputLayout,
     vs_screen: ID3D11VertexShader,
     ps_blur: ID3D11PixelShader,
@@ -63,6 +67,7 @@ pub struct Texture {
 pub(super) enum Pass {
     Ui,
     Glass,
+    Snow,
 }
 
 impl Gfx {
@@ -146,6 +151,7 @@ impl Gfx {
                 vs: vs.unwrap(),
                 ps_ui: ps_ui.unwrap(),
                 ps_glass: ps_glass.unwrap(),
+                ps_snow: OnceCell::new(),
                 layout: layout.unwrap(),
                 vs_screen: vs_screen.unwrap(),
                 ps_blur: ps_blur.unwrap(),
@@ -242,7 +248,16 @@ impl Gfx {
 
             let mut start = 0usize;
             for &(pass, count) in runs {
-                c.PSSetShader(if pass == Pass::Ui { &self.ps_ui } else { &self.ps_glass }, None);
+                let shader = match pass {
+                    Pass::Ui => Some(&self.ps_ui),
+                    Pass::Glass => Some(&self.ps_glass),
+                    Pass::Snow => self.snow(),
+                };
+                let Some(shader) = shader else {
+                    start += count as usize;
+                    continue;
+                };
+                c.PSSetShader(shader, None);
                 for chunk in insts[start..start + count as usize].chunks(MAX_INSTANCES) {
                     self.write(&self.instances, chunk)?;
                     let (stride, offset) = (size_of::<Inst>() as u32, 0);
@@ -255,6 +270,18 @@ impl Gfx {
             c.PSSetShaderResources(0, Some(&[None, None, None, None, None]));
             Ok(())
         }
+    }
+
+    fn snow(&self) -> Option<&ID3D11PixelShader> {
+        let make = || unsafe {
+            let mut ps = None;
+            let done = compile(SNOW, s!("ps_snow"), s!("ps_5_0")).and_then(|c| self.device.CreatePixelShader(&c, None, Some(&mut ps)));
+            if let Err(e) = done {
+                crate::log(&format!("it cannot snow: {e}"));
+            }
+            ps
+        };
+        self.ps_snow.get_or_init(make).as_ref()
     }
 
     /// One direction of a Gaussian blur from `src` into `dst`, limited to `area` (in uv).
@@ -342,7 +369,6 @@ impl Gfx {
         }
     }
 
-    /// Lets the driver drop what it keeps for a busy application. Called when the shell goes idle.
     /// Bytes of the graphics card that are ours at the moment.
     pub fn memory_used(&self) -> Option<u64> {
         unsafe {
@@ -353,6 +379,7 @@ impl Gfx {
         }
     }
 
+    /// Lets the driver drop what it keeps for a busy application. Called when the shell goes idle.
     pub fn trim(&self) {
         unsafe {
             self.ctx.ClearState();
@@ -456,12 +483,18 @@ impl Bytecode {
         }
         let mut out: [Vec<u8>; 5] = Default::default();
         for (o, (entry, model)) in out.iter_mut().zip(Self::ENTRIES) {
-            *o = compile(entry, model)?;
+            *o = compile(SOURCE, entry, model)?;
         }
         let me = Self(out);
         if let Some(p) = path {
             // Best effort: without a cache the shaders are simply compiled again next time.
-            let _ = std::fs::create_dir_all(p.parent().unwrap()).and_then(|_| std::fs::write(&p, me.encode()));
+            let folder = p.parent().unwrap();
+            let _ = std::fs::create_dir_all(folder).and_then(|_| std::fs::write(&p, me.encode()));
+            // Those of earlier versions are of no use to anybody.
+            let old = |f: &std::fs::DirEntry| f.path() != p && f.file_name().to_string_lossy().starts_with("shaders-");
+            for f in std::fs::read_dir(folder).into_iter().flatten().flatten().filter(old) {
+                let _ = std::fs::remove_file(f.path());
+            }
         }
         Ok(me)
     }
@@ -499,7 +532,7 @@ type D3DCompileFn = unsafe extern "system" fn(
     *mut *mut core::ffi::c_void,
 ) -> windows::core::HRESULT;
 
-fn compile(entry: PCSTR, model: PCSTR) -> Result<Vec<u8>> {
+fn compile(source: &str, entry: PCSTR, model: PCSTR) -> Result<Vec<u8>> {
     use windows::Win32::Foundation::FreeLibrary;
     use windows::Win32::System::LibraryLoader::{GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW};
     unsafe {
@@ -509,8 +542,8 @@ fn compile(entry: PCSTR, model: PCSTR) -> Result<Vec<u8>> {
         let f: D3DCompileFn = std::mem::transmute(f);
         let (mut code, mut errors) = (std::ptr::null_mut(), std::ptr::null_mut());
         let hr = f(
-            SOURCE.as_ptr().cast(),
-            SOURCE.len(),
+            source.as_ptr().cast(),
+            source.len(),
             PCSTR::null(),
             std::ptr::null(),
             std::ptr::null(),

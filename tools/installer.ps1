@@ -42,9 +42,30 @@ Start-Sleep 4
 $now = @(Get-Process oedess -ErrorAction SilentlyContinue | Where-Object Path -eq $app)
 Check 'the old copy has left and the new one has taken over' ($first.HasExited -and $now.Count -gt 0)
 
+# What it does by itself once a new version has come: a copy of it runs the installer, or changes the file of the portable one.
+$old = $now | Select-Object -First 1
+$copy = "$env:TEMP\oedess-renew-test.exe"; Copy-Item $Exe $copy -Force
+$code = Run $copy @('--renew', 'installed', "`"$setup`"", "`"$app`"", $old.Id)
+Start-Sleep 3
+$now = @(Get-Process oedess -ErrorAction SilentlyContinue | Where-Object Path -eq $app)
+Check 'puts a new version in place by itself' ($code -eq 0 -and $old.HasExited -and $now.Count -gt 0)
+
 Check 'removes itself while it runs' ((Run "$env:LOCALAPPDATA\Programs\oedess\unins000.exe" @('/VERYSILENT', '/SUPPRESSMSGBOXES')) -eq 0)
 for ($i = 0; $i -lt 10 -and (Test-Path $app); $i++) { Start-Sleep 1 }
 Check 'nothing is left running' (-not (Get-Process oedess -ErrorAction SilentlyContinue))
 Check 'nothing is left behind but the configuration' (-not (Test-Path $app) -and -not (Test-Path $link) -and -not (Autostart) -and (Test-Path "$env:APPDATA\oedess\config.toml"))
+
+$spot = "$env:TEMP\oedess-portable"
+New-Item -ItemType Directory -Force "$spot\new" | Out-Null
+Copy-Item $Exe "$spot\oedess.exe" -Force; Copy-Item $Exe "$spot\new\oedess.exe" -Force
+$first = Start-Process "$spot\oedess.exe" -PassThru
+Start-Sleep 5
+$code = Run $copy @('--renew', 'portable', "`"$spot\new\oedess.exe`"", "`"$spot\oedess.exe`"", $first.Id)
+Start-Sleep 4
+$now = @(Get-Process oedess -ErrorAction SilentlyContinue | Where-Object Path -eq "$spot\oedess.exe")
+Check 'the portable one changes places with the new one' ($code -eq 0 -and $first.HasExited -and $now.Count -gt 0)
+Run "$spot\oedess.exe" @('--quit') | Out-Null
+Start-Sleep 2
+Check 'and leaves when asked' (-not (Get-Process oedess -ErrorAction SilentlyContinue | Where-Object Path -eq "$spot\oedess.exe"))
 
 if ($failures) { Get-Content "$env:TEMP\oedess-setup.log" -Tail 60 | Write-Host; exit 1 }

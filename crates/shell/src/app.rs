@@ -9,7 +9,9 @@ mod panes;
 mod popups;
 mod power;
 mod probe;
+mod snow;
 mod switch;
+mod update;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -19,8 +21,8 @@ use std::time::{Duration, Instant};
 
 use oedess_core::calendar::Date;
 use oedess_core::config::{
-    self, Appearance, City, Config, Confirm, DeskIcons, Edge, Glass, GlassMode, Island, Knob, Module, Motion, Screens, Spot, Visibility,
-    Widget,
+    self, Appearance, City, Config, Confirm, DeskIcons, Edge, Glass, GlassMode, Island, Knob, Module, Motion, Screens, Spot, Upgrade,
+    Visibility, Widget,
 };
 use oedess_core::field::{Field, Go};
 use oedess_core::geom::Rect;
@@ -32,7 +34,7 @@ use oedess_core::style::{BarShape, System, Theme};
 use oedess_core::sum;
 use oedess_core::text::{Lang, S};
 use windows::Win32::Foundation::*;
-use windows::Win32::Graphics::Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmFlush, DwmGetWindowAttribute};
+use windows::Win32::Graphics::Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::Storage::FileSystem::*;
 use windows::Win32::System::Threading::INFINITE;
@@ -51,7 +53,7 @@ use crate::gfx::icons::IconId;
 use crate::live::Live;
 use crate::model::*;
 use crate::paint::Painter;
-use crate::screen::{Place, Screen, contains, leads_on, overlap, places};
+use crate::screen::{Place, Screen, Sheet, contains, leads_on, overlap, places};
 use crate::sys::apps::{self, Pin, Win, Windows};
 use crate::sys::audio::{Audio, Voice};
 use crate::sys::desktop::{self, Places};
@@ -326,6 +328,8 @@ pub struct App {
     /// The programs used last, the latest first, and when to write that down.
     recents: Vec<recent::Recent>,
     recents_at: Option<Instant>,
+    updates: update::Updates,
+    snow: Option<snow::Snowing>,
     /// When what the full screen asks goes ahead by itself.
     leave_at: Option<Instant>,
     /// When Explorer, started again, can be told about the icons it has missed.
@@ -543,6 +547,8 @@ impl App {
             recent: Vec::new(),
             recents: std::fs::read_to_string(popups::recents_file()).map(|t| recent::read(&t)).unwrap_or_default(),
             recents_at: None,
+            updates: Default::default(),
+            snow: None,
             leave_at: None,
             icons_at: None,
             pass_at: None,
@@ -670,8 +676,7 @@ impl App {
                 break;
             }
             if self.frame()? {
-                // Something is still moving: wait for the compositor, not for a guess.
-                let _ = unsafe { DwmFlush() };
+                next_frame();
                 continue;
             }
             self.sleep();
@@ -688,6 +693,7 @@ impl App {
         let beat = self.beats().then_some(self.beat_at);
         let next = [
             Some(self.clock_at),
+            self.snow_next(),
             sampling,
             self.refresh_at,
             self.tray_at,
@@ -705,6 +711,9 @@ impl App {
             self.save_at,
             self.recents_at,
             self.leave_next(),
+            self.updates.next,
+            self.updates.away,
+            self.updates.arrived,
             self.icons_at,
             self.pass_at,
             self.trim_at,
@@ -831,6 +840,7 @@ impl App {
         self.pane_timers();
         self.notice_timers()?;
         self.leave_timer()?;
+        self.update_timers()?;
         // One question at a time.
         if due(self.phone_at) {
             self.phone_at = None;
@@ -1135,7 +1145,7 @@ impl App {
         if moving {
             self.trim_at = Some(now + Duration::from_secs(5));
         }
-        Ok(moving)
+        Ok(moving | self.let_it_snow()?)
     }
 
     // ------------------------------------------------------------------------------------------------------ configuration
@@ -1227,6 +1237,7 @@ impl App {
         suite::reload();
         self.refresh_at = Some(Instant::now());
         self.model.dark = self.theme.dark;
+        self.watch_updates();
         (self.model.launcher.buttons, self.model.launcher.commands) = (self.cfg.launcher.buttons, self.cfg.launcher.commands);
         self.read_calendar();
         if self.widget(Widget::System) {
@@ -1342,6 +1353,7 @@ impl App {
         }
         self.watch_desktop();
         self.watch_notices();
+        self.watch_snow()?;
         self.arrange_desk();
         let media = |m: &[Module]| m.contains(&Module::Media);
         let b = &self.cfg.bar;
@@ -1504,6 +1516,16 @@ impl App {
             self.forget_recents();
         }
         self.model.disable = self.cfg.displays.disable;
+        // What has no say in the look of anything: a slider moves these sixty times a second.
+        let rest = |c: &Config| Config { snow: Default::default(), power: Default::default(), updates: Default::default(), ..c.clone() };
+        if rest(&old) == rest(&self.cfg) {
+            self.watch_updates();
+            if let Err(e) = self.watch_snow() {
+                crate::log(&format!("it cannot snow: {e}"));
+            }
+            self.redraw_settings();
+            return;
+        }
         self.clock_at = Instant::now();
         self.refresh();
         if let Err(e) = self.configure(false) {
@@ -2111,7 +2133,8 @@ impl App {
                     s.widgets_raised = raised;
                     w.raise(raised);
                     if raised {
-                        // It covers the monitor: not our own bar and dock.
+                        // It covers the monitor: not our own bar and dock, nor the snow.
+                        s.sheet.iter().for_each(Sheet::to_front);
                         s.to_front();
                     }
                 }

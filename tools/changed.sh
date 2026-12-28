@@ -32,11 +32,14 @@ while read -r f; do
         crates/core/src/config.rs) want settings ;;
         crates/core/src/style.rs) want pictures settings ;;
         crates/core/src/tray.rs) want tray ;;
+        crates/core/src/sum.rs) want launcher ;;
+        crates/core/src/update.rs) ;;
         crates/core/src/icon.rs) want pictures icons ;;
 
         */views/bar.rs) want pictures panels tray ;;
         */views/launcher.rs) want pictures launcher ;;
         */views/menu.rs) want pictures menus ;;
+        */views/power.rs) want pictures launcher ;;
         */views/dock.rs) want pictures windows edges screens ;;
         */views/settings.rs) want pictures settings ;;
         */views/widgets.rs) want pictures edges ;;
@@ -50,6 +53,8 @@ while read -r f; do
         */sys/winkey.rs) want windows live ;;
         */src/live.rs) want live ;;
         */sys/taskbar.rs) want taskbar edges ;;
+        */sys/update.rs | */app/update.rs) want installer ;;
+        */app/power.rs) want launcher ;;
         */sys/about.rs | */sys/audio.rs | */sys/net.rs | */sys/stats.rs) want panels ;;
 
         */app/popups.rs | */app/actions.rs) want panels menus launcher tray ;;

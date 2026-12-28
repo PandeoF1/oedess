@@ -86,6 +86,8 @@ pub struct Ledge {
     /// How deep it is, column by column.
     pub depth: Vec<f32>,
     most: Vec<f32>,
+    /// Nothing is behind it that somebody may want to click.
+    free: Vec<bool>,
     column: f32,
     vx: f32,
     vy: f32,
@@ -182,7 +184,18 @@ impl Ledge {
     fn new(s: &Shelf, unit: f32) -> Self {
         let column = COLUMN * unit;
         let n = (s.w / column).ceil().max(1.0) as usize;
-        Self { id: s.id, x: s.x, y: s.y, ground: s.ground, depth: vec![0.0; n], most: Vec::new(), column, vx: 0.0, vy: 0.0 }
+        Self {
+            id: s.id,
+            x: s.x,
+            y: s.y,
+            ground: s.ground,
+            depth: vec![0.0; n],
+            most: Vec::new(),
+            free: Vec::new(),
+            column,
+            vx: 0.0,
+            vy: 0.0,
+        }
     }
 
     pub fn width(&self) -> f32 {
@@ -209,9 +222,11 @@ impl Ledge {
         let n = self.depth.len();
         let most = if s.ground { DEEP } else { TOP } * w.depth * w.unit;
         self.most.clear();
+        self.free.clear();
         self.most.extend((0..n).map(|i| {
             let x = self.x + (i as f32 + 0.5) * self.column;
             let low = s.low.iter().filter(|(a, b, _)| x >= *a && x < *b).map(|l| l.2).fold(1.0, f32::min);
+            self.free.push(low >= 1.0);
             // It thins out towards the ends of a window: from there it falls.
             let edge = if s.ground { 1.0 } else { (i.min(n - 1 - i) as f32 + 0.6) / 9.0 };
             most * low * (1.0 - (1.0 - edge.min(1.0)).powi(2)).sqrt()
@@ -289,6 +304,13 @@ impl Man {
     }
 }
 
+impl Hat {
+    /// On the ground, and not in the air.
+    pub fn resting(&self) -> bool {
+        self.vy == 0.0
+    }
+}
+
 impl World {
     pub fn new(rooms: Vec<Rect>, weather: Weather, seed: u32) -> Self {
         let hand = Hand { x: 0.0, y: 0.0, to: (0.0, 0.0), vx: 0.0, vy: 0.0, grip: Grip::Nothing, seen: false };
@@ -313,6 +335,14 @@ impl World {
 
     pub fn rooms(&self) -> &[Rect] {
         &self.rooms
+    }
+
+    /// The monitors may have changed: what is on none of them any more is gone.
+    pub fn settle_in(&mut self, rooms: Vec<Rect>) {
+        if self.rooms != rooms {
+            self.flakes.retain(|f| f.loose);
+            self.rooms = rooms;
+        }
     }
 
     /// 0..1
@@ -481,7 +511,8 @@ impl World {
     /// The ledge whose snow is under this point, if there is enough of it.
     fn pile(&self, x: f32, y: f32) -> Option<usize> {
         let u = self.weather.unit;
-        self.ledges.iter().position(|l| l.at(x).is_some_and(|c| l.depth[c] >= 5.0 * u && y >= l.y - l.depth[c] - 3.0 * u && y <= l.y))
+        let there = |l: &Ledge, c: usize| l.free[c] && l.depth[c] >= 5.0 * u && y >= l.y - l.depth[c] - 3.0 * u && y <= l.y;
+        self.ledges.iter().position(|l| l.at(x).is_some_and(|c| there(l, c)))
     }
 
     /// Takes what is there: a snowman, a ball, or a handful of snow. False if there is nothing.
@@ -530,8 +561,8 @@ impl World {
         let u = self.weather.unit;
         let mut all = Vec::new();
         for l in &self.ledges {
-            for (i, d) in l.depth.chunks(TOGETHER).enumerate() {
-                let deep = d.iter().copied().fold(0.0, f32::max);
+            for (i, (d, free)) in l.depth.chunks(TOGETHER).zip(l.free.chunks(TOGETHER)).enumerate() {
+                let deep = d.iter().zip(free).filter(|f| *f.1).map(|d| *d.0).fold(0.0, f32::max);
                 // Too thin to be worth a click, that somebody else is waiting for.
                 if deep >= 9.0 * u {
                     let w = l.column * d.len() as f32;
@@ -545,6 +576,24 @@ impl World {
         all.extend(self.balls.iter().map(|b| round(b.x, b.y, b.r)));
         all.extend(self.men.iter().flat_map(Man::circles).map(|(x, y, r)| round(x, y, r)));
         all
+    }
+
+    /// As if it had snowed for long: 1 is as deep as it gets.
+    pub fn cover(&mut self, share: f32) {
+        for l in &mut self.ledges {
+            let k = l.column / self.weather.unit;
+            for (i, (d, most)) in l.depth.iter_mut().zip(&l.most).enumerate() {
+                let x = (l.x / l.column + i as f32) * k;
+                *d = most * share * (0.86 + 0.09 * (x * 0.017).sin() + 0.05 * (x * 0.047 + 1.0).sin());
+            }
+        }
+    }
+
+    /// Puts a ball there.
+    pub fn put(&mut self, x: f32, y: f32, r: f32) -> u32 {
+        let id = self.name();
+        self.balls.push(Ball { id, x, y, r, angle: x, vx: 0.0, vy: 0.0, spin: 0.0, on: None, dazed: 0.0 });
+        id
     }
 
     /// Takes everything away but what is still in the air.
@@ -599,6 +648,11 @@ impl World {
         self.meet();
         self.stand();
         self.fly();
+        // Thrown where no monitor is, nothing would ever stop them.
+        let end = self.rooms.iter().map(|r| r.bottom()).fold(f32::MIN, f32::max) + 600.0 * self.weather.unit;
+        self.balls.retain(|b| b.y < end);
+        self.men.retain(|m| m.y < end);
+        self.hats.retain(|h| h.y < end);
         if self.melting {
             for r in self.balls.iter_mut().map(|b| &mut b.r).chain(self.men.iter_mut().flat_map(|m| &mut m.r)) {
                 *r *= 1.0 - 0.9 * STEP;
@@ -1167,6 +1221,18 @@ mod tests {
             run(&mut w, 2.0);
             assert_eq!((w.men.len(), w.balls.len()), if man { (1, 0) } else { (0, 2) }, "{low} {top}");
         }
+    }
+
+    #[test]
+    fn snow_in_front_of_a_window_is_not_in_the_way() {
+        let mut w = world(&[]);
+        let mut all = World::grounds(&[ROOM]);
+        all[0].low = vec![(0.0, 600.0, 0.15)];
+        w.weather = Weather { amount: 2.0, depth: 1.0, ..FAIR };
+        w.place(&all, STEP);
+        w.ledges[0].depth.fill(12.0);
+        assert!(!w.holds(300.0, 795.0) && w.holds(900.0, 795.0));
+        assert!(w.reach().iter().all(|r| r.x >= 560.0) && !w.reach().is_empty());
     }
 
     fn man() -> World {

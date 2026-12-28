@@ -30,6 +30,11 @@ const TEXT: f32 = 3.0;
 const ICON: f32 = 4.0;
 const GLASS: f32 = 5.0;
 const CURVE: f32 = 6.0;
+// See snow.hlsl.
+const FLAKE: f32 = 11.0;
+const PILE: f32 = 12.0;
+const BALL: f32 = 13.0;
+const BONE: f32 = 14.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pane {
@@ -127,7 +132,6 @@ impl<'a> Draw<'a> {
         [r.x, r.y, r.w, r.h]
     }
 
-    /// Snapped to whole pixels: straight edges stay sharp.
     /// The same rectangle on whole pixels.
     pub fn snap(&self, r: Rect) -> Rect {
         let at = |v: f32, o: f32| ((v + o) * self.scale).round() / self.scale - o;
@@ -135,6 +139,7 @@ impl<'a> Draw<'a> {
         Rect::new(at(r.x, self.offset.0), at(r.y, self.offset.1), long(r.w), long(r.h))
     }
 
+    /// Snapped to whole pixels: straight edges stay sharp.
     fn snapped(&self, r: Rect) -> [f32; 4] {
         let [x, y, w, h] = self.px(r);
         let (l, t) = (x.round(), y.round());
@@ -352,6 +357,59 @@ impl<'a> Draw<'a> {
             ..Default::default()
         };
         self.push(Pass::Ui, i);
+    }
+
+    // ---- Snow, all of it in pixels of the surface.
+
+    /// `soft`: how much of it is edge. `turn`: how far a crystal has turned; without one it is only a dot. `shade`: how blue it gets
+    /// towards the edge, to be seen on white.
+    pub fn flake(&mut self, (x, y): (f32, f32), (w, h): (f32, f32), c: Color, soft: f32, turn: Option<f32>, shade: f32) {
+        let i = Inst {
+            rect: [x - w, y - h, 2.0 * w, 2.0 * h],
+            c0: c.array(),
+            p: [soft.max(0.01), turn.is_some() as u8 as f32, turn.unwrap_or(0.0), shade],
+            q: [0.0, 0.0, 0.0, FLAKE],
+            ..Default::default()
+        };
+        self.push(Pass::Snow, i);
+    }
+
+    /// One column of a heap that lies at `y`, from `x` to `x + w`: how deep it is on both sides, and how steep there. `from`: where
+    /// this surface is on the desktop, for the grain not to move with it.
+    pub fn pile(&mut self, (x, y, w): (f32, f32, f32), ends: [f32; 2], slopes: [f32; 2], unit: f32, from: f32) {
+        let top = ends[0].max(ends[1]) + 3.0 * unit;
+        let i = Inst {
+            rect: [x, y - top, w, top + 11.0 * unit],
+            p: [ends[0], ends[1], slopes[0], slopes[1]],
+            q: [y, unit, from, PILE],
+            ..Default::default()
+        };
+        self.push(Pass::Snow, i);
+    }
+
+    pub fn snowball(&mut self, (x, y): (f32, f32), r: f32, angle: f32, which: u32, unit: f32) {
+        let i = Inst {
+            rect: [x - r, y - r, 2.0 * r, 2.0 * r],
+            p: [angle, (which % 64) as f32, unit, 0.0],
+            q: [0.0, 0.0, 0.0, BALL],
+            ..Default::default()
+        };
+        self.push(Pass::Snow, i);
+    }
+
+    /// From `a` to `b`, so wide at each end, in these two colours. `cut`: the ends are straight rather than round.
+    pub fn bone(&mut self, a: (f32, f32), b: (f32, f32), (r1, r2): (f32, f32), [from, to]: [Color; 2], cut: bool) {
+        let r = r1.max(r2) + 1.0;
+        let (x, y) = (a.0.min(b.0) - r, a.1.min(b.1) - r);
+        let i = Inst {
+            rect: [x, y, a.0.max(b.0) + r - x, a.1.max(b.1) + r - y],
+            c0: from.array(),
+            c1: to.array(),
+            p: [a.0, a.1, b.0, b.1],
+            q: [r1, r2, cut as u8 as f32, BONE],
+            ..Default::default()
+        };
+        self.push(Pass::Snow, i);
     }
 
     pub fn finish(self, target: &Target, backdrop: Option<&Backdrop>) -> Result<()> {

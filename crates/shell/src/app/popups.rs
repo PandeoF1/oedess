@@ -272,12 +272,16 @@ impl App {
         if matches!(a, Action::Panel(PanelKind::Launcher | PanelKind::About | PanelKind::Displays)) {
             return Anchor::Middle;
         }
-        if matches!(a, Action::DeskMenu(_) | Action::Menu(MenuKind::Quick | MenuKind::Desk | MenuKind::Card(_) | MenuKind::Title)) {
+        if matches!(
+            a,
+            Action::DeskMenu(_) | Action::Menu(MenuKind::Quick | MenuKind::Desk | MenuKind::Card(_) | MenuKind::Title | MenuKind::Snow)
+        ) {
             let mut p = POINT::default();
             let _ = unsafe { GetCursorPos(&mut p) };
             let k = s.at.scale;
             let at = Rect::new((p.x - s.at.rect.left) as f32 / k, (p.y - s.at.rect.top) as f32 / k, 0.0, 0.0);
-            if matches!(a, Action::Menu(MenuKind::Title)) || s.widgets.as_ref().is_some_and(|w| w.input.pointer.is_some()) {
+            if matches!(a, Action::Menu(MenuKind::Title | MenuKind::Snow)) || s.widgets.as_ref().is_some_and(|w| w.input.pointer.is_some())
+            {
                 return Anchor::Same(at.x, at.y);
             }
             return match &s.dock {

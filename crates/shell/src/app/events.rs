@@ -47,6 +47,9 @@ impl App {
     }
 
     pub(super) fn event(&mut self, e: Event) -> Result<()> {
+        if self.snow_event(&e)? {
+            return Ok(());
+        }
         match e {
             Event::Move(h, x, y) => self.pointer_moved(h, x, y)?,
             Event::Leave(h) => {
@@ -847,6 +850,7 @@ impl App {
             WM_SHOT => self.photograph(),
             WM_PLAYER => self.track_came()?,
             WM_WEATHER => self.weather_came(),
+            WM_UPDATE => self.update_came()?,
             WM_AGENDA => {
                 self.agenda_came()?;
                 self.outlook_came()?;

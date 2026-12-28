@@ -71,6 +71,7 @@ Type: files; Name: "{app}\oedess-old*.exe"
 Type: files; Name: "{localappdata}\oedess\windows.txt"
 Type: files; Name: "{localappdata}\oedess\oedess.log"
 Type: files; Name: "{localappdata}\oedess\microsoft.key"
+Type: filesandordirs; Name: "{localappdata}\oedess\update"
 Type: dirifempty; Name: "{localappdata}\oedess"
 
 [Code]

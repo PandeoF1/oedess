@@ -505,6 +505,46 @@ strings! {
     AskForSleep: "Ask before sleep too", "Demander aussi avant la veille";
     GoesBy: "Without an answer, goes ahead after", "Sans réponse, continuer après";
     GoesNever: "Never", "Jamais";
+    TabUpdates: "Updates", "Mises à jour";
+    VersionLabel: "Version", "Version";
+    WhenNew: "A new version", "Une nouvelle version";
+    NewAuto: "Install", "L’installer";
+    NewNotify: "Tell me", "Me le dire";
+    NewOff: "Do nothing", "Ne rien faire";
+    LookNow: "Look now", "Vérifier";
+    InstallNow: "Install", "Installer";
+    UpNever: "Not looked for yet", "Pas encore vérifié";
+    UpLooking: "Asking GitHub…", "GitHub est interrogé…";
+    UpLatest: "This is the latest version", "C’est la dernière version";
+    UpReady: "Version {} is ready", "La version {} est prête";
+    UpSilent: "GitHub does not answer", "GitHub ne répond pas";
+    UpBroken: "Version {} could not be downloaded", "La version {} n’a pas pu être téléchargée";
+    UpMissed: "Version {} could not be put in place", "La version {} n’a pas pu être installée";
+    UpBuilt: "This copy was built here: it is yours to replace", "Cette copie a été compilée ici : à vous de la remplacer";
+    UpAutoHint: "Once a day, GitHub is asked for the list of versions, and nothing is sent. What is new puts itself in place when nobody has used the PC for ten minutes. Terminals and folders stay open.",
+        "Une fois par jour, la liste des versions est demandée à GitHub, sans rien envoyer. La nouvelle s’installe quand personne n’a touché au PC depuis dix minutes. Les terminaux et les dossiers restent ouverts.";
+    UpNotifyHint: "Once a day, GitHub is asked for the list of versions, and nothing is sent. A bubble says when there is a new one.",
+        "Une fois par jour, la liste des versions est demandée à GitHub, sans rien envoyer. Une bulle prévient quand il y en a une nouvelle.";
+    UpOffHint: "GitHub is only asked when you press the button.", "GitHub n’est interrogé que si vous appuyez sur le bouton.";
+    WhatIsNew: "What is new", "Les nouveautés";
+    UpdateReady: "Œdess {} is ready", "Œdess {} est prêt";
+    UpdateReadyText: "Click to install it. It takes a few seconds.", "Cliquer pour l’installer. Cela prend quelques secondes.";
+    UpdateDone: "Œdess {} is in place", "Œdess {} est en place";
+    UpdateDoneText: "Click to see what is new.", "Cliquer pour voir les nouveautés.";
+    UpdateTo: "Update to {}…", "Passer à la version {}…";
+    LookUpdates: "Check for Updates", "Mises à jour";
+    TabSnow: "Snow", "Neige";
+    LetItSnow: "Let it snow", "Qu’il neige";
+    SnowAmount: "How much falls", "Quantité";
+    SnowSize: "Size of the flakes", "Taille des flocons";
+    SnowWind: "Wind", "Vent";
+    SnowDepth: "How deep it gets", "Épaisseur au sol";
+    SnowPlay: "Take it in hand", "Jouer avec la neige";
+    SnowHint: "It settles on windows, on the dock and at the foot of the screen. Take some to make a ball, throw it, or roll it along to make it grow. One big ball put on another: you will see. A game or a film in full screen is never snowed on.",
+        "Elle se pose sur les fenêtres, sur le dock et au pied de l’écran. Prenez-en pour faire une boule, lancez-la, ou roulez-la pour la faire grossir. Une grosse boule posée sur une autre : vous verrez. Il ne neige jamais sur un jeu ou un film en plein écran.";
+    SweepSnow: "Clear It Away", "Déneiger";
+    StopSnow: "Stop Snowing", "Arrêter la neige";
+    SnowSettings: "Snow Settings…", "Réglages de la neige…";
     AskHint: "Enter confirms, Escape or a click elsewhere cancels.", "Entrée confirme, Échap ou un clic ailleurs annule.";
 }
 

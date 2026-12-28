@@ -52,6 +52,8 @@ pub const WM_LAYOUT: u32 = WM_APP + 11;
 /// What is playing has changed.
 pub const WM_PLAYER: u32 = WM_APP + 12;
 pub const WM_WEATHER: u32 = WM_APP + 13;
+/// GitHub has answered, or not.
+pub const WM_UPDATE: u32 = WM_APP + 23;
 /// The calendar of the user has been read, or not.
 pub const WM_AGENDA: u32 = WM_APP + 14;
 /// A black screen has been clicked: which window.
@@ -127,6 +129,19 @@ pub fn pump() {
 
 pub fn modal() -> bool {
     MODAL.get()
+}
+
+/// Waits for the compositor, not for a guess. When there is no screen to wait for it answers at once, over and over: then a
+/// guess is better than a processor at full speed.
+pub fn next_frame() {
+    thread_local!(static HASTY: Cell<u32> = const { Cell::new(0) });
+    let asked = std::time::Instant::now();
+    let there = unsafe { DwmFlush() }.is_ok();
+    let hasty = if there && asked.elapsed().as_micros() > 300 { 0 } else { HASTY.get() + 1 };
+    HASTY.set(hasty);
+    if hasty > 3 {
+        std::thread::sleep(std::time::Duration::from_millis(8));
+    }
 }
 
 pub fn push(e: Event) {
@@ -439,6 +454,10 @@ unsafe extern "system" fn surface_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
                 push(Event::Placed(id, false));
                 return DefWindowProcW(h, m, wp, lp);
             }
+            WM_SETCURSOR if !GetPropW(h, HAND).is_invalid() => {
+                SetCursor(LoadCursorW(None, IDC_HAND).ok());
+                return LRESULT(1);
+            }
             WM_NCHITTEST => {
                 // See `Surface::let_through`.
                 let mut r = RECT::default();
@@ -494,7 +513,14 @@ pub enum Level {
     Desktop,
     /// The same with nothing to show, on the other monitors: only there to be clicked, and weighs nothing.
     Bare,
+    /// Over all windows, and clicks go through it. See `app/snow.rs`.
+    Veil,
+    /// Nothing to see there either, but something to take in hand.
+    Net,
 }
+
+/// Marks the windows over which the pointer becomes a hand.
+const HAND: PCWSTR = w!("oedess.hand");
 
 /// Where something is, and how to draw it. See `Surface::paint_over`.
 pub type Over<'a> = (Rect, &'a mut dyn FnMut(&mut Ui));
@@ -559,6 +585,8 @@ impl Surface {
                     Level::Popup => WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
                     Level::Window | Level::App => WS_EX_APPWINDOW,
                     Level::Desktop | Level::Bare => WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                    Level::Net => WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                    Level::Veil => WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TRANSPARENT,
                 };
             let [x, y, w, h] = at;
             let (w, h) = (w.max(1), h.max(1));
@@ -577,9 +605,16 @@ impl Surface {
             }
             let on = BOOL(1);
             let _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_HOSTBACKDROPBRUSH, (&on as *const BOOL).cast(), 4);
-            access::attach(hwnd, title);
+            match level {
+                // There is nothing to read there, and it covers what there is to read.
+                Level::Veil => SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA)?,
+                Level::Net => {
+                    let _ = SetPropW(hwnd, HAND, Some(HANDLE(1 as _)));
+                }
+                _ => access::attach(hwnd, title),
+            }
 
-            let bare = level == Level::Bare;
+            let bare = matches!(level, Level::Bare | Level::Net);
             let ordinary = level == Level::Window;
             if ordinary {
                 let _ = SetPropW(hwnd, crate::behind::WINDOW, Some(HANDLE(1 as _)));

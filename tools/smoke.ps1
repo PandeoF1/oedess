@@ -415,6 +415,24 @@ if (Want 'launcher') {
     }
     Check 'Enter starts the first answer' ($new.Count -gt 0)
     $new | Stop-Process -Force -ErrorAction SilentlyContinue
+
+    # It works out sums, and knows how to leave. That one asks first, over the whole screen: here it is never told yes.
+    $e = Find 'Menu Bar|Barre des menus' '^(Search|Rechercher)$'
+    if ($e) { $x, $y = Middle $e; Click $x $y }
+    Send '12*3.5'
+    Shot '16-sum'
+    Check 'the launcher works out sums' ($null -ne (Find '^(Launcher|Lanceur)$' '(^|\D)42(\D|$)'))
+    Send '^a'; Send 'shut do'
+    Shot '16-actions'
+    $e = Find '^(Launcher|Lanceur)$' '^(Shut Down|.teindre)$'
+    Check 'and finds what the computer can do' ($null -ne $e)
+    if ($e) { $x, $y = Middle $e; Click $x $y; Start-Sleep 1 }
+    Shot '16-shut-down'
+    $asks = Surfaces '^(Shut Down|.teindre)$' | Select-Object -First 1
+    $r = if ($asks) { $asks.Current.BoundingRectangle }
+    Check 'shutting down is asked over the whole screen' ($asks -and $r.Width -ge 1920 -and $r.Height -ge 1080)
+    Send '{ESC}'; Start-Sleep 1
+    Check 'and Escape goes back to work' ((Surfaces '^(Shut Down|.teindre)$').Count -eq 0 -and [Win]::Answers())
     Weigh 'the launcher'
     Start-Sleep 1
 }

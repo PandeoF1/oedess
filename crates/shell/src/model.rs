@@ -50,6 +50,12 @@ pub enum Action {
     Cancel,
     /// What the launcher has worked out goes to the clipboard.
     CopySum,
+    /// Asks GitHub for a newer version, and puts it in place.
+    LookForUpdate,
+    InstallUpdate,
+    /// All the snow that lies there, and what was made of it.
+    Sweep,
+    SnowSettings,
     Volume(f32),
     ToggleMute,
     Brightness(f32),
@@ -107,7 +113,6 @@ pub enum Action {
     ChooseWidgets,
     /// Show or hide a piece of the bar.
     Piece(Module),
-    /// Forget every glass slider and follow the style again.
     /// The place whose glass is being set, on the page of the settings.
     GlassAt(Spot),
     GlassKnob(Knob, f32),
@@ -188,6 +193,8 @@ pub enum MenuKind {
     Input,
     /// Menu of the application itself, by position in its menu bar.
     App(usize),
+    /// A right click on settled snow.
+    Snow,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -307,7 +314,27 @@ pub enum Tab {
     Widgets,
     Plugins,
     Launcher,
+    Snow,
+    Updates,
     General,
+}
+
+/// How far a newer version has come.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Update {
+    /// Nobody has asked yet.
+    #[default]
+    Unknown,
+    /// This copy is not one of those that replace themselves.
+    Built,
+    Looking,
+    Latest,
+    /// Here, and only waiting for a good moment.
+    Ready(String),
+    Silent,
+    Broken(String),
+    /// It was put in place, and yet it is not there.
+    Missed(String),
 }
 
 /// What the full screen asks before the computer goes out.
@@ -691,6 +718,8 @@ pub enum Tool {
     Mute,
     Screens,
     About,
+    Update,
+    Snow,
 }
 
 /// One answer of the launcher.
@@ -892,6 +921,9 @@ pub struct Model {
     pub agenda: Agenda,
     pub outlook: Outlook,
     pub leaving: Option<Leaving>,
+    pub update: Update,
+    /// It has been asked to snow.
+    pub snows: bool,
     pub pulled: Option<Pulled>,
     /// How loud the player has just been, the latest first. `None` while nothing can be heard of it.
     pub pulse: Option<[f32; 3]>,
