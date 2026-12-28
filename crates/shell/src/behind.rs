@@ -191,7 +191,10 @@ impl Behind {
             }
             let old = &self.layers;
             self.mute.retain(|h| IsWindow(Some(HWND(*h as _))).as_bool());
-            self.mute.extend(old.iter().filter(|l| l.frame.is_none() && l.since.elapsed() >= PATIENCE).map(|l| l.hwnd.0 as isize));
+            // Unless a picture has come that we were too busy to take: it may be theirs, and we are asked again right after that.
+            if !self.pending.load(Ordering::Acquire) {
+                self.mute.extend(old.iter().filter(|l| l.frame.is_none() && l.since.elapsed() >= PATIENCE).map(|l| l.hwnd.0 as isize));
+            }
             let mut found: Vec<(HWND, RECT)> = Vec::new();
             // What hides everything below, as far as it goes.
             let mut hide: Vec<RECT> = Vec::new();
