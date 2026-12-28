@@ -16,6 +16,7 @@ use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::DirectWrite::{DWRITE_FACTORY_TYPE_SHARED, DWriteCreateFactory, IDWriteFactory};
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Graphics::Dxgi::*;
+use windows::Win32::System::Memory::{HeapOptimizeResources, HeapSetInformation};
 use windows::core::{Interface, PCSTR, Result, s};
 
 use super::draw::Inst;
@@ -548,9 +549,12 @@ impl Gfx {
         }
     }
 
-    /// Lets the driver drop what it keeps for a busy application. Called when the shell goes idle.
+    /// Lets the driver and the heap drop what they keep for a busy application. Called when the shell goes idle.
     pub fn trim(&self) {
         unsafe {
+            // Version 1, no flags. Without it, Windows holds on to what was freed.
+            let how = [1u32, 0];
+            let _ = HeapSetInformation(None, HeapOptimizeResources, Some(how.as_ptr().cast()), size_of_val(&how));
             self.ctx.ClearState();
             self.ctx.Flush();
             if let Ok(d) = self.device.cast::<IDXGIDevice3>() {

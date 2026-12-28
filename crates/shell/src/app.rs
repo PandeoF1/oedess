@@ -341,6 +341,8 @@ pub struct App {
     captions: HashMap<isize, (Instant, u8)>,
     save_at: Option<Instant>,
     trim_at: Option<Instant>,
+    /// How frosted the glass was when the wallpapers were blurred last.
+    frosted: f32,
     quit: bool,
 }
 
@@ -555,6 +557,7 @@ impl App {
             passing: false,
             save_at: None,
             trim_at: Some(now + Duration::from_secs(3)),
+            frosted: 0.0,
             quit: false,
         };
         me.model.outlook = Outlook { offered: outlook::offered(), on: outlook::known(), ..Default::default() };
@@ -1210,7 +1213,31 @@ impl App {
         }
     }
 
+    /// After a change of the settings. Most of them have nothing to do with it.
+    fn blur_again(&mut self) -> Result<()> {
+        let frost = self.theme.frost;
+        if std::mem::replace(&mut self.frosted, frost) == frost {
+            return Ok(());
+        }
+        let mut done: Vec<*const Backdrop> = Vec::new();
+        for s in &self.screens {
+            // Monitors that show the same picture share it.
+            if let Some(b) = s.wallpaper.as_ref().filter(|b| !done.contains(&Rc::as_ptr(b))) {
+                done.push(Rc::as_ptr(b));
+                b.blur(&self.p.gfx, frost, Rect::new(0.0, 0.0, 1.0, 1.0))?;
+            }
+            // Behind it, maybe nothing moves: no new picture would come to show the difference.
+            if let Some(b) = &s.live_picture {
+                for a in &s.live_areas {
+                    b.blur(&self.p.gfx, frost, s.share(a))?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn load_wallpapers(&mut self) {
+        self.frosted = self.theme.frost;
         let mut wanted: Vec<(Source, Vec<isize>)> = Vec::new();
         for s in &self.screens {
             let (w, h) = s.size_px();
@@ -1224,9 +1251,13 @@ impl App {
     }
 
     /// Brings every surface and service in line with the configuration. Safe to call at any time.
-    fn configure(&mut self, wallpaper: bool) -> Result<()> {
+    fn resolve_theme(&mut self) {
         self.theme = Theme::resolve(&self.cfg, &self.sys);
         self.night = Theme::resolve(&Config { appearance: Appearance::Dark, ..self.cfg.clone() }, &self.sys);
+    }
+
+    fn configure(&mut self, wallpaper: bool) -> Result<()> {
+        self.resolve_theme();
         self.model.bar.island = self.cfg.bar.center.contains(&Module::Media).then(|| Isle::of(&self.cfg.bar));
         self.lang = Lang::pick(&self.cfg.language, &look::language());
         if suite::language() != self.lang {
@@ -1246,17 +1277,7 @@ impl App {
         if wallpaper {
             self.load_wallpapers();
         } else {
-            for s in &self.screens {
-                if let Some(b) = &s.wallpaper {
-                    b.blur(&self.p.gfx, self.theme.frost, Rect::new(0.0, 0.0, 1.0, 1.0))?;
-                }
-                // Behind it, maybe nothing moves: no new picture would come to show the difference.
-                if let Some(b) = &s.live_picture {
-                    for a in &s.live_areas {
-                        b.blur(&self.p.gfx, self.theme.frost, s.share(a))?;
-                    }
-                }
-            }
+            self.blur_again()?;
         }
 
         match (self.cfg.bar.hide_taskbar && (self.cfg.bar.enabled || self.cfg.dock.enabled), self.taskbar_state) {
@@ -1516,9 +1537,25 @@ impl App {
             self.forget_recents();
         }
         self.model.disable = self.cfg.displays.disable;
-        // What has no say in the look of anything: a slider moves these sixty times a second.
-        let rest = |c: &Config| Config { snow: Default::default(), power: Default::default(), updates: Default::default(), ..c.clone() };
+        // A slider moves these sixty times a second, and nothing has to be put anywhere else for them.
+        let rest = |c: &Config| Config {
+            snow: Default::default(),
+            power: Default::default(),
+            updates: Default::default(),
+            glass: Glass { mode: c.glass.mode, screenshots: c.glass.screenshots, ..Default::default() },
+            ..c.clone()
+        };
         if rest(&old) == rest(&self.cfg) {
+            if old.glass != self.cfg.glass {
+                self.resolve_theme();
+                // The other windows of ours look the same.
+                suite::reload();
+                if let Err(e) = self.blur_again() {
+                    crate::log(&format!("the glass: {e}"));
+                }
+                self.panes_again();
+                self.surfaces().for_each(|s| s.dirty = true);
+            }
             self.watch_updates();
             if let Err(e) = self.watch_snow() {
                 crate::log(&format!("it cannot snow: {e}"));
@@ -2087,15 +2124,17 @@ impl App {
         unsafe { GetWindowThreadProcessId(front, Some(&mut pid)) };
         let shell = pid == self.explorer.0 || class_of(front) == "Windows.UI.Core.CoreWindow";
         let asks = !ours && !desktop && !shell && !front.is_invalid();
-        let up: Vec<HWND> =
-            self.wins.iter().map(|w| HWND(w.hwnd as _)).filter(|h| !unsafe { IsIconic(*h) }.as_bool() && !see_through(*h)).collect();
+        // Windows is asked once where each of them is.
+        let up = self.wins.iter().map(|w| HWND(w.hwnd as _)).filter(|h| !unsafe { IsIconic(*h) }.as_bool() && !see_through(*h));
+        let up: Vec<(HWND, RECT)> = up.map(|h| (h, visible_rect(h))).collect();
+        let rects: Vec<RECT> = up.iter().map(|w| w.1).collect();
         let v = self.cfg.dock.visibility;
         let menu = self.popup.as_ref().filter(|p| matches!(p.source, Action::DockMenu(_))).map(|p| p.screen);
         for (i, s) in self.screens.iter_mut().enumerate() {
             let r = s.at.rect;
             let mut full = asks && fills(front, &r);
-            for h in &up {
-                if full || !overlap(&visible_rect(*h), &r) {
+            for (h, at) in &up {
+                if full || !overlap(at, &r) {
                     continue;
                 }
                 full = fills(*h, &r);
@@ -2109,13 +2148,12 @@ impl App {
                 s.called = false;
                 s.show_fixtures();
             }
-            let rects: Vec<RECT> = up.iter().map(|h| visible_rect(*h)).collect();
             let solid = (self.cfg.bar.solid && s.is_topped(&self.theme, &rects)) as u8 as f32;
             if s.bar_solid.target != solid {
                 s.bar_solid.target = solid;
                 s.redraw_bar();
             }
-            let crowded = full || s.dock_rect().is_some_and(|d| up.iter().any(|h| overlap(&visible_rect(*h), &d)));
+            let crowded = full || s.dock_rect().is_some_and(|d| rects.iter().any(|w| overlap(w, &d)));
             if v == Visibility::Smart && s.crowded != crowded {
                 s.crowded = crowded;
                 if !crowded {
@@ -2128,7 +2166,7 @@ impl App {
                 }
             }
             if let Some(w) = &s.widgets {
-                let raised = desktop && !up.iter().any(|h| overlap(&visible_rect(*h), &r));
+                let raised = desktop && !rects.iter().any(|w| overlap(w, &r));
                 if s.widgets_raised != raised {
                     s.widgets_raised = raised;
                     w.raise(raised);
@@ -2185,6 +2223,8 @@ impl App {
     /// Puts a picture in the dock and wherever else the application appears.
     fn icon_found(&mut self, key: String, px: &[u8]) -> Result<()> {
         let id = self.p.icons.insert(&self.p.gfx, px)?;
+        // Finding it took more memory than keeping it.
+        self.trim_at = Some(Instant::now() + Duration::from_secs(5));
         for i in self.model.dock.iter_mut().filter(|i| i.key == key) {
             i.icon = Some(id);
         }

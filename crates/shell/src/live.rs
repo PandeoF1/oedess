@@ -41,7 +41,12 @@ struct Shared {
     stop: AtomicBool,
     /// A change was announced and not handled yet.
     pending: AtomicBool,
+    /// Where the picture has changed since somebody last asked, relative to the monitor.
+    changed: Mutex<Vec<RECT>>,
 }
+
+/// All of a monitor, whatever its size.
+const EVERYWHERE: RECT = RECT { left: 0, top: 0, right: 1 << 20, bottom: 1 << 20 };
 
 pub struct Live(Arc<Shared>);
 
@@ -113,9 +118,11 @@ impl Live {
         self.0.served.load(Ordering::Acquire) == self.0.asked.load(Ordering::Acquire)
     }
 
-    /// Call when a `WM_LIVE` message has been dealt with.
-    pub fn handled(&self) {
+    /// Call for every `WM_LIVE` message. Says where the picture has changed since the last one.
+    pub fn handled(&self) -> Vec<RECT> {
+        // In this order: what comes in between is announced again.
         self.0.pending.store(false, Ordering::Release);
+        std::mem::take(&mut self.0.changed.lock().unwrap())
     }
 }
 
@@ -202,7 +209,6 @@ unsafe fn duplicate(r: &Remote, shared: &Shared, window: (isize, usize)) -> Resu
         let mut rects: Vec<u8> = Vec::new();
         let mut probes: Vec<Probe> = Vec::new();
         let mut first = true;
-        let pending = &shared.pending;
         shared.fresh.store(true, Ordering::Release);
         while !shared.stop.load(Ordering::Acquire) {
             let began = Instant::now();
@@ -251,19 +257,20 @@ unsafe fn duplicate(r: &Remote, shared: &Shared, window: (isize, usize)) -> Resu
                         shared.served.store(n, Ordering::Release);
                     }
                     first = false;
-                    notify(pending, window);
+                    notify(shared, window, &[EVERYWHERE]);
                 } else if let Some(dirty) = dirty(&dup, &info, &mut rects) {
-                    let mut any = false;
+                    let mut new = Vec::new();
                     for p in probes.iter_mut().filter(|p| dirty.iter().any(|d| overlap(d, &p.area))) {
                         if p.changed(r, &desk)? {
+                            // From one picture of the graphics card to the other: what was read to compare them stays behind.
                             let (x, y) = (p.area.left as u32, p.area.top as u32);
-                            r.ctx.CopySubresourceRegion(&r.into, 0, x, y, 0, &p.copy, 0, None);
-                            any = true;
+                            r.ctx.CopySubresourceRegion(&r.into, 0, x, y, 0, &desk, 0, Some(&p.part()));
+                            new.push(p.area);
                         }
                     }
-                    if any {
+                    if !new.is_empty() {
                         r.finish();
-                        notify(pending, window);
+                        notify(shared, window, &new);
                     }
                 }
             }
@@ -313,10 +320,14 @@ impl Probe {
         Ok(Some(Self { area, copy: copy.unwrap(), seen: 0 }))
     }
 
+    fn part(&self) -> D3D11_BOX {
+        let a = self.area;
+        D3D11_BOX { left: a.left as u32, top: a.top as u32, front: 0, right: a.right as u32, bottom: a.bottom as u32, back: 1 }
+    }
+
     /// Fetches the pixels and tells whether they differ from the previous ones.
     unsafe fn changed(&mut self, r: &Remote, desk: &ID3D11Texture2D) -> Result<bool> {
-        let a = self.area;
-        let from = D3D11_BOX { left: a.left as u32, top: a.top as u32, front: 0, right: a.right as u32, bottom: a.bottom as u32, back: 1 };
+        let (a, from) = (self.area, self.part());
         let mut m = D3D11_MAPPED_SUBRESOURCE::default();
         let now = unsafe {
             r.ctx.CopySubresourceRegion(&self.copy, 0, 0, 0, 0, desk, 0, Some(&from));
@@ -333,22 +344,29 @@ impl Probe {
     }
 }
 
-/// A fast fingerprint. Nobody is trying to fool it; it only has to notice that pixels moved.
-fn digest(mut h: u64, bytes: &[u8]) -> u64 {
+/// A fast fingerprint. Nobody is trying to fool it; it only has to notice that pixels moved. Four at a time, that do not wait for
+/// each other: a processor multiplies much faster than it can use the result.
+fn digest(h: u64, bytes: &[u8]) -> u64 {
     const K: u64 = 0x9e37_79b9_7f4a_7c15;
-    let mut words = bytes.chunks_exact(8);
-    for w in &mut words {
-        h = (h.rotate_left(5) ^ u64::from_le_bytes(w.try_into().unwrap())).wrapping_mul(K);
+    let mix = |h: u64, w: u64| (h.rotate_left(5) ^ w).wrapping_mul(K);
+    let mut lanes = [h, h ^ 1, h ^ 2, h ^ 3];
+    let mut blocks = bytes.chunks_exact(32);
+    for b in &mut blocks {
+        for (l, w) in lanes.iter_mut().zip(b.as_chunks::<8>().0) {
+            *l = mix(*l, u64::from_le_bytes(*w));
+        }
     }
-    for b in words.remainder() {
-        h = (h.rotate_left(5) ^ *b as u64).wrapping_mul(K);
-    }
-    h
+    let h = lanes.into_iter().fold(h, mix);
+    blocks.remainder().iter().fold(h, |h, b| mix(h, *b as u64))
 }
 
-/// `window` is the one to tell, with the monitor this is about.
-fn notify(pending: &AtomicBool, window: (isize, usize)) {
-    if !pending.swap(true, Ordering::AcqRel) {
+/// `window` is the one to tell, with the monitor this is about, and `new` where the picture has changed.
+fn notify(shared: &Shared, window: (isize, usize), new: &[RECT]) {
+    let mut all = shared.changed.lock().unwrap();
+    let more: Vec<_> = new.iter().filter(|r| !all.contains(r)).copied().collect();
+    all.extend(more);
+    drop(all);
+    if !shared.pending.swap(true, Ordering::AcqRel) {
         let _ = unsafe { PostMessageW(Some(HWND(window.0 as _)), WM_LIVE, WPARAM(window.1), LPARAM(0)) };
     }
 }
@@ -383,7 +401,7 @@ mod tests {
         let mut row = vec![200u8; 4 * 301];
         let before = digest(1, &row);
         assert_eq!(before, digest(1, &row));
-        for i in [0, 7, 640, row.len() - 1] {
+        for i in [0, 7, 31, 32, 640, row.len() - 1] {
             row[i] ^= 1;
             assert_ne!(before, digest(1, &row));
             row[i] ^= 1;

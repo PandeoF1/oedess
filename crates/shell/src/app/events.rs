@@ -824,10 +824,17 @@ impl App {
                     self.covered();
                     return Ok(());
                 }
+                let mut new = Vec::new();
                 if let Some(l) = &s.live {
-                    l.handled();
+                    new = l.handled();
                     self.counts.captures += 1;
                 }
+                let at = s.at.rect;
+                let new: Vec<RECT> = new
+                    .iter()
+                    .map(|r| RECT { left: r.left + at.left, top: r.top + at.top, right: r.right + at.left, bottom: r.bottom + at.top })
+                    .collect();
+                let touched = |a: &RECT| new.iter().any(|n| overlap(n, a));
                 // Sent before it was told to rest.
                 if s.live_areas.is_empty() || self.shot_until.is_some() {
                     return Ok(());
@@ -836,7 +843,8 @@ impl App {
                     s.live_picture = Some(b);
                 }
                 if let Some(b) = &s.live_picture {
-                    for a in &s.live_areas {
+                    // A film behind the dock is no reason to blur what is behind a menu.
+                    for a in s.live_areas.iter().filter(|a| touched(a)) {
                         b.blur(&self.p.gfx, self.theme.frost, s.share(a))?;
                     }
                 }
@@ -844,7 +852,7 @@ impl App {
                     s.live_seen = s.live_areas.clone();
                     self.covered();
                 }
-                self.surfaces().filter(|s| s.live).for_each(|s| s.dirty = true);
+                self.surfaces().filter(|s| s.live && touched(&s.screen_rect())).for_each(|s| s.dirty = true);
             }
             crate::behind::WM_BEHIND => self.behind_changed(wp, lp != 0),
             WM_SHOT => self.photograph(),
