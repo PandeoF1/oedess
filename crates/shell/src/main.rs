@@ -79,6 +79,14 @@ mod imp {
         }
     }
 
+    pub fn log_once(what: &'static str) {
+        thread_local!(static SEEN: std::cell::RefCell<Vec<&'static str>> = const { std::cell::RefCell::new(Vec::new()) });
+        if SEEN.with_borrow(|s| !s.contains(&what)) {
+            SEEN.with_borrow_mut(|s| s.push(what));
+            log(&format!("once: {what}"));
+        }
+    }
+
     pub fn main() {
         let args: Vec<String> = std::env::args().skip(1).collect();
         // With more rights than ours: nothing else happens there.

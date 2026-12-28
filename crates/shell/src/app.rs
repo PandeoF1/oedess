@@ -415,6 +415,30 @@ fn class_of(h: HWND) -> String {
     String::from_utf16_lossy(&b[..n])
 }
 
+/// Says so, once, if something keeps the loop from ever resting: nothing on the screen would tell.
+struct Restless {
+    since: Instant,
+    times: u32,
+    told: bool,
+}
+
+impl Restless {
+    fn new() -> Self {
+        Self { since: Instant::now(), times: 0, told: false }
+    }
+
+    fn again(&mut self, what: impl FnOnce() -> String) {
+        self.times += 1;
+        if self.times == 1 << 14 {
+            if !self.told && self.since.elapsed() < Duration::from_secs(2) {
+                self.told = true;
+                crate::log(&format!("no rest: {}", what()));
+            }
+            (self.since, self.times) = (Instant::now(), 0);
+        }
+    }
+}
+
 impl App {
     pub fn new() -> Result<Self> {
         let ctl = controller()?;
@@ -662,9 +686,11 @@ impl App {
     // ---------------------------------------------------------------------------------------------------------- main loop
 
     pub fn run(mut self) -> Result<()> {
+        let (mut heard, mut rounds) = (Restless::new(), Restless::new());
         loop {
             let mut m = MSG::default();
             while unsafe { PeekMessageW(&mut m, None, 0, 0, PM_REMOVE) }.as_bool() {
+                heard.again(|| format!("message {:#x} for a window of class {:?}", m.message, class_of(m.hwnd)));
                 unsafe {
                     let _ = TranslateMessage(&m);
                     DispatchMessageW(&m);
@@ -678,7 +704,11 @@ impl App {
                 self.save_recents();
                 break;
             }
-            if self.frame()? {
+            let more = self.frame()?;
+            rounds.again(|| {
+                format!("more to draw: {more}, due: {:?}", self.next().map(|(i, t)| (i, t.checked_duration_since(Instant::now()))))
+            });
+            if more {
                 next_frame();
                 continue;
             }
@@ -689,12 +719,11 @@ impl App {
         Ok(())
     }
 
-    /// Blocks until a message, a file change or the next deadline. This is where the program spends its life.
-    fn sleep(&mut self) {
-        let now = Instant::now();
+    /// The next deadline, and which one of them it is.
+    fn next(&self) -> Option<(usize, Instant)> {
         let sampling = self.samples().then_some(self.sample_at);
         let beat = self.beats().then_some(self.beat_at);
-        let next = [
+        [
             Some(self.clock_at),
             self.snow_next(),
             sampling,
@@ -730,9 +759,14 @@ impl App {
         ]
         .into_iter()
         .chain(self.screens.iter().flat_map(|s| [s.hide_at, s.call_at, s.live_idle]))
-        .flatten()
-        .min();
-        let ms = next.map_or(INFINITE, |t| (t.saturating_duration_since(now).as_millis() as u32).saturating_add(1));
+        .enumerate()
+        .filter_map(|(i, t)| Some((i, t?)))
+        .min_by_key(|t| t.1)
+    }
+
+    /// Blocks until a message, a file change or the next deadline. This is where the program spends its life.
+    fn sleep(&mut self) {
+        let ms = self.next().map_or(INFINITE, |(_, t)| (t.saturating_duration_since(Instant::now()).as_millis() as u32).saturating_add(1));
         let handles: Vec<HANDLE> =
             std::iter::once(self.folder).chain(self.desktops.iter().copied()).filter(|h| *h != INVALID_HANDLE_VALUE).collect();
         let some = (!handles.is_empty()).then_some(&handles[..]);

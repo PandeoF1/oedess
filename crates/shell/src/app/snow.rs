@@ -178,6 +178,24 @@ impl App {
     /// Lets time go by out there, and draws it. Returns whether there is more to come.
     pub(super) fn let_it_snow(&mut self) -> Result<bool> {
         let now = Instant::now();
+        thread_local!(static STAGE: std::cell::Cell<u32> = const { std::cell::Cell::new(0) });
+        let stage = |n: u32, s: &str| {
+            if STAGE.get() < n && self.snow.is_some() {
+                STAGE.set(n);
+                crate::log(&format!("snow {n}: {s}"));
+            }
+        };
+        if self.snow.is_some() {
+            stage(1, "asked");
+            if self.p.gfx.can_snow(false) {
+                stage(2, "can");
+            }
+            let s = &self.screens[0];
+            let q = unsafe { SHQueryUserNotificationState() };
+            if STAGE.get() == 2 {
+                stage(3, &format!("saver {} full {} dark {} state {q:?} sheet {}", self.saver, s.fullscreen, s.dark, s.sheet.is_some()));
+            }
+        }
         let Some(mut snow) = self.snow.take() else { return Ok(false) };
         if snow.world.gone() {
             self.screens.iter_mut().for_each(|s| s.sheet = None);
@@ -224,11 +242,15 @@ impl App {
         }
         let dt = gone.as_secs_f32().min(0.05);
         let shelves = self.shelves(&snow.world);
+        crate::log_once("shelves");
         snow.world.place(&shelves, dt);
+        crate::log_once("placed");
         snow.world.step(dt);
+        crate::log_once("stepped");
         let reach = if snow.world.holding() { None } else { Some(snow.world.reach()) };
         let high = snow::Heights::of(&snow.world);
         high.send(&self.p.gfx)?;
+        crate::log_once("sent");
         let (world, theme, lang) = (&snow.world, &self.theme, self.lang);
         for s in &mut self.screens {
             let (r, Some(sheet)) = (s.at.rect, &mut s.sheet) else { continue };
@@ -238,6 +260,7 @@ impl App {
             let (at, size) = ((r.left as f32, r.top as f32), ((r.right - r.left) as f32, (r.bottom - r.top) as f32));
             let env = SurfaceEnv { backdrop: None, theme, lang, dt, still: true };
             sheet.veil.paint(&mut self.p, r, env, |ui| snow::draw(&mut ui.d, world, &high, at, size))?;
+            crate::log_once("painted");
             if let (Some(net), Some(reach)) = (&mut sheet.net, &reach) {
                 let mine = reach
                     .iter()
