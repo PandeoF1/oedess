@@ -91,7 +91,7 @@ Measured on 28 December 2026 by `tools/smoke.ps1`, on GitHub's virtual machines 
 | | Processor (one core) | Private memory |
 | --- | --- | --- |
 | At rest, after starting | 0.15 to 0.22 % | 20 to 24 MB |
-| At rest, after use | 0.15 to 0.27 % | 21 to 24 MB |
+| At rest, after opening everything | 0.15 to 0.27 % | 19 to 24 MB |
 | Guard of the taskbar | waiting | 1.7 to 1.8 MB |
 
 These machines have no graphics card. On a real PC, the graphics driver adds memory of its own to the process. The terminal and the files run in a second process, which exists only while one of their windows is open.
