@@ -61,5 +61,7 @@ END
     );
     let path = std::path::Path::new(&var("OUT_DIR")).join("oedess.rc");
     std::fs::write(&path, rc).expect("writing the resources");
-    embed_resource::compile(&path, embed_resource::NONE).manifest_required().expect("compiling the resources");
+    let made = embed_resource::compile(&path, embed_resource::NONE);
+    // Elsewhere the code is only read, and there may be nothing to compile them with.
+    if cfg!(windows) { made.manifest_required() } else { made.manifest_optional() }.expect("compiling the resources");
 }
