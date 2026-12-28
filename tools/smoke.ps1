@@ -185,6 +185,13 @@ function Measure-Idle($label, $seconds) {
     }
     return $cpu
 }
+# What a gesture costs, from its first moment to the last frame it leads to. Without a graphics card, drawing is counted too.
+function Measure-Work($label, $what) {
+    $c0 = [Win]::Cycles($script:p.Handle)
+    & $what
+    Start-Sleep -Milliseconds 700
+    Write-Host ("work: {0}: {1:N0} ms of one core" -f $label, (([Win]::Cycles($script:p.Handle) - $c0) / ($mhz * 1e3)))
+}
 function Weigh($after) {
     # What is left once a panel has closed and the memory it used was given back.
     if ($script:wanted -notcontains 'all' -and $script:wanted -notcontains 'figures') { Start-Sleep -Milliseconds 400; return }
@@ -645,6 +652,16 @@ if (Want 'settings') {
 if (Want 'figures') {
     $cpu = Measure-Idle 'after use' 20
     Check 'still idle after use' ($cpu -lt 0.5)
+
+    Edit-Config '(?m)^(\[glass\][^\r\n]*)' "`$1`ntint = 0.30"
+    Measure-Work 'a slider of the glass, 20 steps' {
+        foreach ($i in 31..50) { (Get-Content $config -Raw) -replace '(?m)^tint = 0\.\d+$', "tint = 0.$i" | Set-Content $config -NoNewline; Start-Sleep -Milliseconds 80 }
+    }
+    Edit-Config '(?m)^tint = 0\.\d+\r?\n' ''
+    $notepad.Refresh(); $h = $notepad.MainWindowHandle
+    [void][Win]::ShowWindow($h, 9); [Win]::Aside($h); Start-Sleep 1
+    Measure-Work 'a window that is moved for two seconds' { foreach ($i in 1..100) { [Win]::Put($h, 200 + 3 * $i, 120 + $i); Start-Sleep -Milliseconds 15 } }
+    Measure-Work 'a window that changes its title 27 times' { [void][Win]::Restless($h, [Win]::Ours('Dock'), 4000) }
 }
 Check 'still answering' ([Win]::Answers())
 
@@ -741,6 +758,17 @@ if (Want 'live') {
     Check 'and rests once the dock has left' (Until 5 { -not [Win]::Hidden($dock) })
     $cpu = Measure-Idle 'after live glass' 5
     Check 'it rests for good' ($cpu -lt 1)
+    # Something under the dock changes all the time.
+    $film = "Add-Type -AssemblyName System.Windows.Forms; `$f = New-Object Windows.Forms.Form -Property @{ Text = 'Busy'; FormBorderStyle = 'None'; StartPosition = 'Manual'; Left = 760; Top = 990; Width = 400; Height = 60 }; `$t = New-Object Windows.Forms.Timer -Property @{ Interval = 30 }; `$n = 0; `$t.add_Tick({ `$script:n += 9; `$f.BackColor = [Drawing.Color]::FromArgb(`$script:n % 256, 90, 160) }); `$t.Start(); [void]`$f.ShowDialog()"
+    $busy = Start-Process powershell.exe -PassThru -WindowStyle Minimized -ArgumentList '-NoProfile', '-EncodedCommand', ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($film)))
+    [void](Until 20 { [Win]::Named('Busy') -ne [IntPtr]::Zero }); Start-Sleep 1
+    [void][Win]::ShowWindow([Win]::Named('Busy'), 9)
+    [void][Win]::SetCursorPos(960, 1079); Start-Sleep -Milliseconds 300
+    [void][Win]::SetCursorPos(962, 1079); Start-Sleep 2
+    Measure-Work "a film behind the dock for four seconds, live: $([Win]::Hidden($dock))" { Start-Sleep 4 }
+    Shot '26-film-behind-the-dock'
+    $busy | Stop-Process -Force -ErrorAction SilentlyContinue
+    [void][Win]::SetCursorPos(960, 500); [void](Until 5 { -not [Win]::Hidden($dock) }); Start-Sleep 1
     Get-Process SnippingTool, ScreenClippingHost -ErrorAction SilentlyContinue | Stop-Process -Force
     [void][Win]::ShowWindow($notepad.MainWindowHandle, 9)
     # Our own windows look at those behind them one by one. When another one comes into view, they must not show the bare wallpaper
