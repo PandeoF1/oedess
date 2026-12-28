@@ -212,7 +212,12 @@ pub fn by_hand() -> Result<String, String> {
 pub fn renew(args: &[String]) {
     let [kind, file, exe, pid] = args else { return };
     let (file, exe) = (Path::new(file), Path::new(exe));
-    let done = if kind == "installed" { install(file) } else { swap(file, exe, pid.parse().unwrap_or(0)) };
+    let done = if kind == "installed" {
+        install(file)
+    } else {
+        leave(pid.parse().unwrap_or(0));
+        swap(file, exe)
+    };
     if let Err(e) = done {
         crate::log(&format!("putting {} in place: {e}", file.display()));
     }
@@ -243,11 +248,16 @@ fn install(setup: &Path) -> std::io::Result<()> {
     if s.success() { Ok(()) } else { Err(std::io::Error::other(format!("the installer says {s}"))) }
 }
 
-fn swap(new: &Path, exe: &Path, pid: u32) -> std::io::Result<()> {
+/// Asks the oedess that runs to quit, and waits until it has. Not a part of `swap`: the tests try that one on real files, and would close
+/// the oedess of whoever runs them.
+fn leave(pid: u32) {
     if let Ok(h) = unsafe { FindWindowW(w!("oedess.controller"), None) } {
         let _ = unsafe { PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)) };
     }
     super::taskbar::wait_for(pid);
+}
+
+fn swap(new: &Path, exe: &Path) -> std::io::Result<()> {
     // Its terminals go on in the old one, which can be renamed but not written over. See `sweep`.
     let old = (1..50).map(|i| exe.with_file_name(format!("oedess-old{i}.exe"))).find(|p| !p.exists());
     let old = old.ok_or(std::io::ErrorKind::AlreadyExists)?;
@@ -292,11 +302,11 @@ mod tests {
         let (new, exe) = (dir.join("new.exe"), dir.join("oedess.exe"));
         std::fs::write(&new, "new").unwrap();
         std::fs::write(&exe, "old").unwrap();
-        swap(&new, &exe, 0).unwrap();
+        swap(&new, &exe).unwrap();
         assert_eq!(std::fs::read_to_string(&exe).unwrap(), "new");
         assert_eq!(std::fs::read_to_string(dir.join("oedess-old1.exe")).unwrap(), "old");
         // Without a new one, the old one is put back.
-        assert!(swap(&dir.join("nowhere.exe"), &exe, 0).is_err());
+        assert!(swap(&dir.join("nowhere.exe"), &exe).is_err());
         assert_eq!(std::fs::read_to_string(&exe).unwrap(), "new");
         std::fs::remove_dir_all(dir).unwrap();
     }
