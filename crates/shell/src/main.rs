@@ -28,6 +28,8 @@ mod suite;
 #[cfg(windows)]
 mod sys;
 #[cfg(windows)]
+mod trace;
+#[cfg(windows)]
 mod ui;
 #[cfg(windows)]
 mod views;
@@ -51,6 +53,8 @@ mod imp {
     use crate::{app, preview, suite, sys};
 
     pub const OPEN_SETTINGS: u32 = WM_APP + 20;
+    /// See `trace`. `wparam`: whether to write it down, or only to start over.
+    pub const REPORT: u32 = WM_APP + 24;
 
     const HELP: &str = "oedess - a liquid glass dock and menu bar for Windows 11
 
@@ -76,14 +80,6 @@ mod imp {
         let _ = file.parent().map(std::fs::create_dir_all);
         if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(file) {
             let _ = writeln!(f, "{message}");
-        }
-    }
-
-    pub fn log_once(what: &'static str) {
-        thread_local!(static SEEN: std::cell::RefCell<Vec<&'static str>> = const { std::cell::RefCell::new(Vec::new()) });
-        if SEEN.with_borrow(|s| !s.contains(&what)) {
-            SEEN.with_borrow_mut(|s| s.push(what));
-            log(&format!("once: {what}"));
         }
     }
 

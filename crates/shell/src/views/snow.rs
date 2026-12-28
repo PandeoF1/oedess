@@ -25,13 +25,19 @@ impl Heights {
         for l in &w.ledges {
             let n = l.columns();
             rows.push(all.len() / wide.max(1));
+            let tall: Vec<f32> = (0..n).map(|c| (0..l.rows).map(|r| l.cells[r * n + c]).fold(0.0, f32::max)).collect();
+            // On a window a heap goes down to the edge: seen from the front, there would be a slit below it.
+            let least = if l.ground { 0.0 } else { 0.35 };
             for r in 0..l.rows {
-                all.extend(l.cells[r * n..(r + 1) * n].iter().map(|h| write(*h)));
+                all.extend(l.cells[r * n..(r + 1) * n].iter().zip(&tall).map(|(h, t)| write(h.max(least * t))));
                 all.resize(all.len().next_multiple_of(wide), 0);
             }
             // How far back it goes, below a row of nothing.
             all.resize(all.len() + wide, 0);
             all.extend((0..n).map(|c| write(l.reach(c))));
+            all.resize(all.len().next_multiple_of(wide), 0);
+            // And how high it is at most.
+            all.extend(tall.iter().map(|t| write(*t)));
             all.resize(all.len().next_multiple_of(wide), 0);
         }
         Self { wide, all, rows }

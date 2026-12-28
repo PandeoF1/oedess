@@ -70,6 +70,7 @@ use crate::sys::{
     about, agenda, caption, clipboard, commands, config_dir, firefox, heat, helper, look, menus, net, outlook, pads, phone, pictures,
     prism, stats, suite, taskbar, thermometer, wallpaper,
 };
+use crate::trace;
 use crate::ui::{Id, Input, Node, Role, Ui};
 use crate::views::bar::BarView;
 use crate::views::desk::{Layer, Thing};
@@ -687,6 +688,7 @@ impl App {
 
     pub fn run(mut self) -> Result<()> {
         let (mut heard, mut rounds) = (Restless::new(), Restless::new());
+        trace::start();
         loop {
             let mut m = MSG::default();
             // Not all of them, should they never end: the rest of us has to go on. What is left does not let it sleep.
@@ -701,9 +703,17 @@ impl App {
                 }
             }
             while let Some(e) = next_event() {
+                let _t = trace::span(|| match e {
+                    Event::Message(WM_WINEVENT, what, _) => format!("window event {what:#x}"),
+                    Event::Message(m, ..) => format!("message {m:#x}"),
+                    _ => "input".into(),
+                });
                 self.event(e)?;
             }
-            self.timers()?;
+            {
+                let _t = trace::span(|| "timers".into());
+                self.timers()?;
+            }
             if self.quit {
                 self.save_recents();
                 break;
@@ -1560,6 +1570,7 @@ impl App {
     }
 
     fn apply(&mut self, c: Config) {
+        let _t = trace::span(|| "settings".into());
         let old = std::mem::replace(&mut self.cfg, c);
         if old.font != self.cfg.font {
             self.new_atlas();
@@ -1992,6 +2003,7 @@ impl App {
 
     /// Reads the list of windows again and derives the dock and the menu bar from it.
     fn refresh(&mut self) {
+        let _t = trace::span(|| "refresh".into());
         self.wins = self.windows.list();
         if self.tray.as_ref().is_some_and(Tray::reap) {
             self.read_tray();
@@ -2153,6 +2165,7 @@ impl App {
 
     /// Leaves each monitor to the application that fills it, and brings the widgets up when the desktop is being shown.
     fn make_way(&mut self, front: HWND, ours: bool) {
+        let _t = trace::span(|| "make way".into());
         // Working on our own icons is no reason to take them away.
         let still = ours && self.screens.iter().any(|s| s.widgets_raised) && (self.is_desk(front.0 as isize) || self.popup.is_some());
         let desktop = !ours && is_desktop(front) || still;
@@ -2313,6 +2326,7 @@ impl App {
 
     /// Decides, for each surface, whether the glass shows the refracted wallpaper or lets the system blur a window.
     fn covered(&mut self) {
+        let _t = trace::span(|| "covered".into());
         // Windows stops blurring to save the battery, and never does without a graphics card. Glass that keeps showing the
         // blurred wallpaper beats a grey hole.
         let blur = !self.saver && !self.p.gfx.software;

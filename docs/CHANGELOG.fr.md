@@ -4,6 +4,23 @@ Ce qui change pour ceux qui utilisent oedess, version par version. [In English](
 
 Les dates sont celles du travail. Ce qui peut être téléchargé se trouve sur la [page des versions](https://github.com/PandeoF1/oedess/releases).
 
+## 0.5.0 - 2026-12-28
+
+Il demande avant de partir, se met à jour tout seul, et fait la même chose pour moins cher.
+
+### Nouveau
+
+- **Éteindre se demande sur tout l'écran**, comme redémarrer et se déconnecter, avec les applications encore ouvertes. `Entrée` confirme, `Échap` ou un clic ailleurs ramène au travail. Dans les réglages, Général : un compte à rebours, le second clic dans le menu comme avant, ou aucune question.
+- **Le lanceur agit** : taper `éteindre`, `sombre`, `verrouiller` ou `capture`. Il fait les calculs, `12,5 * 8 + 20 %`, et `Entrée` copie le résultat.
+- Le lanceur a, à son pied, les réglages, la veille, le redémarrage et l'arrêt.
+- **Mises à jour** : une fois par jour, oedess demande à GitHub s'il y a une nouvelle version, la télécharge, la vérifie, et la met en place quand personne n'utilise le PC. Les terminaux et les dossiers restent ouverts. Dans les réglages, il peut seulement prévenir, ou ne jamais demander.
+- Il y a l'hiver, quelque part dans les réglages.
+
+### Mieux
+
+- Un curseur des réglages, une fenêtre qui bouge derrière le verre, ou une autre qui change sans cesse de titre : @WORK@
+- Le verre en direct ne refait le flou que de ce qui a changé derrière lui.
+
 ## 0.4.0 - 2026-12-28
 
 Les notifications en verre.

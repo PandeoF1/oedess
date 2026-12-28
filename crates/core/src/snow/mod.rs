@@ -16,6 +16,8 @@ pub use air::{Flake, Puff};
 pub use bank::{Ledge, RISE, TILT};
 
 const STEP: f32 = 1.0 / 120.0;
+/// Seconds that may go by at once. Whatever takes longer than that to draw makes it snow more slowly.
+pub const SLOWEST: f32 = 0.1;
 const GRAVITY: f32 = 2400.0;
 /// How much more of it there is in a ball than it has taken: nobody has the patience of a real one.
 const GROWTH: f32 = 1.5;
@@ -479,7 +481,7 @@ impl World {
     /// Lets `dt` seconds go by.
     pub fn step(&mut self, dt: f32) {
         // After a pause it goes on from where it was.
-        let dt = dt.clamp(0.0, 0.05);
+        let dt = dt.clamp(0.0, SLOWEST);
         let n = ((self.left + dt) / STEP) as u32;
         self.left += dt - n as f32 * STEP;
         let (to, from) = (self.hand.to, (self.hand.x, self.hand.y));

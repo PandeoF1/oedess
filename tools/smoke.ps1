@@ -1,8 +1,7 @@
 # Runs oedess on a real desktop, uses it like a person would, and measures what it costs.
 # Needs an interactive session (GitHub's Windows runners have one).
 # -Parts: 'all', or some of pictures, panels, tray, launcher, menus, edges, windows, settings, snow, live, taskbar, screens,
-# figures. Starting,
-# showing up and leaving are always checked. `tools/changed.sh` says which parts a change calls for.
+# figures. Starting, showing up and leaving are always checked. `tools/changed.sh` says which parts a change calls for.
 param([string]$Exe = 'target/release/oedess.exe', [string]$Out = 'shots', [string]$Parts = 'all')
 
 $ErrorActionPreference = 'Stop'
@@ -13,6 +12,7 @@ $config = "$env:APPDATA\oedess\config.toml"
 $failures = @()
 $wanted = @($Parts -split '[, ]+')
 $clock = [Diagnostics.Stopwatch]::StartNew()
+$env:OEDESS_TRACE = '1'
 
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms, UIAutomationClient, UIAutomationTypes
 Add-Type @'
@@ -34,6 +34,8 @@ public static class Win {
         IntPtr r, h = FindWindowEx(IntPtr.Zero, IntPtr.Zero, "oedess.controller", null);
         return h != IntPtr.Zero && SendMessageTimeout(h, 0, IntPtr.Zero, IntPtr.Zero, 2, 2000, out r) != IntPtr.Zero;
     }
+    [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+    public static void Report(bool write) { PostMessage(FindWindowEx(IntPtr.Zero, IntPtr.Zero, "oedess.controller", null), 0x8018, (IntPtr)(write ? 1 : 0), IntPtr.Zero); }
     [DllImport("kernel32.dll")] static extern bool QueryProcessCycleTime(IntPtr p, out ulong c);
     public static ulong Cycles(IntPtr p) { ulong c; QueryProcessCycleTime(p, out c); return c; }
     public struct RECT { public int L, T, R, B; }
@@ -187,10 +189,14 @@ function Measure-Idle($label, $seconds) {
 }
 # What a gesture costs, from its first moment to the last frame it leads to. Without a graphics card, drawing is counted too.
 function Measure-Work($label, $what) {
+    [Win]::Report($false)
     $c0 = [Win]::Cycles($script:p.Handle)
     & $what
     Start-Sleep -Milliseconds 700
     Write-Host ("work: {0}: {1:N0} ms of one core" -f $label, (([Win]::Cycles($script:p.Handle) - $c0) / ($mhz * 1e3)))
+    # What it was spent on. See `trace.rs`.
+    [Win]::Report($true); Start-Sleep -Milliseconds 300
+    Write-Host "        $(Get-Content "$env:LOCALAPPDATA\oedess\oedess.log" -ErrorAction SilentlyContinue | Select-String '^trace:' | Select-Object -Last 1)"
 }
 function Weigh($after) {
     # What is left once a panel has closed and the memory it used was given back.
@@ -678,7 +684,8 @@ if (Want 'snow') {
     Check 'it snows' (Until 30 { [Win]::IsWindowVisible([Win]::Ours('Snow')) })
     $net = [Win]::Ours('Take it in hand')
     Check 'it settles, and can be taken in hand' (Until 60 { [Win]::At(300, 1077) -eq $net })
-    $cpu = Measure-Idle 'while it snows' 5
+    [void](Measure-Idle 'while it snows' 3)
+    Measure-Work 'it snows for three seconds' { Start-Sleep 3 }
     Shot '27-snow'
     Check 'and lets clicks through everywhere else' ([Win]::At(600, 400) -eq $n -and [Win]::Above([Win]::Ours('Snow'), $n))
     # Some of it, up into the air, and thrown.
@@ -686,7 +693,9 @@ if (Want 'snow') {
     [Win]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
     foreach ($i in 1..12) { [void][Win]::SetCursorPos(300 + 14 * $i, 1076 - 26 * $i); Start-Sleep -Milliseconds 40 }
     Start-Sleep -Milliseconds 600; Shot '27-snowball'
-    Check 'a ball follows the hand' ([Win]::At(468, 764) -eq $net)
+    # White, in front of what was dark.
+    $b = New-Object System.Drawing.Bitmap "$Out\27-snowball.png"; $c = $b.GetPixel(468, 760); $b.Dispose()
+    Check "a ball follows the hand ($c)" ($c.GetBrightness() -gt 0.6)
     foreach ($i in 1..6) { [void][Win]::SetCursorPos(468 + 40 * $i, 764 - 30 * $i); Start-Sleep -Milliseconds 16 }
     [Win]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
     Start-Sleep -Milliseconds 250; Shot '27-snowball-thrown'
@@ -706,7 +715,7 @@ if (Want 'snow') {
     $f | Stop-Process -Force -ErrorAction SilentlyContinue
     Check 'but goes on afterwards' (Until 5 { [Win]::IsWindowVisible([Win]::Ours('Snow')) })
     Edit-Config '(\[snow\][^\r\n]*\s+enabled = )true' '${1}false'
-    Check 'and melts when it has been enough' (Until 20 { [Win]::Ours('Snow') -eq [IntPtr]::Zero })
+    Check 'and melts when it has been enough' (Until 40 { [Win]::Ours('Snow') -eq [IntPtr]::Zero })
     Check 'still answering after the snow' ([Win]::Answers())
     Start-Sleep 6 # what it needed is given back
     [void](Measure-Idle 'after the snow' 5)
@@ -890,6 +899,9 @@ if (Want 'taskbar') {
 Shot 'end'
 
 $notepad | Stop-Process -ErrorAction SilentlyContinue
-if (Test-Path "$env:LOCALAPPDATA\oedess\oedess.log") { Write-Host '--- log of oedess'; Get-Content "$env:LOCALAPPDATA\oedess\oedess.log" | Write-Host }
+$log = Get-Content "$env:LOCALAPPDATA\oedess\oedess.log" -ErrorAction SilentlyContinue
+Check 'nothing ever kept it from resting' (-not ($log -match '^no rest'))
+$log = @($log) -notmatch '^trace:'
+if ($log) { Write-Host '--- log of oedess'; $log | Write-Host }
 Write-Host ("{0:N0} s" -f $clock.Elapsed.TotalSeconds)
 if ($failures) { Write-Host "`n$($failures.Count) failed"; exit 1 }

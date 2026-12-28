@@ -894,6 +894,7 @@ impl Surface {
         if self.bare {
             return Ok(());
         }
+        let _t = crate::trace::span(|| format!("paint {}x{}", self.px.0, self.px.1));
         let fading = if env.still {
             self.picture.jump(self.picture.target);
             false

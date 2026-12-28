@@ -131,6 +131,9 @@ float heights(Bank b, float x, float row)
 // How far back it goes at x.
 float reach(Bank b, float x) { return max(heights(b, x, b.tile.w + 1.5), 0.01); }
 
+// How high it is at most at x, whatever the row.
+float tallest(Bank b, float x) { return heights(b, x, b.tile.w + 2.5); }
+
 // Its lip: how far it leans out over the edge, and how low it hangs.
 float2 lip(Bank b, float x, float high)
 {
@@ -180,7 +183,7 @@ Found look(Bank b, float2 px)
     float first = heights(b, x, b.tile.w - 0.5);
     float2 out_ = lip(b, x, first * ends(b, x));
     // On the ground, from where the line of sight is above all snow.
-    float front = b.ground ? max(0.5 * back, (max(first, heights(b, x, b.tile.w * 0.5)) * 1.35 + 4 * b.unit - v / VIEW.y) / rise) : out_.x;
+    float front = b.ground ? max(0.5 * back, (tallest(b, x) + 4 * b.unit - v / VIEW.y) / rise) : out_.x;
     float last = b.ground ? -0.5 * back : -back;
     float z0 = front, was = 1, over = 1000, best = 0, hit = 0;
     bool found = false;
@@ -192,7 +195,7 @@ Found look(Bank b, float2 px)
         // Below the edge there is only the window, and below the lip nothing at all.
         if (!b.ground && y < (z <= 0 ? -0.5 : -out_.y))
         {
-            over = min(over, (z <= 0 ? -0.5 : -out_.y) - y);
+            over = min(over, (z <= 0 ? 0 : -out_.y) - y);
             break;
         }
         float d = y - skin(b, x, z, back);
@@ -293,7 +296,7 @@ float4 bank(Varying i)
         under = float4(0.02, 0.04, 0.09, 1) * 0.50 * exp(-max(below, 0) / soft) * saturate(high / (5 * b.unit));
     }
     float cover = f.near > -5000 ? 1 : saturate(1 - f.miss / 1.1);
-    float thick = max(edge, heights(b, px.x, b.tile.w * 0.5) * ends(b, px.x));
+    float thick = tallest(b, px.x) * ends(b, px.x);
     cover *= smoothstep(0.35, 2.2, thick / b.unit) * (b.ground ? 1 : saturate(end / (1.5 * b.unit)));
     if (cover <= 0)
         return under;
@@ -323,7 +326,8 @@ float4 bank(Varying i)
     if (hangs)
     {
         // Nothing stands before the lip. Its lower side turns away from the light, and gets what the window sends back.
-        float low = saturate(-at.y / max(lip(b, at.x, edge).y, 0.01));
+        // A thin one has no lower side to speak of.
+        float low = saturate(-at.y / max(lip(b, at.x, edge).y, 3 * b.unit));
         sun = 1 - 0.85 * low;
         open = 0.92 - 0.50 * low;
     }
@@ -331,6 +335,12 @@ float4 bank(Varying i)
     {
         sun = sunlight(b, at + n * 1.2 * b.unit);
         open = openness(b, at, back);
+        // There is not enough of it on a window for the dark to gather.
+        if (!b.ground)
+        {
+            sun = max(sun, 0.55);
+            open = max(open, 0.70);
+        }
     }
     open *= saturate(0.86 + 0.16 * c0);
     // The lip is thin, and the sun behind it.

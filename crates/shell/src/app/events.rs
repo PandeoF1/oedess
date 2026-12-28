@@ -847,6 +847,7 @@ impl App {
                 if let Some(b) = &s.live_picture {
                     // A film behind the dock is no reason to blur what is behind a menu.
                     for a in s.live_areas.iter().filter(|a| touched(a)) {
+                        let _t = trace::span(|| "blur".into());
                         b.blur(&self.p.gfx, self.theme.frost, s.share(a))?;
                     }
                 }
@@ -1036,6 +1037,7 @@ impl App {
                 }
             }
             // A second copy was started: that is how one reaches the settings when the menu bar is off.
+            crate::REPORT => crate::trace::report(wp != 0),
             crate::OPEN_SETTINGS => {
                 self.at = self.here();
                 self.open_settings()?
