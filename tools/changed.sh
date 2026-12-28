@@ -23,7 +23,7 @@ edited() {
 while read -r f; do
     [ -n "$f" ] || continue
     case $f in
-        *.md | docs/* | *.example.toml | .github/* | .git* | .dockerignore | tools/changed.sh | tools/logo.mjs | tools/site.mjs | tools/pictures.ps1 | rustfmt.toml) ;;
+        *.md | docs/* | *.example.toml | .github/* | .git* | .dockerignore | tools/changed.sh | tools/plan.sh | tools/logo.mjs | tools/site.mjs | tools/pictures.ps1 | rustfmt.toml) ;;
         tools/smoke.ps1) want $(edited) ;;
         tools/icons.ps1) want icons ;;
         tools/installer.ps1 | installer/* | assets/* | crates/shell/build.rs) want installer ;;
@@ -32,11 +32,15 @@ while read -r f; do
         crates/core/src/config.rs) want settings ;;
         crates/core/src/style.rs) want pictures settings ;;
         crates/core/src/tray.rs) want tray ;;
+        crates/core/src/sum.rs) want launcher ;;
+        crates/core/src/update.rs) ;;
         crates/core/src/icon.rs) want pictures icons ;;
 
         */views/bar.rs) want pictures panels tray ;;
         */views/launcher.rs) want pictures launcher ;;
         */views/menu.rs) want pictures menus ;;
+        */views/power.rs) want pictures launcher ;;
+        */views/snow.rs | */gfx/snow*.hlsl) want pictures snow ;;
         */views/dock.rs) want pictures windows edges screens ;;
         */views/settings.rs) want pictures settings ;;
         */views/widgets.rs) want pictures edges ;;
@@ -50,6 +54,9 @@ while read -r f; do
         */sys/winkey.rs) want windows live ;;
         */src/live.rs) want live ;;
         */sys/taskbar.rs) want taskbar edges ;;
+        */sys/update.rs | */app/update.rs) want installer ;;
+        */app/power.rs) want launcher ;;
+        */app/snow.rs | crates/core/src/snow/*) want snow ;;
         */sys/about.rs | */sys/audio.rs | */sys/net.rs | */sys/stats.rs) want panels ;;
 
         */app/popups.rs | */app/actions.rs) want panels menus launcher tray ;;

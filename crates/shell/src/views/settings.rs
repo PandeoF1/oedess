@@ -2,8 +2,8 @@ use std::collections::HashMap;
 
 use oedess_core::color::Color;
 use oedess_core::config::{
-    Appearance, City, Config, DeskIcons, Edge, GlassMode, IconLook, Island, Knob, Mirror, Module, Motion, Place, Screens, Spot, Style,
-    Visibility, Wide, Widget,
+    Appearance, City, Config, Confirm, DeskIcons, Edge, GlassMode, IconLook, Island, Knob, Mirror, Module, Motion, Place, Screens, Spot,
+    Style, Upgrade, Visibility, Wide, Widget,
 };
 use oedess_core::field::Field;
 use oedess_core::firefox::State;
@@ -16,7 +16,7 @@ use oedess_core::text::S;
 use super::{MARGIN, Reveal};
 use crate::gfx::draw::Align;
 use crate::gfx::glyphs::Glyph;
-use crate::model::{Action, Model, Recipe, Setting, SystemOp, Tab, TrayIcon};
+use crate::model::{Action, Model, Recipe, Setting, SystemOp, Tab, TrayIcon, Update};
 use crate::ui::{BODY, BODY_MEDIUM, CAPTION, CAPTION_BOLD, Id, Node, Range, Role, TITLE, Ui, id};
 
 pub const WIDTH: f32 = 720.0;
@@ -48,15 +48,18 @@ pub fn size() -> (f32, f32) {
     (WIDTH + 2.0 * MARGIN, HEIGHT + 2.0 * MARGIN)
 }
 
-const TABS: [(Tab, Glyph, S); 9] = [
+const TABS: [(Tab, Glyph, S); 12] = [
     (Tab::Appearance, Glyph::Palette, S::Appearance),
     (Tab::Glass, Glyph::Drop, S::Glass),
     (Tab::Dock, Glyph::DockShape, S::Dock),
     (Tab::Bar, Glyph::BarShape, S::MenuBar),
     (Tab::Music, Glyph::Play, S::Music),
     (Tab::Notices, Glyph::Bell, S::Notices),
+    (Tab::Launcher, Glyph::Search, S::TabLauncher),
     (Tab::Widgets, Glyph::Grid, S::WidgetsLabel),
     (Tab::Plugins, Glyph::Plug, S::Plugins),
+    (Tab::Snow, Glyph::Snowman, S::TabSnow),
+    (Tab::Updates, Glyph::Download, S::TabUpdates),
     (Tab::General, Glyph::Gear, S::General),
 ];
 
@@ -133,6 +136,9 @@ impl SettingsView {
             Tab::Bar => bar(ui, &mut p, c, m),
             Tab::Widgets => widgets(ui, &mut p, c, self.edit.as_ref()),
             Tab::Plugins => plugins(ui, &mut p, c, m, self.edit.as_ref()),
+            Tab::Launcher => launcher(ui, &mut p, c),
+            Tab::Snow => snow(ui, &mut p, c),
+            Tab::Updates => updates(ui, &mut p, c, m),
             Tab::General => general(ui, &mut p, c, m),
         }
     }
@@ -283,10 +289,16 @@ impl Page<'_> {
 
     /// Something to do, at the end of a row.
     fn button(&self, ui: &mut Ui, (g, i): (Rect, usize), label: S, does: S, action: Action) {
+        let w = ui.d.measure(ui.tr(does), BODY_MEDIUM, 300.0).ceil() + 28.0;
+        let (r, _) = self.row(ui, g, i, label, w);
+        self.does(ui, r, does, action);
+    }
+
+    /// The button itself, at the right end of `r`.
+    fn does(&self, ui: &mut Ui, r: Rect, does: S, action: Action) {
         let s = ui.tr(does);
         let w = ui.d.measure(s, BODY_MEDIUM, 300.0).ceil() + 28.0;
-        let (r, _) = self.row(ui, g, i, label, w);
-        let r = r.inset_xy(0.0, 8.0);
+        let r = Rect::new(r.right() - w, r.y, w, r.h).inset_xy(0.0, 8.0);
         let nid = id(("does", s));
         let touch = ui.button(nid, r, s, action);
         ui.d.fill(r, r.h * 0.5, ui.t.track.fade(0.75));
@@ -819,31 +831,119 @@ fn plugins(ui: &mut Ui, p: &mut Page, c: &Config, m: &Model, edit: Option<&(Writ
     p.link(ui, S::OpenAgenda, Action::Open("https://calendar.google.com/calendar/r".into()));
 }
 
+fn updates(ui: &mut Ui, p: &mut Page, c: &Config, m: &Model) {
+    let g = p.group(ui, 3);
+    let (r, _) = p.row(ui, g, 0, S::VersionLabel, 200.0);
+    ui.d.text(env!("CARGO_PKG_VERSION"), BODY_MEDIUM, r, Align::Right, ui.t.text);
+    ui.label(id("version"), r, env!("CARGO_PKG_VERSION").into());
+    let mode = c.updates.mode;
+    let o = [(S::NewAuto, Upgrade::Auto), (S::NewNotify, Upgrade::Notify), (S::NewOff, Upgrade::Off)];
+    let o = o.map(|(s, v)| (s, mode == v, text("updates.mode", v.key()))).to_vec();
+    p.choice(ui, g, 1, S::WhenNew, "updates", 300.0, o);
+    let (s, v) = match &m.update {
+        Update::Unknown => (S::UpNever, ""),
+        Update::Built => (S::UpBuilt, ""),
+        Update::Looking => (S::UpLooking, ""),
+        Update::Latest => (S::UpLatest, ""),
+        Update::Silent => (S::UpSilent, ""),
+        Update::Ready(v) => (S::UpReady, &v[..]),
+        Update::Broken(v) => (S::UpBroken, &v[..]),
+        Update::Missed(v) => (S::UpMissed, &v[..]),
+    };
+    let ready = matches!(m.update, Update::Ready(_) | Update::Missed(_));
+    let said = ui.tr(s).replace("{}", v);
+    let r = Rect::new(g.x + 14.0, g.y + 2.0 * ROW, g.w - 28.0, ROW);
+    let usable = !matches!(m.update, Update::Built | Update::Looking);
+    if usable {
+        let does = if ready { S::InstallNow } else { S::LookNow };
+        p.does(ui, r, does, if ready { Action::InstallUpdate } else { Action::LookForUpdate });
+    }
+    ui.d.text(&said, BODY, Rect { w: r.w - if usable { 130.0 } else { 0.0 }, ..r }, Align::Left, ui.t.text);
+    ui.label(id("update"), r, said);
+    let hint = match mode {
+        Upgrade::Auto => S::UpAutoHint,
+        Upgrade::Notify => S::UpNotifyHint,
+        Upgrade::Off => S::UpOffHint,
+    };
+    p.hint(ui, hint);
+    p.link(ui, S::WhatIsNew, Action::Open(crate::sys::update::PAGE.into()));
+}
+
+fn snow(ui: &mut Ui, p: &mut Page, c: &Config) {
+    let s = &c.snow;
+    let g = p.group(ui, 1);
+    p.switch(ui, g, 0, S::LetItSnow, s.enabled, Action::Set("snow.enabled", Setting::Flag(!s.enabled)));
+    let g = p.group(ui, 4);
+    p.slide(ui, g, 0, S::SnowAmount, Range { value: s.amount, min: 0.1, max: 2.0 }, pct(s.amount), |v| near("snow.amount", v));
+    p.slide(ui, g, 1, S::SnowSize, Range { value: s.size, min: 0.5, max: 2.0 }, pct(s.size), |v| near("snow.size", v));
+    p.slide(ui, g, 2, S::SnowWind, Range { value: s.wind, min: -1.0, max: 1.0 }, pct(s.wind), |v| near("snow.wind", v));
+    p.slide(ui, g, 3, S::SnowDepth, unit(s.depth), pct(s.depth), |v| near("snow.depth", v));
+    let g = p.group(ui, 2);
+    p.switch(ui, g, 0, S::SnowPlay, s.play, Action::Set("snow.play", Setting::Flag(!s.play)));
+    p.choice(ui, g, 1, S::ScreensLabel, "snow-screens", 200.0, screens("snow.screens", s.screens));
+    p.hint(ui, S::SnowHint);
+    if s.enabled {
+        p.link(ui, S::SweepSnow, Action::Sweep);
+    }
+}
+
+/// In steps of a twentieth: nobody can tell less apart.
+fn near(path: &'static str, v: f32) -> Action {
+    Action::Set(path, Setting::Number((v * 20.0).round() / 20.0))
+}
+
+fn launcher(ui: &mut Ui, p: &mut Page, c: &Config) {
+    let l = &c.launcher;
+    let rows = [
+        (S::WindowsKey, l.windows_key, "launcher.windows_key"),
+        (S::RecentApps, l.recent, "launcher.recent"),
+        (S::PowerButtons, l.buttons, "launcher.buttons"),
+        (S::FindActions, l.commands, "launcher.commands"),
+        (S::FindSums, l.sums, "launcher.sums"),
+    ];
+    let g = p.group(ui, rows.len());
+    for (i, (s, on, path)) in rows.into_iter().enumerate() {
+        p.switch(ui, g, i, s, on, Action::Set(path, Setting::Flag(!on)));
+    }
+    // How one leaves, from there or from the menu.
+    let w = &c.power;
+    let asks = w.confirm != Confirm::Never;
+    let g = p.group(ui, if asks { 3 } else { 1 });
+    let o = [(S::AskScreen, Confirm::Screen), (S::AskClick, Confirm::Click), (S::AskNever, Confirm::Never)];
+    let o = o.map(|(s, v)| (s, w.confirm == v, text("power.confirm", v.key()))).to_vec();
+    p.choice(ui, g, 0, S::AskBefore, "confirm", 330.0, o);
+    if asks {
+        let (r, _) = p.row(ui, g, 1, S::GoesBy, 330.0);
+        let never = ui.tr(S::GoesNever);
+        let o = [(0, never), (10, "10 s"), (30, "30 s"), (60, "60 s")];
+        let o = o.map(|(n, s)| (s, w.countdown == n, Action::Set("power.countdown", Setting::Whole(n))));
+        ui.segmented("countdown", r.inset_xy(0.0, 8.0), &o, p.thumbs);
+        p.switch(ui, g, 2, S::AskForSleep, w.sleep, Action::Set("power.sleep", Setting::Flag(!w.sleep)));
+        p.hint(ui, S::AskHint);
+    }
+}
+
 fn general(ui: &mut Ui, p: &mut Page, c: &Config, m: &Model) {
     let switcher = c.apps.switcher;
     // One more row while Alt+Tab is ours.
     let n = usize::from(switcher);
-    let g = p.group(ui, 10 + n);
-    let recent = c.launcher.recent;
-    p.switch(ui, g, 9 + n, S::RecentApps, recent, Action::Set("launcher.recent", Setting::Flag(!recent)));
-    p.switch(ui, g, 8 + n, S::AppMenus, c.bar.app_menus, Action::Set("bar.app_menus", Setting::Flag(!c.bar.app_menus)));
-    p.switch(ui, g, 7 + n, S::MergeTitles, c.bar.merge_titles, Action::Set("bar.merge_titles", Setting::Flag(!c.bar.merge_titles)));
+    let g = p.group(ui, 8 + n);
+    p.switch(ui, g, 7 + n, S::AppMenus, c.bar.app_menus, Action::Set("bar.app_menus", Setting::Flag(!c.bar.app_menus)));
+    p.switch(ui, g, 6 + n, S::MergeTitles, c.bar.merge_titles, Action::Set("bar.merge_titles", Setting::Flag(!c.bar.merge_titles)));
     let folders = c.apps.files;
-    p.switch(ui, g, 6 + n, S::FoldersInOwn, folders, Action::Set("apps.files", Setting::Flag(!folders)));
+    p.switch(ui, g, 5 + n, S::FoldersInOwn, folders, Action::Set("apps.files", Setting::Flag(!folders)));
     let menu = c.apps.title_menu;
-    p.switch(ui, g, 5 + n, S::TitleMenu, menu, Action::Set("apps.title_menu", Setting::Flag(!menu)));
-    p.switch(ui, g, 4, S::OwnSwitcher, switcher, Action::Set("apps.switcher", Setting::Flag(!switcher)));
+    p.switch(ui, g, 4 + n, S::TitleMenu, menu, Action::Set("apps.title_menu", Setting::Flag(!menu)));
+    p.switch(ui, g, 3, S::OwnSwitcher, switcher, Action::Set("apps.switcher", Setting::Flag(!switcher)));
     if switcher {
         let o = [(S::PlacePrimary, Place::Primary), (S::PlacePointer, Place::Pointer)];
         let o = o.map(|(s, v)| (s, c.apps.switcher_screen == v, text("apps.switcher_screen", v.key()))).to_vec();
-        p.choice(ui, g, 5, S::SwitcherScreen, "switcher-screen", 300.0, o);
+        p.choice(ui, g, 4, S::SwitcherScreen, "switcher-screen", 300.0, o);
     }
     let own = c.apps.task_manager;
-    p.switch(ui, g, 3, S::OwnTaskManager, own, Action::Set("apps.task_manager", Setting::Flag(!own)));
+    p.switch(ui, g, 2, S::OwnTaskManager, own, Action::Set("apps.task_manager", Setting::Flag(!own)));
     p.switch(ui, g, 0, S::StartWithWindows, m.autostart, Action::Autostart(!m.autostart));
-    let k = c.launcher.windows_key;
-    p.switch(ui, g, 1, S::WindowsKey, k, Action::Set("launcher.windows_key", Setting::Flag(!k)));
-    let (r, _) = p.row(ui, g, 2, S::Language, 270.0);
+    let (r, _) = p.row(ui, g, 1, S::Language, 270.0);
     let o = [("auto", "Auto"), ("fr", "Français"), ("en", "English")].map(|(k, s)| (s, c.language == k, text("language", k)));
     ui.segmented("language", r.inset_xy(0.0, 8.0), &o, p.thumbs);
     if let Some(e) = &m.config_error {

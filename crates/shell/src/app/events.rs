@@ -47,6 +47,9 @@ impl App {
     }
 
     pub(super) fn event(&mut self, e: Event) -> Result<()> {
+        if self.snow_event(&e)? {
+            return Ok(());
+        }
         match e {
             Event::Move(h, x, y) => self.pointer_moved(h, x, y)?,
             Event::Leave(h) => {
@@ -216,9 +219,11 @@ impl App {
         }
         let Some(s) = self.surface(h) else { return Ok(()) };
         let at = (x as f32 / s.scale, y as f32 / s.scale);
-        let entered = s.input.pointer.replace(at).is_none();
+        let was = s.input.pointer.replace(at);
+        let entered = was.is_none();
+        // Windows also reports a pointer that has not moved, each time that something moves anywhere on the screen.
+        s.dirty |= was != Some(at) || s.input.keyboard;
         s.input.keyboard = false;
-        s.dirty = true;
         let hovered = s.nodes.iter().find(|n| n.rect.contains(at.0, at.1)).and_then(|n| n.action.clone());
         self.pass(h, Some(at));
 
@@ -373,8 +378,10 @@ impl App {
                 }
             }
             None if popup => {
-                // The transparent margin around a menu looks like the desktop: treat it as such.
-                if !Rect::new(0.0, 0.0, size.0, size.1).inset(MARGIN).contains(at.0, at.1) {
+                // The transparent margin around a menu looks like the desktop: treat it as such. Next to the buttons of a whole
+                // screen there is nothing to miss.
+                let whole = self.popup.as_ref().is_some_and(|p| matches!(p.content, Content::Power));
+                if whole || !Rect::new(0.0, 0.0, size.0, size.1).inset(MARGIN).contains(at.0, at.1) {
                     self.close_popup(true);
                 }
             }
@@ -676,7 +683,8 @@ impl App {
     pub(super) fn focus_first(&mut self) {
         if let Some(p) = self.popup.as_mut().filter(|p| !matches!(p.content, Content::Panel(PanelKind::Launcher))) {
             p.surface.input.keyboard = true;
-            p.surface.input.focus = p.surface.nodes.iter().find(|n| n.action.is_some() || n.range.is_some()).map(|n| n.id);
+            let first = p.surface.nodes.iter().find(|n| n.action.is_some() || n.range.is_some()).map(|n| n.id);
+            p.surface.input.focus = if matches!(p.content, Content::Power) { Some(view_power::sure()) } else { first };
             p.surface.dirty = true;
         }
     }
@@ -818,10 +826,19 @@ impl App {
                     self.covered();
                     return Ok(());
                 }
+                let mut new = Vec::new();
                 if let Some(l) = &s.live {
-                    l.handled();
+                    new = l.handled();
                     self.counts.captures += 1;
                 }
+                let at = s.at.rect;
+                let new: Vec<RECT> = new
+                    .iter()
+                    .map(|r| RECT { left: r.left + at.left, top: r.top + at.top, right: r.right + at.left, bottom: r.bottom + at.top })
+                    .collect();
+                // A picture that has just begun has never been blurred.
+                let whole = s.live_waiting.is_some();
+                let touched = |a: &RECT| whole || new.iter().any(|n| overlap(n, a));
                 // Sent before it was told to rest.
                 if s.live_areas.is_empty() || self.shot_until.is_some() {
                     return Ok(());
@@ -830,7 +847,9 @@ impl App {
                     s.live_picture = Some(b);
                 }
                 if let Some(b) = &s.live_picture {
-                    for a in &s.live_areas {
+                    // A film behind the dock is no reason to blur what is behind a menu.
+                    for a in s.live_areas.iter().filter(|a| touched(a)) {
+                        let _t = trace::span(|| "blur".into());
                         b.blur(&self.p.gfx, self.theme.frost, s.share(a))?;
                     }
                 }
@@ -838,12 +857,13 @@ impl App {
                     s.live_seen = s.live_areas.clone();
                     self.covered();
                 }
-                self.surfaces().filter(|s| s.live).for_each(|s| s.dirty = true);
+                self.surfaces().filter(|s| s.live && touched(&s.screen_rect())).for_each(|s| s.dirty = true);
             }
             crate::behind::WM_BEHIND => self.behind_changed(wp, lp != 0),
             WM_SHOT => self.photograph(),
             WM_PLAYER => self.track_came()?,
             WM_WEATHER => self.weather_came(),
+            WM_UPDATE => self.update_came()?,
             WM_AGENDA => {
                 self.agenda_came()?;
                 self.outlook_came()?;
@@ -908,7 +928,13 @@ impl App {
                         self.clear_firefox();
                         self.refresh_at = Some(Instant::now());
                     }
-                    EVENT_OBJECT_LOCATIONCHANGE if lp != self.front => return Ok(()),
+                    EVENT_OBJECT_LOCATIONCHANGE if lp != self.front => {
+                        // A film may fill another monitor without ever being in front.
+                        if self.wins.iter().any(|w| w.hwnd == lp) {
+                            soon(&mut self.refresh_at, 250);
+                        }
+                        return Ok(());
+                    }
                     EVENT_OBJECT_LOCATIONCHANGE => self.glance(),
                     _ => {}
                 }
@@ -1019,6 +1045,7 @@ impl App {
                 }
             }
             // A second copy was started: that is how one reaches the settings when the menu bar is off.
+            crate::REPORT => crate::trace::report(wp != 0),
             crate::OPEN_SETTINGS => {
                 self.at = self.here();
                 self.open_settings()?

@@ -18,7 +18,10 @@ use windows::Win32::Graphics::Direct3D11::{ID3D11RenderTargetView, ID3D11Texture
 use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Graphics::Dxgi::*;
-use windows::Win32::Graphics::Gdi::{ClientToScreen, CombineRgn, CreateRectRgn, DeleteObject, RGN_OR, SetWindowRgn, ValidateRect};
+use windows::Win32::Graphics::Gdi::{
+    BeginPaint, ClientToScreen, CombineRgn, CreateRectRgn, DeleteObject, EndPaint, PAINTSTRUCT, RDW_NOINTERNALPAINT, RDW_VALIDATE, RGN_OR,
+    RedrawWindow, SetWindowRgn,
+};
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::WinRT::Composition::{ICompositorDesktopInterop, ICompositorInterop};
@@ -52,6 +55,8 @@ pub const WM_LAYOUT: u32 = WM_APP + 11;
 /// What is playing has changed.
 pub const WM_PLAYER: u32 = WM_APP + 12;
 pub const WM_WEATHER: u32 = WM_APP + 13;
+/// GitHub has answered, or not.
+pub const WM_UPDATE: u32 = WM_APP + 23;
 /// The calendar of the user has been read, or not.
 pub const WM_AGENDA: u32 = WM_APP + 14;
 /// A black screen has been clicked: which window.
@@ -129,6 +134,19 @@ pub fn modal() -> bool {
     MODAL.get()
 }
 
+/// Waits for the compositor, not for a guess. When there is no screen to wait for it answers at once, over and over: then a
+/// guess is better than a processor at full speed.
+pub fn next_frame() {
+    thread_local!(static HASTY: Cell<u32> = const { Cell::new(0) });
+    let asked = std::time::Instant::now();
+    let there = unsafe { DwmFlush() }.is_ok();
+    let hasty = if there && asked.elapsed().as_micros() > 300 { 0 } else { HASTY.get() + 1 };
+    HASTY.set(hasty);
+    if hasty > 3 {
+        std::thread::sleep(std::time::Duration::from_millis(8));
+    }
+}
+
 pub fn push(e: Event) {
     QUEUE.with_borrow_mut(|q| {
         // Only the latest position matters.
@@ -186,6 +204,18 @@ pub fn controller() -> Result<HWND> {
             let _ = ChangeWindowMessageFilterEx(h, m, MSGFLT_ALLOW, None);
         }
         Ok(h)
+    }
+}
+
+/// Nothing is drawn when Windows asks: the compositor has the picture. But it has to hear that it was done, in full. One that only
+/// says that everything is valid, `ValidateRect`, is asked again and again when the window is a transparent one.
+fn painted(h: HWND) {
+    unsafe {
+        let mut p = PAINTSTRUCT::default();
+        if !BeginPaint(h, &mut p).is_invalid() {
+            let _ = EndPaint(h, &p);
+        }
+        let _ = RedrawWindow(Some(h), None, None, RDW_VALIDATE | RDW_NOINTERNALPAINT);
     }
 }
 
@@ -407,8 +437,8 @@ unsafe extern "system" fn surface_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
                 let _ = ReleaseCapture();
             }
             WM_MOUSEWHEEL => push(Event::Wheel(id, (wp.0 >> 16) as i16 as f32 / 120.0)),
-            // Held down, the space bar would press the same button over and over.
-            WM_KEYDOWN if wp.0 == 0x20 && lp.0 >> 30 & 1 != 0 => {}
+            // Held down, they would press the same button over and over, or the one that comes in its place.
+            WM_KEYDOWN if matches!(wp.0, 0x20 | 0x0d) && lp.0 >> 30 & 1 != 0 => {}
             WM_KEYDOWN | WM_SYSKEYDOWN if wp.0 != 0x12 && wp.0 != 0x73 => push(Event::Key(id, wp.0 as u16)),
             WM_CHAR => {
                 if let Some(c) = char::from_u32(wp.0 as u32) {
@@ -439,6 +469,10 @@ unsafe extern "system" fn surface_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
                 push(Event::Placed(id, false));
                 return DefWindowProcW(h, m, wp, lp);
             }
+            WM_SETCURSOR if !GetPropW(h, HAND).is_invalid() => {
+                SetCursor(LoadCursorW(None, IDC_HAND).ok());
+                return LRESULT(1);
+            }
             WM_NCHITTEST => {
                 // See `Surface::let_through`.
                 let mut r = RECT::default();
@@ -467,9 +501,7 @@ unsafe extern "system" fn surface_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             WM_ACCESS => push(Event::Access(id, *Box::from_raw(lp.0 as *mut access::Request))),
             WM_DPICHANGED => push(Event::Dpi),
             WM_CLOSE => push(Event::Key(id, 0x1b)),
-            WM_PAINT => {
-                let _ = ValidateRect(Some(h), None);
-            }
+            WM_PAINT => painted(h),
             WM_ERASEBKGND => return LRESULT(1),
             // Appbar notifications.
             WM_APP..=0xBFFF => push(Event::Message(m, wp.0, lp.0)),
@@ -494,7 +526,14 @@ pub enum Level {
     Desktop,
     /// The same with nothing to show, on the other monitors: only there to be clicked, and weighs nothing.
     Bare,
+    /// Over all windows, and clicks go through it. See `app/snow.rs`.
+    Veil,
+    /// Nothing to see there either, but something to take in hand.
+    Net,
 }
+
+/// Marks the windows over which the pointer becomes a hand.
+const HAND: PCWSTR = w!("oedess.hand");
 
 /// Where something is, and how to draw it. See `Surface::paint_over`.
 pub type Over<'a> = (Rect, &'a mut dyn FnMut(&mut Ui));
@@ -559,6 +598,8 @@ impl Surface {
                     Level::Popup => WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
                     Level::Window | Level::App => WS_EX_APPWINDOW,
                     Level::Desktop | Level::Bare => WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                    Level::Net => WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                    Level::Veil => WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TRANSPARENT,
                 };
             let [x, y, w, h] = at;
             let (w, h) = (w.max(1), h.max(1));
@@ -577,9 +618,16 @@ impl Surface {
             }
             let on = BOOL(1);
             let _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_HOSTBACKDROPBRUSH, (&on as *const BOOL).cast(), 4);
-            access::attach(hwnd, title);
+            match level {
+                // There is nothing to read there, and it covers what there is to read.
+                Level::Veil => SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA)?,
+                Level::Net => {
+                    let _ = SetPropW(hwnd, HAND, Some(HANDLE(1 as _)));
+                }
+                _ => access::attach(hwnd, title),
+            }
 
-            let bare = level == Level::Bare;
+            let bare = matches!(level, Level::Bare | Level::Net);
             let ordinary = level == Level::Window;
             if ordinary {
                 let _ = SetPropW(hwnd, crate::behind::WINDOW, Some(HANDLE(1 as _)));
@@ -846,6 +894,7 @@ impl Surface {
         if self.bare {
             return Ok(());
         }
+        let _t = crate::trace::span(|| format!("paint {}x{}", self.px.0, self.px.1));
         let fading = if env.still {
             self.picture.jump(self.picture.target);
             false

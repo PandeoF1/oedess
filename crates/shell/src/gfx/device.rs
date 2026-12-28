@@ -1,6 +1,8 @@
 //! The one Direct3D device, its pipeline, and the compiled shaders.
 
+use std::cell::{RefCell, RefMut};
 use std::path::PathBuf;
+use std::sync::mpsc::{Receiver, TryRecvError};
 
 use oedess_core::geom::Rect;
 use windows::Win32::Foundation::HMODULE;
@@ -14,11 +16,26 @@ use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::DirectWrite::{DWRITE_FACTORY_TYPE_SHARED, DWriteCreateFactory, IDWriteFactory};
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Graphics::Dxgi::*;
+use windows::Win32::System::Memory::{HeapOptimizeResources, HeapSetInformation};
 use windows::core::{Interface, PCSTR, Result, s};
 
 use super::draw::Inst;
 
 const SOURCE: &str = include_str!("shader.hlsl");
+const SNOW: &str = concat!(include_str!("shader.hlsl"), include_str!("snow.hlsl"));
+const MAN: &str = concat!(include_str!("shader.hlsl"), include_str!("snow.hlsl"), include_str!("snowman.hlsl"));
+/// What each of them has to offer.
+const ENTRIES: [(PCSTR, PCSTR); 5] = [
+    (s!("vs_main"), s!("vs_5_0")),
+    (s!("ps_ui"), s!("ps_5_0")),
+    (s!("ps_glass"), s!("ps_5_0")),
+    (s!("vs_screen"), s!("vs_5_0")),
+    (s!("ps_blur"), s!("ps_5_0")),
+];
+const SNOW_ENTRIES: [(PCSTR, PCSTR); 2] = [(s!("vs_snow"), s!("vs_5_0")), (s!("ps_snow"), s!("ps_5_0"))];
+const MAN_ENTRIES: [(PCSTR, PCSTR); 1] = [(s!("ps_man"), s!("ps_5_0"))];
+/// The height of a bank, in pixels, that its texture writes as 1.
+pub const HIGH: f32 = 512.0;
 const MAX_INSTANCES: usize = 512;
 
 pub struct Gfx {
@@ -30,6 +47,8 @@ pub struct Gfx {
     vs: ID3D11VertexShader,
     ps_ui: ID3D11PixelShader,
     ps_glass: ID3D11PixelShader,
+    /// Made the first time it snows: most people never see it.
+    snow: RefCell<Snow>,
     layout: ID3D11InputLayout,
     vs_screen: ID3D11VertexShader,
     ps_blur: ID3D11PixelShader,
@@ -63,6 +82,31 @@ pub struct Texture {
 pub(super) enum Pass {
     Ui,
     Glass,
+    Snow,
+    Man,
+}
+
+/// The shaders of the snow take seconds to compile. That is done next to everything else, once per version. It snows as soon as there
+/// is snow: those made of it come later, and nobody has rolled one by then.
+enum Snow {
+    Unknown,
+    Coming(Receiver<Compiled>),
+    Ready(SnowKit),
+    Missing,
+}
+
+type Compiled = Result<Vec<Vec<u8>>>;
+
+struct SnowKit {
+    vs: ID3D11VertexShader,
+    ps: ID3D11PixelShader,
+    ps_man: Option<ID3D11PixelShader>,
+    later: Option<Receiver<Compiled>>,
+    /// Numbers thrown beforehand, that all its roughness is made of, and how to read them: the same again past the edge.
+    dice: ID3D11ShaderResourceView,
+    again: ID3D11SamplerState,
+    /// How high the banks are. See `heights`.
+    high: Option<(ID3D11Texture2D, ID3D11ShaderResourceView, (u32, u32))>,
 }
 
 impl Gfx {
@@ -78,14 +122,14 @@ impl Gfx {
             let d2d = d2d_factory.CreateDevice(&dxgi)?.CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?;
             let dwrite: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
 
-            let code = Bytecode::load()?;
+            let code = programs("shaders", SOURCE, &ENTRIES)?;
             let (mut vs, mut vs_screen) = (None, None);
             let (mut ps_ui, mut ps_glass, mut ps_blur) = (None, None, None);
-            device.CreateVertexShader(&code.0[0], None, Some(&mut vs))?;
-            device.CreatePixelShader(&code.0[1], None, Some(&mut ps_ui))?;
-            device.CreatePixelShader(&code.0[2], None, Some(&mut ps_glass))?;
-            device.CreateVertexShader(&code.0[3], None, Some(&mut vs_screen))?;
-            device.CreatePixelShader(&code.0[4], None, Some(&mut ps_blur))?;
+            device.CreateVertexShader(&code[0], None, Some(&mut vs))?;
+            device.CreatePixelShader(&code[1], None, Some(&mut ps_ui))?;
+            device.CreatePixelShader(&code[2], None, Some(&mut ps_glass))?;
+            device.CreateVertexShader(&code[3], None, Some(&mut vs_screen))?;
+            device.CreatePixelShader(&code[4], None, Some(&mut ps_blur))?;
 
             let names = [s!("RECT"), s!("AUX"), s!("COLORA"), s!("COLORB"), s!("PARAMA"), s!("PARAMB")];
             let elements = names.map(|name| D3D11_INPUT_ELEMENT_DESC {
@@ -97,7 +141,7 @@ impl Gfx {
                 ..Default::default()
             });
             let mut layout = None;
-            device.CreateInputLayout(&elements, &code.0[0], Some(&mut layout))?;
+            device.CreateInputLayout(&elements, &code[0], Some(&mut layout))?;
 
             let mut blend = None;
             let mut desc = D3D11_BLEND_DESC::default();
@@ -146,6 +190,7 @@ impl Gfx {
                 vs: vs.unwrap(),
                 ps_ui: ps_ui.unwrap(),
                 ps_glass: ps_glass.unwrap(),
+                snow: RefCell::new(Snow::Unknown),
                 layout: layout.unwrap(),
                 vs_screen: vs_screen.unwrap(),
                 ps_blur: ps_blur.unwrap(),
@@ -240,9 +285,30 @@ impl Gfx {
             c.PSSetSamplers(0, Some(&[Some(self.sampler.clone())]));
             c.PSSetShaderResources(0, Some(&views));
 
-            let mut start = 0usize;
+            let kit = self.kit();
+            let (mut start, mut snowing) = (0usize, false);
             for &(pass, count) in runs {
-                c.PSSetShader(if pass == Pass::Ui { &self.ps_ui } else { &self.ps_glass }, None);
+                let snows = matches!(pass, Pass::Snow | Pass::Man);
+                if snows != snowing {
+                    snowing = snows;
+                    let kit = kit.as_ref().filter(|_| snows);
+                    c.VSSetShader(kit.map_or(&self.vs, |k| &k.vs), None);
+                    c.PSSetShaderResources(5, Some(&[kit.and_then(|k| Some(k.high.as_ref()?.1.clone())), kit.map(|k| k.dice.clone())]));
+                    if let Some(k) = kit {
+                        c.PSSetSamplers(1, Some(&[Some(k.again.clone())]));
+                    }
+                }
+                let shader = match pass {
+                    Pass::Ui => Some(&self.ps_ui),
+                    Pass::Glass => Some(&self.ps_glass),
+                    Pass::Snow => kit.as_ref().map(|k| &k.ps),
+                    Pass::Man => kit.as_ref().and_then(|k| k.ps_man.as_ref()),
+                };
+                let Some(shader) = shader else {
+                    start += count as usize;
+                    continue;
+                };
+                c.PSSetShader(shader, None);
                 for chunk in insts[start..start + count as usize].chunks(MAX_INSTANCES) {
                     self.write(&self.instances, chunk)?;
                     let (stride, offset) = (size_of::<Inst>() as u32, 0);
@@ -255,6 +321,137 @@ impl Gfx {
             c.PSSetShaderResources(0, Some(&[None, None, None, None, None]));
             Ok(())
         }
+    }
+
+    fn kit(&self) -> Option<RefMut<'_, SnowKit>> {
+        RefMut::filter_map(self.snow.borrow_mut(), |s| if let Snow::Ready(k) = s { Some(k) } else { None }).ok()
+    }
+
+    /// Whether snow can be drawn. The first time, that takes a moment: `wait` for it, or ask again.
+    pub fn can_snow(&self, wait: bool) -> bool {
+        let mut snow = self.snow.borrow_mut();
+        if let Snow::Unknown = *snow {
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = tx.send(programs("snow", SNOW, &SNOW_ENTRIES));
+                let _ = tx.send(programs("snowman", MAN, &MAN_ENTRIES));
+            });
+            *snow = Snow::Coming(rx);
+        }
+        let next = |rx: &Receiver<Compiled>| match if wait { rx.recv().map_err(|_| TryRecvError::Disconnected) } else { rx.try_recv() } {
+            Err(TryRecvError::Empty) => None,
+            Err(TryRecvError::Disconnected) => Some(Err(windows::Win32::Foundation::E_FAIL.into())),
+            Ok(code) => Some(code),
+        };
+        if let Snow::Coming(rx) = &*snow {
+            let Some(code) = next(rx) else { return false };
+            let made = code.and_then(|c| self.make_snow(&c));
+            *snow = match (made, std::mem::replace(&mut *snow, Snow::Missing)) {
+                (Ok(k), Snow::Coming(rx)) => Snow::Ready(SnowKit { later: Some(rx), ..k }),
+                (Err(e), _) => {
+                    crate::log(&format!("it cannot snow: {e}"));
+                    Snow::Missing
+                }
+                _ => Snow::Missing,
+            };
+        }
+        let Snow::Ready(kit) = &mut *snow else { return false };
+        if let Some(code) = kit.later.as_ref().and_then(next) {
+            kit.later = None;
+            let mut ps = None;
+            match code.and_then(|c| unsafe { self.device.CreatePixelShader(&c[0], None, Some(&mut ps)) }) {
+                Ok(()) => kit.ps_man = ps,
+                Err(e) => crate::log(&format!("no snowmen: {e}")),
+            }
+        }
+        true
+    }
+
+    fn make_snow(&self, code: &[Vec<u8>]) -> Result<SnowKit> {
+        unsafe {
+            let (mut vs, mut ps) = (None, None);
+            self.device.CreateVertexShader(&code[0], None, Some(&mut vs))?;
+            self.device.CreatePixelShader(&code[1], None, Some(&mut ps))?;
+            let desc = D3D11_TEXTURE3D_DESC {
+                Width: 32,
+                Height: 32,
+                Depth: 32,
+                MipLevels: 1,
+                Format: DXGI_FORMAT_R16_UNORM,
+                Usage: D3D11_USAGE_IMMUTABLE,
+                BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
+                ..Default::default()
+            };
+            // The same throws every time.
+            let mut x = 0x9e37_79b9u32;
+            let mut dice = || {
+                x ^= x << 13;
+                x ^= x >> 17;
+                x ^= x << 5;
+                (x >> 16) as u16
+            };
+            let all: Vec<u16> = (0..32 * 32 * 32).map(|_| dice()).collect();
+            let data = D3D11_SUBRESOURCE_DATA { pSysMem: all.as_ptr().cast(), SysMemPitch: 64, SysMemSlicePitch: 64 * 32 };
+            let (mut tex, mut srv, mut again) = (None, None, None);
+            self.device.CreateTexture3D(&desc, Some(&data), Some(&mut tex))?;
+            self.device.CreateShaderResourceView(&tex.unwrap(), None, Some(&mut srv))?;
+            let desc = D3D11_SAMPLER_DESC {
+                Filter: D3D11_FILTER_MIN_MAG_MIP_LINEAR,
+                AddressU: D3D11_TEXTURE_ADDRESS_WRAP,
+                AddressV: D3D11_TEXTURE_ADDRESS_WRAP,
+                AddressW: D3D11_TEXTURE_ADDRESS_WRAP,
+                MaxLOD: D3D11_FLOAT32_MAX,
+                ..Default::default()
+            };
+            self.device.CreateSamplerState(&desc, Some(&mut again))?;
+            Ok(SnowKit {
+                vs: vs.unwrap(),
+                ps: ps.unwrap(),
+                ps_man: None,
+                later: None,
+                dice: srv.unwrap(),
+                again: again.unwrap(),
+                high: None,
+            })
+        }
+    }
+
+    /// How high the snow is, for all banks: `w` numbers per row, 65535 for `HIGH`.
+    pub fn heights(&self, w: u32, all: &[u16]) -> Result<()> {
+        let Some(mut kit) = self.kit() else { return Ok(()) };
+        let h = all.len() as u32 / w.max(1);
+        if w == 0 || h == 0 {
+            return Ok(());
+        }
+        unsafe {
+            if kit.high.as_ref().is_none_or(|t| t.2.0 != w || t.2.1 < h) {
+                let desc = D3D11_TEXTURE2D_DESC {
+                    Width: w,
+                    Height: h.next_multiple_of(64),
+                    MipLevels: 1,
+                    ArraySize: 1,
+                    Format: DXGI_FORMAT_R16_UNORM,
+                    SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                    Usage: D3D11_USAGE_DEFAULT,
+                    BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
+                    ..Default::default()
+                };
+                let (mut tex, mut srv) = (None, None);
+                self.device.CreateTexture2D(&desc, None, Some(&mut tex))?;
+                let tex: ID3D11Texture2D = tex.unwrap();
+                self.device.CreateShaderResourceView(&tex, None, Some(&mut srv))?;
+                kit.high = Some((tex, srv.unwrap(), (w, desc.Height)));
+            }
+            let part = D3D11_BOX { left: 0, top: 0, front: 0, right: w, bottom: h, back: 1 };
+            let tex = &kit.high.as_ref().unwrap().0;
+            self.ctx.UpdateSubresource(tex, 0, Some(&part), all.as_ptr().cast(), w * 2, 0);
+        }
+        Ok(())
+    }
+
+    /// Gives back what the snow needed.
+    pub fn no_more_snow(&self) {
+        *self.snow.borrow_mut() = Snow::Unknown;
     }
 
     /// One direction of a Gaussian blur from `src` into `dst`, limited to `area` (in uv).
@@ -342,7 +539,6 @@ impl Gfx {
         }
     }
 
-    /// Lets the driver drop what it keeps for a busy application. Called when the shell goes idle.
     /// Bytes of the graphics card that are ours at the moment.
     pub fn memory_used(&self) -> Option<u64> {
         unsafe {
@@ -353,8 +549,12 @@ impl Gfx {
         }
     }
 
+    /// Lets the driver and the heap drop what they keep for a busy application. Called when the shell goes idle.
     pub fn trim(&self) {
         unsafe {
+            // Version 1, no flags. Without it, Windows holds on to what was freed.
+            let how = [1u32, 0];
+            let _ = HeapSetInformation(None, HeapOptimizeResources, Some(how.as_ptr().cast()), size_of_val(&how));
             self.ctx.ClearState();
             self.ctx.Flush();
             if let Ok(d) = self.device.cast::<IDXGIDevice3>() {
@@ -431,58 +631,45 @@ unsafe fn dynamic_buffer(device: &ID3D11Device, size: usize, bind: D3D11_BIND_FL
     }
 }
 
-/// Compiled shaders, cached on disk so that the HLSL compiler (several MB of DLL) is loaded once per version, not per start.
-struct Bytecode([Vec<u8>; 5]);
-
-impl Bytecode {
-    const ENTRIES: [(PCSTR, PCSTR); 5] = [
-        (s!("vs_main"), s!("vs_5_0")),
-        (s!("ps_ui"), s!("ps_5_0")),
-        (s!("ps_glass"), s!("ps_5_0")),
-        (s!("vs_screen"), s!("vs_5_0")),
-        (s!("ps_blur"), s!("ps_5_0")),
-    ];
-
-    fn path() -> Option<PathBuf> {
-        // FNV-1a of the source: a new shader gets a new file.
-        let hash = SOURCE.bytes().fold(0xcbf29ce484222325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3));
-        Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("oedess").join(format!("shaders-{hash:016x}.bin")))
+/// Compiled shaders, one after the other as in `entries`. They are kept in a file: this is only slow the first time.
+fn programs(name: &str, source: &str, entries: &[(PCSTR, PCSTR)]) -> Result<Vec<Vec<u8>>> {
+    // FNV-1a of the source: a new shader gets a new file.
+    let hash = source.bytes().fold(0xcbf29ce484222325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3));
+    let folder = std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("oedess"));
+    let path = folder.as_ref().map(|d| d.join(format!("{name}-{hash:016x}.bin")));
+    let kept = path.as_ref().and_then(|p| std::fs::read(p).ok()).and_then(|b| unpack(&b));
+    if let Some(code) = kept.filter(|c| c.len() == entries.len()) {
+        return Ok(code);
     }
-
-    fn load() -> Result<Self> {
-        let path = Self::path();
-        if let Some(b) = path.as_ref().and_then(|p| std::fs::read(p).ok()).and_then(|b| Self::decode(&b)) {
-            return Ok(b);
+    let code = entries.iter().map(|(entry, model)| compile(source, *entry, *model)).collect::<Result<Vec<_>>>()?;
+    if let (Some(folder), Some(path)) = (folder, path) {
+        // Best effort: without a cache the shaders are simply compiled again next time.
+        let _ = std::fs::create_dir_all(&folder).and_then(|_| std::fs::write(&path, pack(&code)));
+        // Those of earlier versions are of no use to anybody.
+        let old = |f: &std::fs::DirEntry| f.path() != path && f.file_name().to_string_lossy().starts_with(&format!("{name}-"));
+        for f in std::fs::read_dir(folder).into_iter().flatten().flatten().filter(old) {
+            let _ = std::fs::remove_file(f.path());
         }
-        let mut out: [Vec<u8>; 5] = Default::default();
-        for (o, (entry, model)) in out.iter_mut().zip(Self::ENTRIES) {
-            *o = compile(entry, model)?;
-        }
-        let me = Self(out);
-        if let Some(p) = path {
-            // Best effort: without a cache the shaders are simply compiled again next time.
-            let _ = std::fs::create_dir_all(p.parent().unwrap()).and_then(|_| std::fs::write(&p, me.encode()));
-        }
-        Ok(me)
     }
+    Ok(code)
+}
 
-    fn encode(&self) -> Vec<u8> {
-        self.0.iter().flat_map(|c| (c.len() as u32).to_le_bytes().into_iter().chain(c.iter().copied())).collect()
-    }
+fn pack(code: &[Vec<u8>]) -> Vec<u8> {
+    code.iter().flat_map(|c| (c.len() as u32).to_le_bytes().into_iter().chain(c.iter().copied())).collect()
+}
 
-    fn decode(mut b: &[u8]) -> Option<Self> {
-        let mut out: [Vec<u8>; 5] = Default::default();
-        for o in &mut out {
-            let (len, rest) = b.split_first_chunk::<4>()?;
-            let (code, rest) = rest.split_at_checked(u32::from_le_bytes(*len) as usize)?;
-            if !code.starts_with(b"DXBC") {
-                return None;
-            }
-            *o = code.to_vec();
-            b = rest;
+fn unpack(mut b: &[u8]) -> Option<Vec<Vec<u8>>> {
+    let mut out = Vec::new();
+    while !b.is_empty() {
+        let (len, rest) = b.split_first_chunk::<4>()?;
+        let (code, rest) = rest.split_at_checked(u32::from_le_bytes(*len) as usize)?;
+        if !code.starts_with(b"DXBC") {
+            return None;
         }
-        b.is_empty().then_some(Self(out))
+        out.push(code.to_vec());
+        b = rest;
     }
+    Some(out)
 }
 
 type D3DCompileFn = unsafe extern "system" fn(
@@ -499,7 +686,7 @@ type D3DCompileFn = unsafe extern "system" fn(
     *mut *mut core::ffi::c_void,
 ) -> windows::core::HRESULT;
 
-fn compile(entry: PCSTR, model: PCSTR) -> Result<Vec<u8>> {
+fn compile(source: &str, entry: PCSTR, model: PCSTR) -> Result<Vec<u8>> {
     use windows::Win32::Foundation::FreeLibrary;
     use windows::Win32::System::LibraryLoader::{GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW};
     unsafe {
@@ -509,8 +696,8 @@ fn compile(entry: PCSTR, model: PCSTR) -> Result<Vec<u8>> {
         let f: D3DCompileFn = std::mem::transmute(f);
         let (mut code, mut errors) = (std::ptr::null_mut(), std::ptr::null_mut());
         let hr = f(
-            SOURCE.as_ptr().cast(),
-            SOURCE.len(),
+            source.as_ptr().cast(),
+            source.len(),
             PCSTR::null(),
             std::ptr::null(),
             std::ptr::null(),

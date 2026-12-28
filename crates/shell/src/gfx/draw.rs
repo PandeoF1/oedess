@@ -30,6 +30,15 @@ const TEXT: f32 = 3.0;
 const ICON: f32 = 4.0;
 const GLASS: f32 = 5.0;
 const CURVE: f32 = 6.0;
+// See snow.hlsl.
+const FLAKE: f32 = 11.0;
+const BANK: f32 = 12.0;
+const BALL: f32 = 13.0;
+const LUMP: f32 = 14.0;
+const PUFF: f32 = 15.0;
+const MAN: f32 = 16.0;
+const HAT: f32 = 17.0;
+const SHADE: f32 = 18.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pane {
@@ -104,6 +113,29 @@ pub struct Draw<'a> {
     pub accent: Color,
 }
 
+/// A bank of snow: where its heights are in their texture, first column, first row, and how many; then its left end and its edge
+/// on the surface, the width of a column, and one unit.
+#[derive(Clone, Copy)]
+pub struct Bank {
+    pub tile: [f32; 4],
+    pub at: [f32; 4],
+    pub ground: bool,
+}
+
+/// Somebody made of snow.
+pub struct Figure {
+    pub foot: (f32, f32),
+    /// From the foot to the head. The last one is 0 when there are only two.
+    pub r: [f32; 3],
+    pub lean: f32,
+    pub age: f32,
+    pub hurt: f32,
+    /// To the right and up, in radians.
+    pub look: (f32, f32),
+    /// How far above its head the hat still is, in radii. Below 0 without one.
+    pub hat: f32,
+}
+
 impl<'a> Draw<'a> {
     pub fn new(gfx: &'a Gfx, atlas: &'a mut Atlas, icons: &'a Icons, scale: f32) -> Self {
         Self {
@@ -127,7 +159,6 @@ impl<'a> Draw<'a> {
         [r.x, r.y, r.w, r.h]
     }
 
-    /// Snapped to whole pixels: straight edges stay sharp.
     /// The same rectangle on whole pixels.
     pub fn snap(&self, r: Rect) -> Rect {
         let at = |v: f32, o: f32| ((v + o) * self.scale).round() / self.scale - o;
@@ -135,6 +166,7 @@ impl<'a> Draw<'a> {
         Rect::new(at(r.x, self.offset.0), at(r.y, self.offset.1), long(r.w), long(r.h))
     }
 
+    /// Snapped to whole pixels: straight edges stay sharp.
     fn snapped(&self, r: Rect) -> [f32; 4] {
         let [x, y, w, h] = self.px(r);
         let (l, t) = (x.round(), y.round());
@@ -352,6 +384,107 @@ impl<'a> Draw<'a> {
             ..Default::default()
         };
         self.push(Pass::Ui, i);
+    }
+
+    // ---- Snow, all of it in pixels of the surface. See snow.hlsl for what the shaders make of it.
+
+    /// `way`: how far it goes while the eye blinks. `soft`: how much of it is blur.
+    pub fn flake(&mut self, (x, y): (f32, f32), r: f32, soft: f32, way: (f32, f32), c: Color, (own, turn): (f32, f32)) {
+        let (w, h) = (r * 1.7 + soft + 2.5 + way.0.abs() * 0.5, r * 1.7 + soft + 2.5 + way.1.abs() * 0.5);
+        self.push(
+            Pass::Snow,
+            Inst {
+                rect: [x - w, y - h, 2.0 * w, 2.0 * h],
+                c0: c.array(),
+                p: [r, soft, way.0, way.1],
+                q: [own, turn, 0.0, FLAKE],
+                ..Default::default()
+            },
+        );
+    }
+
+    pub fn puff(&mut self, (x, y): (f32, f32), r: f32, thick: f32, age: f32, own: f32) {
+        self.push(
+            Pass::Snow,
+            Inst {
+                rect: [x - r, y - r, 2.0 * r, 2.0 * r],
+                c0: [x, y, r, thick],
+                c1: [age, own, 0.0, 0.0],
+                q: [0.0, 0.0, 0.0, PUFF],
+                ..Default::default()
+            },
+        );
+    }
+
+    /// The part `r` of what a bank covers.
+    pub fn bank(&mut self, r: Rect, b: &Bank) {
+        self.push(
+            Pass::Snow,
+            Inst { rect: [r.x, r.y, r.w, r.h], aux: b.tile, p: b.at, q: [b.ground as u8 as f32, 0.0, 0.0, BANK], ..Default::default() },
+        );
+    }
+
+    /// `under`: what it is on, or above, and how far back its middle is. `shade`: only what it keeps the light from.
+    pub fn snowball(&mut self, (x, y): (f32, f32), r: f32, (angle, own): (f32, f32), under: Option<(&Bank, f32)>, unit: f32, shade: bool) {
+        let k = r * 1.1 + 2.0 * unit;
+        // It darkens the snow all around, and its shadow falls to the right.
+        let rect = if shade { [x - r * 2.6, y - k, r * 6.0, k + r * 2.0] } else { [x - k, y - k, 2.0 * k, 2.0 * k] };
+        self.push(
+            Pass::Snow,
+            Inst {
+                rect,
+                aux: under.map_or([0.0; 4], |u| u.0.tile),
+                c0: [x, y, r, angle],
+                c1: [under.map_or(0.0, |u| u.1), own, 0.0, 0.0],
+                p: under.map_or([0.0, 0.0, 1.0, unit], |u| u.0.at),
+                q: [
+                    under.is_some_and(|u| u.0.ground) as u8 as f32,
+                    shade as u8 as f32,
+                    0.0,
+                    if under.is_some() || r > 7.0 * unit { BALL } else { LUMP },
+                ],
+            },
+        );
+    }
+
+    pub fn snowman(&mut self, m: &Figure, under: Option<&Bank>, unit: f32, shade: bool) {
+        let tall: f32 = m.r.iter().sum::<f32>() * 2.0 + m.r[1].max(m.r[2]) * 1.5;
+        let lean = m.lean.abs() * tall;
+        let (x, y) = m.foot;
+        let (wide, low) = (m.r[0].max(m.r[1] * 2.3) + lean, m.r[0] * 0.6);
+        let rect = if shade {
+            let left = m.r[0] * 2.4 + lean;
+            [x - left, y - m.r[0] * 3.0, left + wide + tall * 0.9, m.r[0] * 4.0]
+        } else {
+            [x - wide, y - tall, 2.0 * wide, tall + low]
+        };
+        self.push(
+            Pass::Man,
+            Inst {
+                rect,
+                aux: under.map_or([0.0; 4], |b| b.tile),
+                c0: [x, y, m.lean, m.age],
+                c1: [m.r[0], m.r[1], m.r[2], m.hurt],
+                p: under.map_or([0.0, 0.0, 1.0, unit], |b| b.at),
+                q: [m.look.0, m.look.1, m.hat, if shade { SHADE } else { MAN }],
+            },
+        );
+    }
+
+    /// Without a head under it. `r`: of the head it has left.
+    pub fn top_hat(&mut self, (x, y): (f32, f32), r: f32, turn: f32, unit: f32) {
+        let k = 1.6 * r;
+        self.push(
+            Pass::Man,
+            Inst {
+                rect: [x - k, y - k, 2.0 * k, 2.0 * k],
+                c0: [x, y, turn, 0.0],
+                c1: [r, 0.0, 0.0, 0.0],
+                p: [0.0, 0.0, 1.0, unit],
+                q: [0.0, 0.0, 0.0, HAT],
+                ..Default::default()
+            },
+        );
     }
 
     pub fn finish(self, target: &Target, backdrop: Option<&Backdrop>) -> Result<()> {

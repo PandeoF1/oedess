@@ -12,6 +12,7 @@ use oedess_core::config::{Appearance, City, Config, Edge, GlassMode, IconLook, I
 use oedess_core::geom::Rect;
 use oedess_core::listing::Item;
 use oedess_core::smbios::MemoryModule;
+use oedess_core::snow::{Shelf, Weather as Sky, World};
 use oedess_core::style::{System, Theme};
 use oedess_core::text::{Lang, S};
 use oedess_core::vt::Term;
@@ -39,7 +40,7 @@ use crate::views::settings::SettingsView;
 use crate::views::switcher::{self, Switcher};
 use crate::views::tasks::{self, TasksView};
 use crate::views::terminal::{self, TerminalView};
-use crate::views::{Reveal, menu, panel, settings};
+use crate::views::{Reveal, menu, panel, power, settings};
 
 /// Scenes that open one panel under its place in the menu bar.
 const PANELS: [(&str, PanelKind); 12] = [
@@ -148,6 +149,9 @@ fn parse(args: &[String]) -> std::result::Result<Args, String> {
                     "music" => Tab::Music,
                     "notices" => Tab::Notices,
                     "plugins" => Tab::Plugins,
+                    "launcher" => Tab::Launcher,
+                    "updates" => Tab::Updates,
+                    "snow" => Tab::Snow,
                     "general" => Tab::General,
                     _ => Tab::Appearance,
                 }
@@ -210,8 +214,17 @@ fn draw(a: &Args) -> Result<()> {
         solid: a.config.glass.mode == GlassMode::Solid,
     };
 
+    if a.scene == "sum" {
+        let sum = "1920 / 1080 * 27";
+        (model.launcher.query, model.launcher.sum) = (sum.into(), oedess_core::sum::solve(sum));
+    }
+    if a.scene == "actions" {
+        let q = if a.lang == Lang::Fr { "éte" } else { "shut" };
+        let found = Tool::ALL.into_iter().filter(|t| t.score(&oedess_core::search::fold(q), a.lang).is_some());
+        (model.launcher.query, model.launcher.found) = (q.into(), found.map(Hit::Tool).collect());
+    }
     if a.scene == "found" {
-        (model.launcher.query, model.launcher.found) = ("no".into(), vec![1, 2, 9]);
+        (model.launcher.query, model.launcher.found) = ("no".into(), [1, 2, 9].map(Hit::Program).into());
     }
     if a.scene == "locked" {
         model.bar.phones.iter_mut().for_each(|p| (p.room, p.battery) = (None, Some(12)));
@@ -280,6 +293,19 @@ fn draw(a: &Args) -> Result<()> {
             shot.surface(Rect::new(0.0, 0.0, a.size.0, a.size.1), Input::default(), |ui| desk.draw(ui, &model, Layer::Held))?;
         }
     }
+    if a.scene == "snow" {
+        demo_terminal(&mut shot, a, cell)?;
+        // The dock stands in front of it all, and holds some too.
+        shot.rehearse(at, &Input::default(), |ui| dock.draw(ui, size, room, true))?;
+        let glass = dock.rest_area(size).translate(at.x, at.y);
+        let world = demo_snow(a.size, a.scale, glass);
+        let high = crate::views::snow::Heights::of(&world);
+        shot.p.gfx.can_snow(true);
+        high.send(&shot.p.gfx)?;
+        let px = (a.size.0 * a.scale, a.size.1 * a.scale);
+        let sky = Rect::new(0.0, 0.0, a.size.0, a.size.1);
+        shot.surface(sky, Input::default(), |ui| crate::views::snow::draw(&mut ui.d, &world, &high, (0.0, 0.0), px))?;
+    }
     shot.settle(at, Input { pointer, ..Default::default() }, |ui| dock.draw(ui, size, room, true))?;
 
     // Popups
@@ -334,7 +360,7 @@ fn draw(a: &Args) -> Result<()> {
                 popup(&mut shot, kind, anchor(&Action::Panel(kind)))?;
             }
         }
-        s @ ("launcher" | "found" | "about") => {
+        s @ ("launcher" | "found" | "sum" | "actions" | "about") => {
             let kind = if s == "about" { PanelKind::About } else { PanelKind::Launcher };
             // Over the first favorite, whose star shows.
             let input = Input { pointer: a.over.or((s == "launcher").then_some((100.0, 150.0))), ..Default::default() };
@@ -344,13 +370,27 @@ fn draw(a: &Args) -> Result<()> {
         }
         "menu" | "window" => {
             let kind = if a.scene == "menu" { MenuKind::Edit } else { MenuKind::Window };
-            let entries = menu::entries(kind, a.lang, Space { wide: a.size.0 > 2.0 * a.size.1, screens: 2, on_top: true });
+            let entries = menu::entries(
+                kind,
+                a.lang,
+                Space { wide: a.size.0 > 2.0 * a.size.1, screens: 2, on_top: true, twice: false, update: None },
+            );
             let x = anchor(&Action::Menu(kind));
             let mut s = (0.0, 0.0);
             shot.surface(Rect::new(0.0, 0.0, 1.0, 1.0), Input::default(), |ui| s = menu::size(&mut ui.d, &entries, a.lang))?;
             let r = Rect::new(x - crate::views::MARGIN, below - crate::views::MARGIN, s.0, s.1);
             let input = Input { pointer: Some((90.0, 150.0)), ..Default::default() };
             shot.settle(r, input, |ui| menu::draw(ui, &mut Reveal::done(), s, &entries, None))?;
+        }
+        "power" => {
+            if let Some(l) = &mut model.leaving {
+                l.left = a.opening.map(|k| ((k * 30.0).round() as u32, 30));
+            }
+            if let Some(l) = &model.leaving {
+                shot.theme = &night;
+                let r = Rect::new(0.0, 0.0, a.size.0, a.size.1);
+                shot.settle(r, Input::default(), |ui| power::draw(ui, &mut Reveal::done(), a.size, l))?;
+            }
         }
         "switcher" => {
             let card = |(i, d): (usize, &DockItem)| switcher::Card {
@@ -369,20 +409,7 @@ fn draw(a: &Args) -> Result<()> {
             let input = Input { pointer: list.cards.first().map(|c| (c.cell.right() - 20.0, c.cell.y + 18.0)), ..Default::default() };
             shot.settle(r, input, |ui| list.draw(ui, &mut Reveal::done()))?;
         }
-        "terminal" => {
-            let s = (880.0, 520.0);
-            let body = Rect::new(0.0, STRIP, s.0, s.1 - STRIP);
-            let (cols, rows) = terminal::fits(terminal::inside(body), cell, a.scale);
-            let mut term = Term::new(cols, rows, 100);
-            term.feed(SESSION.replace('\n', "\r\n").as_bytes());
-            let view = TerminalView { term: &term, first: term.top(), picked: None, cell, front: true };
-            let tabs = Frame { tabs: vec!["PowerShell", "Ubuntu"], glyph: Glyph::Terminal, at: 0, kinds: true, zoomed: false, front: true };
-            shot.settle(Rect::new((a.size.0 - s.0) * 0.5, (a.size.1 - s.1) * 0.42, s.0, s.1), Input::default(), |ui| {
-                frame::ground(ui, s, false, a.config.terminal.opacity);
-                view.draw(ui, body);
-                frame::strip(ui, &tabs, s.0);
-            })?;
-        }
+        "terminal" => demo_terminal(&mut shot, a, cell)?,
         "files" => {
             let s = (900.0, 500.0);
             let (folder, places) = (demo_folder(a.lang), demo_places(a.lang));
@@ -465,6 +492,13 @@ impl Shot<'_> {
 
     /// Lets every animation finish on a scratch texture, then draws the resting frame.
     fn settle(&mut self, r: Rect, input: Input, mut view: impl FnMut(&mut Ui)) -> Result<()> {
+        let mut fades = self.rehearse(r, &input, &mut view)?;
+        self.frame(r, &input, 0.0, &mut fades, view)?;
+        Ok(())
+    }
+
+    /// The first half of that: nothing shows yet, but the view knows where everything goes.
+    fn rehearse(&mut self, r: Rect, input: &Input, mut view: impl FnMut(&mut Ui)) -> Result<Fades> {
         let mut fades = Fades::default();
         let t = self.target(r).size;
         let scratch = self.p.gfx.texture(t.0 as u32, t.1 as u32, None, true)?;
@@ -475,7 +509,7 @@ impl Shot<'_> {
                 backdrop: Some(self.backdrop),
                 theme: self.theme,
                 lang: self.lang,
-                input: &input,
+                input,
                 fades: &mut fades,
                 dt: 0.05,
                 still: false,
@@ -486,8 +520,7 @@ impl Shot<'_> {
                 break;
             }
         }
-        self.frame(r, &input, 0.0, &mut fades, view)?;
-        Ok(())
+        Ok(fades)
     }
 }
 
@@ -585,6 +618,64 @@ fn demo_places(lang: Lang) -> Vec<Place> {
         room: Some((used << 30, whole << 30)),
     }));
     all
+}
+
+const TERMINAL: (f32, f32) = (880.0, 520.0);
+
+fn demo_terminal(shot: &mut Shot, a: &Args, cell: (f32, f32)) -> Result<()> {
+    let s = TERMINAL;
+    let body = Rect::new(0.0, STRIP, s.0, s.1 - STRIP);
+    let (cols, rows) = terminal::fits(terminal::inside(body), cell, a.scale);
+    let mut term = Term::new(cols, rows, 100);
+    term.feed(SESSION.replace('\n', "\r\n").as_bytes());
+    let view = TerminalView { term: &term, first: term.top(), picked: None, cell, front: true };
+    let tabs = Frame { tabs: vec!["PowerShell", "Ubuntu"], glyph: Glyph::Terminal, at: 0, kinds: true, zoomed: false, front: true };
+    shot.settle(Rect::new((a.size.0 - s.0) * 0.5, (a.size.1 - s.1) * 0.42, s.0, s.1), Input::default(), |ui| {
+        frame::ground(ui, s, false, a.config.terminal.opacity);
+        view.draw(ui, body);
+        frame::strip(ui, &tabs, s.0);
+    })
+}
+
+/// It has snowed for a while, and somebody has had time to play. `dock`: where that is.
+fn demo_snow(size: (f32, f32), scale: f32, dock: Rect) -> World {
+    let (w, h) = (size.0 * scale, size.1 * scale);
+    let weather = Sky { amount: 1.0, size: 1.0, wind: 0.25, depth: 0.6, unit: scale };
+    let mut world = World::new(vec![Rect::new(0.0, 0.0, w, h)], weather, 9);
+    let (tw, th) = (TERMINAL.0 * scale, TERMINAL.1 * scale);
+    let (x, y) = ((w - tw) * 0.5, (h - th) * 0.42);
+    let dock = dock.scale(scale);
+    let flat = |id, x, y, w| Shelf { id, x, y, w, ground: false, low: Vec::new() };
+    let mut shelves = World::grounds(world.rooms());
+    let on = Shelf { low: vec![(dock.x, dock.right(), 0.5)], ..flat(2, dock.x + 9.0 * scale, dock.y, dock.w - 18.0 * scale) };
+    shelves.extend([flat(1, x + 4.0 * scale, y, tw - 8.0 * scale), on]);
+    world.place(&shelves, 0.01);
+    let pass = |world: &mut World, seconds: f32| {
+        for _ in 0..(seconds * 60.0) as u32 {
+            world.step(1.0 / 60.0);
+            world.place(&shelves, 1.0 / 60.0);
+        }
+    };
+    world.cover(0.72);
+    pass(&mut world, 14.0);
+    // From the foot up.
+    for (at, foot, sizes) in [(0.12, h, &[62.0, 44.0, 32.0][..]), (0.89, h, &[50.0, 36.0]), (0.40, y, &[31.0, 22.0])] {
+        let mut top = foot - 24.0 * scale;
+        for r in sizes {
+            world.put(at * w, top - r * scale, r * scale);
+            top -= 2.0 * r * scale;
+            pass(&mut world, 1.3);
+        }
+    }
+    for (x, foot, r) in [(0.215, h, 24.0), (0.238, h, 15.0), (0.805, h, 21.0), (0.69, y, 18.0)] {
+        world.put(x * w, foot - 60.0 * scale, r * scale);
+    }
+    world.point(0.55 * w, 0.62 * h);
+    pass(&mut world, 3.0);
+    // Somebody has just thrown one at the window.
+    world.throw(0.62 * w, y - 130.0 * scale, 24.0 * scale, (-1300.0 * scale, 1500.0 * scale));
+    pass(&mut world, 0.20);
+    world
 }
 
 /// The demonstration is written in English.
@@ -837,6 +928,7 @@ fn demo(p: &mut Painter, lang: Lang) -> Result<Model> {
     (launcher.key, launcher.name, launcher.icon) = ("launcher".into(), say("Launcher").into(), None);
     (launcher.kind, launcher.pinned, launcher.running, launcher.active) = (ItemKind::Launcher, true, false, false);
     let faces: Vec<_> = dock.iter().map(|d| d.icon).collect();
+    let dock_names: Vec<_> = dock.iter().map(|d| d.name.clone()).collect();
     dock.insert(0, launcher);
     dock.push(DockItem {
         key: "trash".into(),
@@ -934,7 +1026,9 @@ fn demo(p: &mut Painter, lang: Lang) -> Result<Model> {
             ),
         },
         launcher: Launcher {
-            found: (0..programs.len()).collect(),
+            found: (0..programs.len()).map(Hit::Program).collect(),
+            buttons: true,
+            commands: true,
             favorites: vec![2, 5, 9, 12],
             recent: vec![1, 14, 4, 17, 8, 0, 11, 3, 15],
             programs,
@@ -980,10 +1074,17 @@ fn demo(p: &mut Painter, lang: Lang) -> Result<Model> {
         }],
         swap: None,
         pulse: None,
+        update: Update::Latest,
+        snows: false,
         pulled: None,
         naming: None,
         agenda: Agenda { linked: true, failed: false },
         outlook: Outlook { offered: true, ..Default::default() },
+        leaving: Some(Leaving {
+            op: SystemOp::ShutDown,
+            left: None,
+            open: [1, 2, 3, 6].map(|i: usize| (dock_names[i].clone(), faces[i])).into(),
+        }),
         weather: Some(Weather {
             city: "Paris".into(),
             now: 7.6,

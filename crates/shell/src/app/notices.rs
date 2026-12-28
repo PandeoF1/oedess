@@ -132,7 +132,8 @@ impl App {
             self.fit_popup()?;
         }
         // Read elsewhere, or taken back by the program that sent it.
-        let there = |id: u32| self.model.notices.iter().any(|n| n.id == id);
+        let ours = |id: u32| matches!(id, update::READY | update::DONE);
+        let there = |id: u32| ours(id) || self.model.notices.iter().any(|n| n.id == id);
         let shown = self.bubbles.iter().flat_map(|b| &b.list).map(|b| b.notice.id);
         let gone: Vec<u32> = shown.filter(|id| !there(*id)).collect();
         gone.into_iter().for_each(|id| self.close_bubble(id));
@@ -145,7 +146,7 @@ impl App {
         Ok(())
     }
 
-    fn show_bubble(&mut self, n: Notice) -> Result<()> {
+    pub(super) fn show_bubble(&mut self, n: Notice) -> Result<()> {
         let screen = self.screens.iter().position(|s| s.at.primary).unwrap_or(0);
         let Some(s) = self.screens.get(screen) else { return Ok(()) };
         let k = s.at.scale;
@@ -250,6 +251,15 @@ impl App {
     }
 
     pub(super) fn notice(&mut self, op: NoticeOp) -> Result<()> {
+        if let NoticeOp::Open(id @ (update::READY | update::DONE)) | NoticeOp::Drop(id @ (update::READY | update::DONE)) = op {
+            self.close_bubble(id);
+            match op {
+                NoticeOp::Open(update::READY) => self.install_update(),
+                NoticeOp::Open(_) => apps::open(crate::sys::update::PAGE),
+                _ => {}
+            }
+            return Ok(());
+        }
         let ids = match op {
             NoticeOp::Open(id) | NoticeOp::Drop(id) => vec![id],
             NoticeOp::Clear => self.model.notices.iter().map(|n| n.id).collect(),

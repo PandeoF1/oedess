@@ -1,4 +1,4 @@
-//! One answer from the web, for the weather and the calendars. Away from the interface: it takes as long as it takes.
+//! One answer from the web, for the weather, the calendars and the new versions. Away from the interface: it takes as long as it takes.
 
 use windows::Win32::Networking::WinHttp::*;
 use windows::core::{PCWSTR, w};
@@ -25,8 +25,17 @@ pub fn get(url: &str, most: usize) -> Option<String> {
     ask(url, "", None, most).filter(|a| a.0 == 200).map(|a| a.1)
 }
 
-/// The same, with headers, each ending its line, and something to post. Returns the status too.
+/// The same for something that is not text.
+pub fn fetch(url: &str, most: usize) -> Option<Vec<u8>> {
+    exchange(url, "", None, most).filter(|a| a.0 == 200).map(|a| a.1)
+}
+
+/// The same as `get`, with headers, each ending its line, and something to post. Returns the status too.
 pub fn ask(url: &str, headers: &str, body: Option<&str>, most: usize) -> Option<(u32, String)> {
+    exchange(url, headers, body, most).map(|(status, all)| (status, String::from_utf8_lossy(&all).into_owned()))
+}
+
+fn exchange(url: &str, headers: &str, body: Option<&str>, most: usize) -> Option<(u32, Vec<u8>)> {
     let (host, path) = url.strip_prefix("https://")?.split_once('/')?;
     unsafe {
         let s = Handle::new(WinHttpOpen(w!("oedess"), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, PCWSTR::null(), PCWSTR::null(), 0))?;
@@ -59,6 +68,6 @@ pub fn ask(url: &str, headers: &str, body: Option<&str>, most: usize) -> Option<
                 return None;
             }
         }
-        Some((status, String::from_utf8_lossy(&all).into_owned()))
+        Some((status, all))
     }
 }

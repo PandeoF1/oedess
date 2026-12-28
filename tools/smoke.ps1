@@ -1,7 +1,7 @@
 # Runs oedess on a real desktop, uses it like a person would, and measures what it costs.
 # Needs an interactive session (GitHub's Windows runners have one).
-# -Parts: 'all', or some of pictures, panels, tray, launcher, menus, edges, windows, settings, live, taskbar, screens, figures. Starting,
-# showing up and leaving are always checked. `tools/changed.sh` says which parts a change calls for.
+# -Parts: 'all', or some of pictures, panels, tray, launcher, menus, edges, windows, settings, snow, live, taskbar, screens,
+# figures. Starting, showing up and leaving are always checked. `tools/changed.sh` says which parts a change calls for.
 param([string]$Exe = 'target/release/oedess.exe', [string]$Out = 'shots', [string]$Parts = 'all')
 
 $ErrorActionPreference = 'Stop'
@@ -12,6 +12,7 @@ $config = "$env:APPDATA\oedess\config.toml"
 $failures = @()
 $wanted = @($Parts -split '[, ]+')
 $clock = [Diagnostics.Stopwatch]::StartNew()
+$env:OEDESS_TRACE = '1'
 
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms, UIAutomationClient, UIAutomationTypes
 Add-Type @'
@@ -33,6 +34,8 @@ public static class Win {
         IntPtr r, h = FindWindowEx(IntPtr.Zero, IntPtr.Zero, "oedess.controller", null);
         return h != IntPtr.Zero && SendMessageTimeout(h, 0, IntPtr.Zero, IntPtr.Zero, 2, 2000, out r) != IntPtr.Zero;
     }
+    [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+    public static void Report(bool write) { PostMessage(FindWindowEx(IntPtr.Zero, IntPtr.Zero, "oedess.controller", null), 0x8018, (IntPtr)(write ? 1 : 0), IntPtr.Zero); }
     [DllImport("kernel32.dll")] static extern bool QueryProcessCycleTime(IntPtr p, out ulong c);
     public static ulong Cycles(IntPtr p) { ulong c; QueryProcessCycleTime(p, out c); return c; }
     public struct RECT { public int L, T, R, B; }
@@ -53,6 +56,10 @@ public static class Win {
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
     [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint c);
+    [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(System.Drawing.Point p);
+    [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint f);
+    // Who gets a click there.
+    public static IntPtr At(int x, int y) { return GetAncestor(WindowFromPoint(new System.Drawing.Point(x, y)), 2); }
     // Notepad opens a little lower every time, and ends up over the dock, which then leaves as it should.
     public static void Aside(IntPtr h) { SetWindowPos(h, IntPtr.Zero, 200, 120, 900, 600, 0x0014); }
     public static void Topmost(IntPtr h) { SetWindowPos(h, new IntPtr(-1), 0, 0, 0, 0, 3); }
@@ -180,6 +187,21 @@ function Measure-Idle($label, $seconds) {
     }
     return $cpu
 }
+function Traces { @(Get-Content "$env:LOCALAPPDATA\oedess\oedess.log" -ErrorAction SilentlyContinue | Select-String '^trace:') }
+# What a gesture costs, from its first moment to the last frame it leads to. Without a graphics card, drawing is counted too.
+function Measure-Work($label, $what) {
+    [Win]::Report($false)
+    $n = @(Traces).Count
+    $c0 = [Win]::Cycles($script:p.Handle)
+    & $what
+    Start-Sleep -Milliseconds 700
+    Write-Host ("work: {0}: {1:N0} ms of one core" -f $label, (([Win]::Cycles($script:p.Handle) - $c0) / ($mhz * 1e3)))
+    # What it was spent on. See `trace.rs`: an older version has nothing to say.
+    [Win]::Report($true); Start-Sleep -Milliseconds 300
+    $all = @(Traces)
+    $script:trace = if ($all.Count -gt $n) { "$($all[-1])" } else { '' }
+    Write-Host "        $trace"
+}
 function Weigh($after) {
     # What is left once a panel has closed and the memory it used was given back.
     if ($script:wanted -notcontains 'all' -and $script:wanted -notcontains 'figures') { Start-Sleep -Milliseconds 400; return }
@@ -212,7 +234,8 @@ if (Want 'pictures') {
         @('onde', '--style', 'onde', '--pointer', '0.45'), @('cupertino', '--style', 'cupertino', '--scene', 'menu'),
         @('cristal', '--style', 'cristal', '--scene', 'control', '--pointer', '0.42'), @('aurore', '--style', 'aurore', '--scene', 'cpu', '--pointer', '0.42'),
         @('ilots', '--style', 'ilots', '--scene', 'memory'), @('settings', '--scene', 'settings'), @('control', '--scene', 'control', '--widgets', 'on'), @('launcher', '--scene', 'launcher', '--size', '3440x1440', '--ultrawide', 'center', '--widgets', 'on'),
-        @('side', '--scene', 'network', '--edge', 'left', '--pointer', '0.4'), @('about', '--scene', 'about', '--style', 'ilots', '--widgets', 'on'), @('light', '--theme', 'light', '--scene', 'settings', '--tab', 'dock'), @('tray', '--scene', 'tray'), @('bar', '--scene', 'settings', '--tab', 'bar'))
+        @('side', '--scene', 'network', '--edge', 'left', '--pointer', '0.4'), @('about', '--scene', 'about', '--style', 'ilots', '--widgets', 'on'), @('light', '--theme', 'light', '--scene', 'settings', '--tab', 'dock'), @('tray', '--scene', 'tray'), @('bar', '--scene', 'settings', '--tab', 'bar'),
+        @('snow', '--scene', 'snow', '--style', 'cristal'), @('snow-light', '--scene', 'snow', '--theme', 'light'), @('leaving', '--scene', 'power'))
 }
 $running = foreach ($a in $pictures) {
     $file = "$Out\preview-$($a[0]).png"
@@ -230,7 +253,7 @@ foreach ($r in $running) {
 $before = [Win]::WorkArea()
 Start-Oedess
 # Server editions turn animations off, and oedess follows. Here we want to see them.
-(Get-Content $config -Raw) -replace '(?m)^mode = "auto"', 'mode = "full"' | Set-Content $config -NoNewline
+(Get-Content $config -Raw) -replace '(\[motion\]\s*mode = )"auto"', '${1}"full"' | Set-Content $config -NoNewline
 [void][Win]::SetCursorPos(960, 400)
 Start-Sleep 1
 Shot '1-desktop'
@@ -415,6 +438,24 @@ if (Want 'launcher') {
     }
     Check 'Enter starts the first answer' ($new.Count -gt 0)
     $new | Stop-Process -Force -ErrorAction SilentlyContinue
+
+    # It works out sums, and knows how to leave. That one asks first, over the whole screen: here it is never told yes.
+    $e = Find 'Menu Bar|Barre des menus' '^(Search|Rechercher)$'
+    if ($e) { $x, $y = Middle $e; Click $x $y }
+    Send '12*3.5'
+    Shot '16-sum'
+    Check 'the launcher works out sums' ($null -ne (Find '^(Launcher|Lanceur)$' '(^|\D)42(\D|$)'))
+    Send '^a'; Send 'shut do'
+    Shot '16-actions'
+    $e = Find '^(Launcher|Lanceur)$' '^(Shut Down|.teindre)$'
+    Check 'and finds what the computer can do' ($null -ne $e)
+    if ($e) { $x, $y = Middle $e; Click $x $y; Start-Sleep 1 }
+    Shot '16-shut-down'
+    $asks = Surfaces '^(Shut Down|.teindre)$' | Select-Object -First 1
+    $r = if ($asks) { $asks.Current.BoundingRectangle }
+    Check 'shutting down is asked over the whole screen' ($asks -and $r.Width -ge 1920 -and $r.Height -ge 1080)
+    Send '{ESC}'; Start-Sleep 1
+    Check 'and Escape goes back to work' ((Surfaces '^(Shut Down|.teindre)$').Count -eq 0 -and [Win]::Answers())
     Weigh 'the launcher'
     Start-Sleep 1
 }
@@ -621,8 +662,73 @@ if (Want 'settings') {
 if (Want 'figures') {
     $cpu = Measure-Idle 'after use' 20
     Check 'still idle after use' ($cpu -lt 0.5)
+
+    Edit-Config '(?m)^(\[glass\][^\r\n]*)' "`$1`ntint = 0.30"
+    Measure-Work 'a slider of the glass, 20 steps' {
+        foreach ($i in 31..50) { (Get-Content $config -Raw) -replace '(?m)^tint = 0\.\d+', "tint = 0.$i" | Set-Content $config -NoNewline; Start-Sleep -Milliseconds 80 }
+    }
+    Check 'every change of the settings is seen' (-not $trace -or $trace -match 'settings x(1[5-9]|2\d)')
+    Edit-Config '(?m)^tint = 0\.\d+\r?\n' ''
+    $notepad.Refresh(); $h = $notepad.MainWindowHandle
+    [void][Win]::ShowWindow($h, 9); [Win]::Aside($h); Start-Sleep 1
+    Measure-Work 'a window that is moved for two seconds' { foreach ($i in 1..100) { [Win]::Put($h, 200 + 3 * $i, 120 + $i); Start-Sleep -Milliseconds 15 } }
+    Measure-Work 'a window that changes its title 27 times' { [void][Win]::Restless($h, [Win]::Ours('Dock'), 4000) }
 }
 Check 'still answering' ([Win]::Answers())
+
+if (Want 'snow') {
+    # Large flakes, and many: there is not all day.
+    $notepad.Refresh()
+    $n = $notepad.MainWindowHandle
+    [void][Win]::ShowWindow($n, 9); [Win]::Aside($n); [void][Win]::SetForegroundWindow($n)
+    [void][Win]::SetCursorPos(1500, 500)
+    Edit-Config '(\[snow\][^\r\n]*\s+enabled = )false' '${1}true'
+    Edit-Config '(?m)^amount = 1\.0' 'amount = 2.0'
+    Edit-Config '(?m)^size = 1\.0' 'size = 2.0'
+    Edit-Config '(?m)^depth = 0\.5' 'depth = 1.0'
+    Check 'it snows' (Until 30 { [Win]::IsWindowVisible([Win]::Ours('Snow')) })
+    $net = [Win]::Ours('Take it in hand')
+    Check 'it settles, and can be taken in hand' (Until 60 { [Win]::At(300, 1077) -eq $net })
+    [void](Measure-Idle 'while it snows' 3)
+    Measure-Work 'it snows for three seconds' { Edit-Config '(?m)^wind = 0\.2' 'wind = 0.3'; Start-Sleep -Milliseconds 1800 }
+    Check 'while it does, settings are followed' ($trace -match 'settings x1')
+    Shot '27-snow'
+    Check 'and lets clicks through everywhere else' ([Win]::At(600, 400) -eq $n -and [Win]::Above([Win]::Ours('Snow'), $n))
+    # Some of it, up into the air, and thrown.
+    [void][Win]::SetCursorPos(300, 1076); Start-Sleep -Milliseconds 300
+    [Win]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
+    foreach ($i in 1..12) { [void][Win]::SetCursorPos(300 + 14 * $i, 1076 - 26 * $i); Start-Sleep -Milliseconds 40 }
+    Start-Sleep -Milliseconds 600; Shot '27-snowball'
+    # White, in front of what was dark.
+    $b = New-Object System.Drawing.Bitmap "$Out\27-snowball.png"; $c = $b.GetPixel(468, 760); $b.Dispose()
+    Check "a ball follows the hand ($c)" ($c.GetBrightness() -gt 0.6)
+    foreach ($i in 1..6) { [void][Win]::SetCursorPos(468 + 40 * $i, 764 - 30 * $i); Start-Sleep -Milliseconds 16 }
+    [Win]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 250; Shot '27-snowball-thrown'
+    Check 'and leaves it' (Until 5 { [Win]::At(708, 584) -ne $net })
+    Click 300 1077 -Right
+    Shot '27-snow-menu'
+    $e = Find '^Menu$' '^(Clear It Away|D.neiger)$'
+    if ($e) { $x, $y = Middle $e; Click $x $y }
+    Check 'it can be cleared away' ($e -and (Until 3 { [Win]::At(300, 1077) -ne $net }))
+    # Nobody wants it on a film.
+    $film = "Add-Type -AssemblyName System.Windows.Forms; `$f = New-Object Windows.Forms.Form -Property @{ Text = 'Film'; Width = 800; Height = 500; BackColor = 'Black' }; `$f.Add_Shown({ `$f.Activate() }); [void]`$f.ShowDialog()"
+    $f = Start-Process powershell.exe -PassThru -WindowStyle Minimized -ArgumentList '-NoProfile', '-EncodedCommand', ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($film)))
+    [void](Until 20 { [Win]::Named('Film') -ne [IntPtr]::Zero })
+    $h = [Win]::Named('Film'); [void][Win]::ShowWindow($h, 9); Start-Sleep 1; [void][Win]::SetForegroundWindow($h)
+    $ms = [Win]::Cover($h, [Win]::Ours('Snow'), 1920, 1080)
+    Check ("it never falls on what fills the screen ({0:N0} ms)" -f $ms) ($ms -lt 1000)
+    $f | Stop-Process -Force -ErrorAction SilentlyContinue
+    Check 'but goes on afterwards' (Until 5 { [Win]::IsWindowVisible([Win]::Ours('Snow')) })
+    Edit-Config '(\[snow\][^\r\n]*\s+enabled = )true' '${1}false'
+    $since = [Diagnostics.Stopwatch]::StartNew()
+    $gone = Until 40 { [Win]::Ours('Snow') -eq [IntPtr]::Zero }
+    if (-not $gone) { Shot '27-snow-stays'; Measure-Work 'it still snows' { Start-Sleep 2 } }
+    Check ("and melts when it has been enough ({0:N0} s)" -f $since.Elapsed.TotalSeconds) $gone
+    Check 'still answering after the snow' ([Win]::Answers())
+    Start-Sleep 6 # what it needed is given back
+    [void](Measure-Idle 'after the snow' 5)
+}
 
 if (Want 'live') {
     # Real refraction of windows. Without a graphics card it has to be asked for.
@@ -670,6 +776,17 @@ if (Want 'live') {
     Check 'and rests once the dock has left' (Until 5 { -not [Win]::Hidden($dock) })
     $cpu = Measure-Idle 'after live glass' 5
     Check 'it rests for good' ($cpu -lt 1)
+    # Something under the dock changes all the time.
+    $film = "Add-Type -AssemblyName System.Windows.Forms; `$f = New-Object Windows.Forms.Form -Property @{ Text = 'Busy'; FormBorderStyle = 'None'; StartPosition = 'Manual'; Left = 760; Top = 990; Width = 400; Height = 60 }; `$t = New-Object Windows.Forms.Timer -Property @{ Interval = 30 }; `$n = 0; `$t.add_Tick({ `$script:n += 9; `$f.BackColor = [Drawing.Color]::FromArgb(`$script:n % 256, 90, 160) }); `$t.Start(); [void]`$f.ShowDialog()"
+    $busy = Start-Process powershell.exe -PassThru -WindowStyle Minimized -ArgumentList '-NoProfile', '-EncodedCommand', ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($film)))
+    [void](Until 20 { [Win]::Named('Busy') -ne [IntPtr]::Zero }); Start-Sleep 1
+    [void][Win]::ShowWindow([Win]::Named('Busy'), 9)
+    [void][Win]::SetCursorPos(960, 1079); Start-Sleep -Milliseconds 300
+    [void][Win]::SetCursorPos(962, 1079); Start-Sleep 2
+    Measure-Work "a film behind the dock for four seconds, live: $([Win]::Hidden($dock))" { Start-Sleep 4 }
+    Shot '26-film-behind-the-dock'
+    $busy | Stop-Process -Force -ErrorAction SilentlyContinue
+    [void][Win]::SetCursorPos(960, 500); [void](Until 5 { -not [Win]::Hidden($dock) }); Start-Sleep 1
     Get-Process SnippingTool, ScreenClippingHost -ErrorAction SilentlyContinue | Stop-Process -Force
     [void][Win]::ShowWindow($notepad.MainWindowHandle, 9)
     # Our own windows look at those behind them one by one. When another one comes into view, they must not show the bare wallpaper
@@ -773,6 +890,10 @@ if (Want 'screens') {
     Check 'two monitors still cost little' ($cpu -lt 0.8)
 }
 
+# What is asked once a day, by a process of its own. GitHub may well refuse to answer a machine that thousands share.
+$said = (& $Exe --find portable | Out-String).Trim()
+Check "there is an answer about newer versions ($said)" ($said -match '^(latest|silent|ready|broken)')
+
 # Leaving, politely and otherwise ----------------------------------------------------------------------------------------
 Start-Process $Exe -ArgumentList '--quit' -Wait
 $left = $p.WaitForExit(5000)
@@ -791,6 +912,9 @@ if (Want 'taskbar') {
 Shot 'end'
 
 $notepad | Stop-Process -ErrorAction SilentlyContinue
-if (Test-Path "$env:LOCALAPPDATA\oedess\oedess.log") { Write-Host '--- log of oedess'; Get-Content "$env:LOCALAPPDATA\oedess\oedess.log" | Write-Host }
+$log = Get-Content "$env:LOCALAPPDATA\oedess\oedess.log" -ErrorAction SilentlyContinue
+Check 'nothing ever kept it from resting' (-not ($log -match '^no rest'))
+$log = @($log) -notmatch '^trace:'
+if ($log) { Write-Host '--- log of oedess'; $log | Write-Host }
 Write-Host ("{0:N0} s" -f $clock.Elapsed.TotalSeconds)
 if ($failures) { Write-Host "`n$($failures.Count) failed"; exit 1 }

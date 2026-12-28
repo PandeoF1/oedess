@@ -21,6 +21,12 @@ use crate::views::desk::DeskView;
 use crate::views::dock::DockView;
 use crate::window::Surface;
 
+/// The two windows of the snow. See `app/snow.rs`.
+pub struct Sheet {
+    pub veil: Surface,
+    pub net: Option<Surface>,
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Place {
     pub monitor: isize,
@@ -102,6 +108,8 @@ pub struct Screen {
     /// A window covers them entirely: no need to keep them up to date.
     pub widgets_covered: bool,
     pub widgets_raised: bool,
+    /// What falls in front of it all, while it snows.
+    pub sheet: Option<Sheet>,
 
     /// Shared between monitors that show the same picture the same way.
     pub wallpaper: Option<Rc<Backdrop>>,
@@ -156,6 +164,7 @@ impl Screen {
             live_seen: Vec::new(),
             live_idle: None,
             live_failed: false,
+            sheet: None,
             fullscreen: false,
             dark: false,
             crowded: false,

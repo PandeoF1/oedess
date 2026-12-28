@@ -1,6 +1,6 @@
 <p align="center"><img src="assets/logo.png" width="112" alt=""></p>
 <h1 align="center">Œdess</h1>
-<p align="center">A liquid glass desktop for Windows 11: dock, menu bar, launcher, terminal and files.<br>One 2.8 MB program written in Rust, without a web view, WinUI or a background service.</p>
+<p align="center">A liquid glass desktop for Windows 11: dock, menu bar, launcher, terminal and files.<br>One 3.1 MB program written in Rust, without a web view, WinUI or a background service.</p>
 <p align="center">
   <a href="https://oedess.pandeo.fr">Website</a> ·
   <a href="https://github.com/PandeoF1/oedess/releases">Download</a> ·
@@ -24,7 +24,7 @@
 - **Dock** at the bottom, on the left or on the right: continuous magnification, pinning, reordering, open windows, recycle bin.
 - **Menu bar**: the menus of the active application, music, memory, processor, graphics card, temperatures, controllers, phone, volume, network, battery and clock. Everything can be moved with the mouse or hidden. The icons of applications live there too.
 - **Phone**: plugged in with a cable, its battery, its free space, its files and its photos. Phone Link is one click away when it is installed.
-- **Launcher**: favorites and recent apps first, then all of them, filtered as you type (`vsc` finds Visual Studio Code). The star of an app makes it a favorite, a right click keeps it in the dock.
+- **Launcher**: favorites and recent apps first, then all of them, filtered as you type (`vsc` finds Visual Studio Code). It also finds actions (`shut down`, `dark`, `screenshot`) and works out sums (`12.5 * 8 + 20%`). The star of an app makes it a favorite, a right click keeps it in the dock.
 - **Alt+Tab** with live pictures, in the order windows were last used. The cross on a card, or `Delete`, closes the window.
 - **Terminal**: tabs, PowerShell, command prompt, Git Bash and WSL.
 - **Files**: tabs, list or grid, thumbnails, search, drag and drop, recycle bin.
@@ -32,10 +32,13 @@
 - **Notifications**: bubbles of glass below the bar instead of those of Windows, and a bell that lists those that wait. [Picture](docs/img/en/bubbles.jpg).
 - **Panels**: control centre, calendar, network, battery, processor, memory, graphics card, controllers, volume, music.
 - **Task manager** made of glass.
+- **Shutting down** is asked over the whole screen, with what is still open. Or with a second click, or not at all. [Picture](docs/img/en/leaving.jpg).
 - **Keep on top**: right click on any title bar, or `Ctrl+Alt+T`. With `Shift`, the menu of Windows opens instead.
 - **Screens off**: in black, or out of the desktop. `Ctrl+Alt+F10` turns off all the others, or everything back on.
 - **Merged title bars**, off by default: a maximized window lends its title bar to the menu bar.
 - **Prism Launcher**: Minecraft instances in the launcher and the dock.
+- **Updates** from GitHub, once a day: put in place while nobody is there, only announced, or never.
+- **Snow**, for those who look for it: it settles on windows, and can be rolled, thrown and piled up. [Picture](docs/img/en/snow.jpg).
 - **English and French**, in Settings → General.
 
 What replaces a part of Windows can be turned off in the settings.
@@ -44,11 +47,11 @@ What replaces a part of Windows can be turned off in the settings.
 
 From the [releases page](https://github.com/PandeoF1/oedess/releases):
 
-- `oedess-x.y.z-setup.exe` installs for the current user, without administrator rights. Run it again to upgrade. `/VERYSILENT` for a deployment, `/TASKS=autostart` to start with Windows.
+- `oedess-x.y.z-setup.exe` installs for the current user, without administrator rights. It keeps itself up to date from there: see `[updates]` in the settings. `/VERYSILENT` for a deployment, `/TASKS=autostart` to start with Windows.
 - `oedess-x.y.z-portable.zip` holds only the program and an example of settings.
 - `SHA256SUMS` checks both.
 
-The program is not signed: SmartScreen warns at the first start. Uninstalling gives the taskbar back and leaves your settings in `%APPDATA%\oedess`.
+The program is not signed yet: SmartScreen warns at the first start, and an antivirus may take a new program that listens to the keyboard for something else. See the [code signing policy](docs/code-signing.md). Uninstalling gives the taskbar back and leaves your settings in `%APPDATA%\oedess`.
 
 ## Using it
 
@@ -64,6 +67,7 @@ Start oedess. Start it again to open the settings. The taskbar of Windows is hid
 ```
 oedess --open terminal      open a terminal
 oedess --open files         open the files
+oedess --update             look for a newer version, and put it in place
 oedess --quit               quit
 oedess --restore            give the taskbar back, as a last resort
 ```
@@ -82,13 +86,13 @@ On battery saver, or without a graphics card, `live` behaves like `hybrid`.
 
 ## What it costs
 
-Measured on 27 December 2026 by `tools/smoke.ps1`, on GitHub's virtual machines (Windows Server 2025, 1920×1080):
+Measured on 28 December 2026 by `tools/smoke.ps1`, on GitHub's virtual machines (Windows Server 2025, 1920×1080):
 
 | | Processor (one core) | Private memory |
 | --- | --- | --- |
-| At rest, after starting | 0.16 % | 20 MB |
-| At rest, after opening everything | 0.14 to 0.19 % | 18 to 21 MB |
-| Guard of the taskbar | waiting | 1.2 to 1.7 MB |
+| At rest, after starting | 0.15 to 0.22 % | 20 to 24 MB |
+| At rest, after opening everything | 0.15 to 0.27 % | 19 to 24 MB |
+| Guard of the taskbar | waiting | 1.7 to 1.8 MB |
 
 These machines have no graphics card. On a real PC, the graphics driver adds memory of its own to the process. The terminal and the files run in a second process, which exists only while one of their windows is open.
 
@@ -100,7 +104,7 @@ In full screen, bar and dock are gone entirely. The Windows key brings them back
 
 ## Privacy
 
-Nothing is sent anywhere, with three exceptions that you turn on: the weather asks [open-meteo.com](https://open-meteo.com) about the city you wrote, the calendar reads the private iCal address you gave, and it asks Microsoft for your meetings once you have signed in. The password is typed in your browser; Windows keeps the key to the calendar encrypted, outside the settings, and signing out deletes it. No account of ours, no telemetry.
+Once a day, the list of versions is read on GitHub, which learns what any visitor of the page tells: `updates.mode = "off"` stops that. Nothing else is sent anywhere, with three exceptions that you turn on: the weather asks [open-meteo.com](https://open-meteo.com) about the city you wrote, the calendar reads the private iCal address you gave, and it asks Microsoft for your meetings once you have signed in. The password is typed in your browser; Windows keeps the key to the calendar encrypted, outside the settings, and signing out deletes it. No account of ours, no telemetry.
 
 ## Limits
 
@@ -116,3 +120,11 @@ Nothing is sent anywhere, with three exceptions that you turn on: the weather as
 ## Accessibility
 
 Everything has a name, a role and an action for Narrator and NVDA. The keyboard goes everywhere. Reduced motion, transparency off and high contrast are followed from Windows.
+
+## Code signing policy
+
+Who may sign a release, how it is built, which servers the program talks to and what it changes in Windows: [docs/code-signing.md](docs/code-signing.md). Releases are not signed yet.
+
+## License
+
+[MIT](LICENSE). One part comes from somebody else: the module that reads the temperature of Intel processors, from [PawnIO.Modules](https://github.com/namazso/PawnIO.Modules), is under [LGPL-2.1-or-later](crates/shell/pawnio/README.md).

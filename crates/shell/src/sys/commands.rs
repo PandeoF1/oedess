@@ -159,6 +159,7 @@ pub fn system(op: SystemOp) {
         SystemOp::About => apps::open("ms-settings:about"),
         SystemOp::Lock => drop(unsafe { LockWorkStation() }),
         SystemOp::Sleep => drop(std::thread::spawn(|| unsafe { SetSuspendState(false, false, false) })),
+        SystemOp::SignOut => shutdown(w!("/l")),
         SystemOp::Restart => shutdown(w!("/r /t 0")),
         SystemOp::ShutDown => shutdown(w!("/s /hybrid /t 0")),
     }

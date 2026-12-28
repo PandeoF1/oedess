@@ -7,8 +7,11 @@ mod events;
 mod notices;
 mod panes;
 mod popups;
+mod power;
 mod probe;
+mod snow;
 mod switch;
+mod update;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -18,7 +21,8 @@ use std::time::{Duration, Instant};
 
 use oedess_core::calendar::Date;
 use oedess_core::config::{
-    self, Appearance, City, Config, DeskIcons, Edge, Glass, GlassMode, Island, Knob, Module, Motion, Screens, Spot, Visibility, Widget,
+    self, Appearance, City, Config, Confirm, DeskIcons, Edge, Glass, GlassMode, Island, Knob, Module, Motion, Screens, Spot, Upgrade,
+    Visibility, Widget,
 };
 use oedess_core::field::{Field, Go};
 use oedess_core::geom::Rect;
@@ -27,9 +31,10 @@ use oedess_core::outlook::Trouble;
 use oedess_core::recent;
 use oedess_core::search;
 use oedess_core::style::{BarShape, System, Theme};
+use oedess_core::sum;
 use oedess_core::text::{Lang, S};
 use windows::Win32::Foundation::*;
-use windows::Win32::Graphics::Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmFlush, DwmGetWindowAttribute};
+use windows::Win32::Graphics::Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::Storage::FileSystem::*;
 use windows::Win32::System::Threading::INFINITE;
@@ -48,7 +53,7 @@ use crate::gfx::icons::IconId;
 use crate::live::Live;
 use crate::model::*;
 use crate::paint::Painter;
-use crate::screen::{Place, Screen, contains, leads_on, overlap, places};
+use crate::screen::{Place, Screen, Sheet, contains, leads_on, overlap, places};
 use crate::sys::apps::{self, Pin, Win, Windows};
 use crate::sys::audio::{Audio, Voice};
 use crate::sys::desktop::{self, Places};
@@ -65,6 +70,7 @@ use crate::sys::{
     about, agenda, caption, clipboard, commands, config_dir, firefox, heat, helper, look, menus, net, outlook, pads, phone, pictures,
     prism, stats, suite, taskbar, thermometer, wallpaper,
 };
+use crate::trace;
 use crate::ui::{Id, Input, Node, Role, Ui};
 use crate::views::bar::BarView;
 use crate::views::desk::{Layer, Thing};
@@ -74,7 +80,7 @@ use crate::views::probe::ProbeView;
 use crate::views::settings::{self, SettingsView, Written};
 use crate::views::switcher::Switcher;
 use crate::views::tasks::{self, TasksView};
-use crate::views::{MARGIN, Reveal, launcher, notices as view_notices, panel};
+use crate::views::{MARGIN, Reveal, launcher, notices as view_notices, panel, power as view_power};
 use crate::window::*;
 
 /// Marks the pictures of the desktop among those the shell is asked for.
@@ -90,9 +96,14 @@ const HOTKEY_LIGHTS: usize = 8;
 const HOTKEY_TITLE: usize = 9;
 
 enum Content {
-    Menu { entries: Vec<Entry>, armed: Option<usize> },
+    Menu {
+        entries: Vec<Entry>,
+        armed: Option<usize>,
+    },
     Panel(PanelKind),
     Switch(Switcher, Vec<Thumb>),
+    /// See `Model::leaving`.
+    Power,
 }
 
 struct Popup {
@@ -162,6 +173,8 @@ enum Gesture {
 
 /// How long the glass stands still for a screenshot.
 const SHOT: Duration = Duration::from_secs(4);
+/// The settings are read once nobody has touched the file for that long.
+const SETTLED: Duration = Duration::from_millis(40);
 
 pub struct App {
     ctl: HWND,
@@ -244,6 +257,8 @@ pub struct App {
     places: Places,
     /// Files came or went.
     files_at: Option<Instant>,
+    /// When to read the settings, and how many times that was tried.
+    config_at: Option<(Instant, u8)>,
     /// Tells when that happens. Only while we show them.
     desktops: Vec<HANDLE>,
     /// Explorer's icons are hidden, by us.
@@ -318,6 +333,10 @@ pub struct App {
     /// The programs used last, the latest first, and when to write that down.
     recents: Vec<recent::Recent>,
     recents_at: Option<Instant>,
+    updates: update::Updates,
+    snow: Option<snow::Snowing>,
+    /// When what the full screen asks goes ahead by itself.
+    leave_at: Option<Instant>,
     /// When Explorer, started again, can be told about the icons it has missed.
     icons_at: Option<Instant>,
     /// See `pass`.
@@ -327,6 +346,8 @@ pub struct App {
     captions: HashMap<isize, (Instant, u8)>,
     save_at: Option<Instant>,
     trim_at: Option<Instant>,
+    /// How frosted the glass was when the wallpapers were blurred last.
+    frosted: f32,
     quit: bool,
 }
 
@@ -397,6 +418,30 @@ fn class_of(h: HWND) -> String {
     let mut b = [0u16; 64];
     let n = unsafe { GetClassNameW(h, &mut b) }.max(0) as usize;
     String::from_utf16_lossy(&b[..n])
+}
+
+/// Says so, once, if something keeps the loop from ever resting: nothing on the screen would tell.
+struct Restless {
+    since: Instant,
+    times: u32,
+    told: bool,
+}
+
+impl Restless {
+    fn new() -> Self {
+        Self { since: Instant::now(), times: 0, told: false }
+    }
+
+    fn again(&mut self, what: impl FnOnce() -> String) {
+        self.times += 1;
+        if self.times == 1 << 14 {
+            if !self.told && self.since.elapsed() < Duration::from_secs(2) {
+                self.told = true;
+                crate::log(&format!("no rest: {}", what()));
+            }
+            (self.since, self.times) = (Instant::now(), 0);
+        }
+    }
 }
 
 impl App {
@@ -483,6 +528,7 @@ impl App {
             gpu: None,
             places: desktop::load_places(),
             files_at: None,
+            config_at: None,
             desktops: Vec::new(),
             icons_hidden: false,
             picked_at: None,
@@ -533,11 +579,15 @@ impl App {
             recent: Vec::new(),
             recents: std::fs::read_to_string(popups::recents_file()).map(|t| recent::read(&t)).unwrap_or_default(),
             recents_at: None,
+            updates: Default::default(),
+            snow: None,
+            leave_at: None,
             icons_at: None,
             pass_at: None,
             passing: false,
             save_at: None,
             trim_at: Some(now + Duration::from_secs(3)),
+            frosted: 0.0,
             quit: false,
         };
         me.model.outlook = Outlook { offered: outlook::offered(), on: outlook::known(), ..Default::default() };
@@ -642,25 +692,44 @@ impl App {
     // ---------------------------------------------------------------------------------------------------------- main loop
 
     pub fn run(mut self) -> Result<()> {
+        let (mut heard, mut rounds) = (Restless::new(), Restless::new());
+        trace::start();
         loop {
             let mut m = MSG::default();
-            while unsafe { PeekMessageW(&mut m, None, 0, 0, PM_REMOVE) }.as_bool() {
+            // Not all of them, should they never end: the rest of us has to go on. What is left does not let it sleep.
+            for _ in 0..256 {
+                if !unsafe { PeekMessageW(&mut m, None, 0, 0, PM_REMOVE) }.as_bool() {
+                    break;
+                }
+                heard.again(|| format!("message {:#x} for a window of class {:?}", m.message, class_of(m.hwnd)));
                 unsafe {
                     let _ = TranslateMessage(&m);
                     DispatchMessageW(&m);
                 }
             }
             while let Some(e) = next_event() {
+                let _t = trace::span(|| match e {
+                    Event::Message(WM_WINEVENT, what, _) => format!("window event {what:#x}"),
+                    Event::Message(m, ..) => format!("message {m:#x}"),
+                    _ => "input".into(),
+                });
                 self.event(e)?;
             }
-            self.timers()?;
+            {
+                let _t = trace::span(|| "timers".into());
+                self.timers()?;
+            }
             if self.quit {
                 self.save_recents();
                 break;
             }
-            if self.frame()? {
-                // Something is still moving: wait for the compositor, not for a guess.
-                let _ = unsafe { DwmFlush() };
+            let more = self.frame()?;
+            rounds.again(|| {
+                format!("more to draw: {more}, due: {:?}", self.next().map(|(i, t)| (i, t.checked_duration_since(Instant::now()))))
+            });
+            if more {
+                next_frame();
+                self.look_at_folders(0);
                 continue;
             }
             self.sleep();
@@ -670,13 +739,13 @@ impl App {
         Ok(())
     }
 
-    /// Blocks until a message, a file change or the next deadline. This is where the program spends its life.
-    fn sleep(&mut self) {
-        let now = Instant::now();
+    /// The next deadline, and which one of them it is.
+    fn next(&self) -> Option<(usize, Instant)> {
         let sampling = self.samples().then_some(self.sample_at);
         let beat = self.beats().then_some(self.beat_at);
-        let next = [
+        [
             Some(self.clock_at),
+            self.snow_next(),
             sampling,
             self.refresh_at,
             self.tray_at,
@@ -693,6 +762,10 @@ impl App {
             self.shot_until,
             self.save_at,
             self.recents_at,
+            self.leave_next(),
+            self.updates.next,
+            self.updates.away,
+            self.updates.arrived,
             self.icons_at,
             self.pass_at,
             self.trim_at,
@@ -703,20 +776,33 @@ impl App {
             self.bubbles_next(),
             self.switching.as_ref().and_then(Switching::next),
             self.probed.as_ref().map(|p| p.at),
+            self.config_at.map(|c| c.0),
         ]
         .into_iter()
         .chain(self.screens.iter().flat_map(|s| [s.hide_at, s.call_at, s.live_idle]))
-        .flatten()
-        .min();
-        let ms = next.map_or(INFINITE, |t| (t.saturating_duration_since(now).as_millis() as u32).saturating_add(1));
+        .enumerate()
+        .filter_map(|(i, t)| Some((i, t?)))
+        .min_by_key(|t| t.1)
+    }
+
+    /// Blocks until a message, a file change or the next deadline. This is where the program spends its life.
+    fn sleep(&mut self) {
+        let ms = self.next().map_or(INFINITE, |(_, t)| (t.saturating_duration_since(Instant::now()).as_millis() as u32).saturating_add(1));
+        self.look_at_folders(ms);
+    }
+
+    /// `ms`: for how long, unless there is something to do before. With 0 it does not wait: while things move on the screen, for as
+    /// long as it snows maybe, nobody sleeps.
+    fn look_at_folders(&mut self, ms: u32) {
         let handles: Vec<HANDLE> =
             std::iter::once(self.folder).chain(self.desktops.iter().copied()).filter(|h| *h != INVALID_HANDLE_VALUE).collect();
         let some = (!handles.is_empty()).then_some(&handles[..]);
-        let r = unsafe { MsgWaitForMultipleObjectsEx(some, ms, QS_ALLINPUT, MWMO_INPUTAVAILABLE) };
+        let input = if ms == 0 { Default::default() } else { QS_ALLINPUT };
+        let r = unsafe { MsgWaitForMultipleObjectsEx(some, ms, input, MWMO_INPUTAVAILABLE) };
         if let Some(h) = handles.get(r.0.wrapping_sub(WAIT_OBJECT_0.0) as usize) {
             let _ = unsafe { FindNextChangeNotification(*h) };
             if *h == self.folder {
-                self.reload_config();
+                self.config_at = Some((Instant::now() + SETTLED, 0));
             } else {
                 // A copy comes in many small steps.
                 self.files_at = Some(Instant::now() + Duration::from_millis(250));
@@ -729,6 +815,9 @@ impl App {
         let due = |t: Option<Instant>| t.is_some_and(|t| t <= now);
         self.switch_timers(now)?;
         self.probe_again()?;
+        if let Some((_, tries)) = self.config_at.take_if(|c| c.0 <= now) {
+            self.reload_config(tries);
+        }
         if due(self.files_at) {
             self.files_at = None;
             self.read_files();
@@ -818,6 +907,8 @@ impl App {
         }
         self.pane_timers();
         self.notice_timers()?;
+        self.leave_timer()?;
+        self.update_timers()?;
         // One question at a time.
         if due(self.phone_at) {
             self.phone_at = None;
@@ -1079,11 +1170,17 @@ impl App {
             let picture = on.live_picture.as_ref().filter(|_| p.surface.live).or(on.desktop());
             // Black, or the cover: white is written on both.
             let dark = matches!(content, Content::Panel(PanelKind::Media)) && model.bar.island.is_some_and(|i| i.open != Island::Glass);
-            let theme = if dark { &self.night } else { theme };
+            // The full screen is dark whatever the theme: it is the computer going out.
+            let theme = if dark || matches!(content, Content::Power) { &self.night } else { theme };
             p.surface.paint(&mut self.p, on.at.rect, env(theme, lang, pace, picture), |ui| match content {
                 Content::Menu { entries, armed } => menu::draw(ui, reveal, size, entries, *armed),
                 Content::Panel(kind) => panel::draw(ui, reveal, size, *kind, model),
                 Content::Switch(list, _) => list.draw(ui, reveal),
+                Content::Power => {
+                    if let Some(l) = &model.leaving {
+                        view_power::draw(ui, reveal, size, l);
+                    }
+                }
             })?;
             moving |= p.surface.moving;
         }
@@ -1116,7 +1213,7 @@ impl App {
         if moving {
             self.trim_at = Some(now + Duration::from_secs(5));
         }
-        Ok(moving)
+        Ok(moving | self.let_it_snow()?)
     }
 
     // ------------------------------------------------------------------------------------------------------ configuration
@@ -1181,7 +1278,31 @@ impl App {
         }
     }
 
+    /// After a change of the settings. Most of them have nothing to do with it.
+    fn blur_again(&mut self) -> Result<()> {
+        let frost = self.theme.frost;
+        if std::mem::replace(&mut self.frosted, frost) == frost {
+            return Ok(());
+        }
+        let mut done: Vec<*const Backdrop> = Vec::new();
+        for s in &self.screens {
+            // Monitors that show the same picture share it.
+            if let Some(b) = s.wallpaper.as_ref().filter(|b| !done.contains(&Rc::as_ptr(b))) {
+                done.push(Rc::as_ptr(b));
+                b.blur(&self.p.gfx, frost, Rect::new(0.0, 0.0, 1.0, 1.0))?;
+            }
+            // Behind it, maybe nothing moves: no new picture would come to show the difference.
+            if let Some(b) = &s.live_picture {
+                for a in &s.live_areas {
+                    b.blur(&self.p.gfx, frost, s.share(a))?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn load_wallpapers(&mut self) {
+        self.frosted = self.theme.frost;
         let mut wanted: Vec<(Source, Vec<isize>)> = Vec::new();
         for s in &self.screens {
             let (w, h) = s.size_px();
@@ -1195,9 +1316,13 @@ impl App {
     }
 
     /// Brings every surface and service in line with the configuration. Safe to call at any time.
-    fn configure(&mut self, wallpaper: bool) -> Result<()> {
+    fn resolve_theme(&mut self) {
         self.theme = Theme::resolve(&self.cfg, &self.sys);
         self.night = Theme::resolve(&Config { appearance: Appearance::Dark, ..self.cfg.clone() }, &self.sys);
+    }
+
+    fn configure(&mut self, wallpaper: bool) -> Result<()> {
+        self.resolve_theme();
         self.model.bar.island = self.cfg.bar.center.contains(&Module::Media).then(|| Isle::of(&self.cfg.bar));
         self.lang = Lang::pick(&self.cfg.language, &look::language());
         if suite::language() != self.lang {
@@ -1208,6 +1333,8 @@ impl App {
         suite::reload();
         self.refresh_at = Some(Instant::now());
         self.model.dark = self.theme.dark;
+        self.watch_updates();
+        (self.model.launcher.buttons, self.model.launcher.commands) = (self.cfg.launcher.buttons, self.cfg.launcher.commands);
         self.read_calendar();
         if self.widget(Widget::System) {
             self.model.about.disk = about::disk();
@@ -1215,17 +1342,7 @@ impl App {
         if wallpaper {
             self.load_wallpapers();
         } else {
-            for s in &self.screens {
-                if let Some(b) = &s.wallpaper {
-                    b.blur(&self.p.gfx, self.theme.frost, Rect::new(0.0, 0.0, 1.0, 1.0))?;
-                }
-                // Behind it, maybe nothing moves: no new picture would come to show the difference.
-                if let Some(b) = &s.live_picture {
-                    for a in &s.live_areas {
-                        b.blur(&self.p.gfx, self.theme.frost, s.share(a))?;
-                    }
-                }
-            }
+            self.blur_again()?;
         }
 
         match (self.cfg.bar.hide_taskbar && (self.cfg.bar.enabled || self.cfg.dock.enabled), self.taskbar_state) {
@@ -1322,6 +1439,7 @@ impl App {
         }
         self.watch_desktop();
         self.watch_notices();
+        self.watch_snow()?;
         self.arrange_desk();
         let media = |m: &[Module]| m.contains(&Module::Media);
         let b = &self.cfg.bar;
@@ -1452,8 +1570,15 @@ impl App {
         }
     }
 
-    fn reload_config(&mut self) {
-        let Ok(src) = std::fs::read_to_string(config_dir().join("config.toml")) else { return };
+    /// Many programs empty a file before they write it, and let nobody read it meanwhile. Windows speaks of the first of these steps,
+    /// and not always of the last one.
+    fn reload_config(&mut self, tries: u8) {
+        let src = std::fs::read_to_string(config_dir().join("config.toml"));
+        if src.as_ref().map_or(true, String::is_empty) && tries < 8 {
+            self.config_at = Some((Instant::now() + 3 * SETTLED, tries + 1));
+            return;
+        }
+        let Ok(src) = src else { return };
         if src == self.cfg_src || self.save_at.is_some() {
             return;
         }
@@ -1469,6 +1594,7 @@ impl App {
     }
 
     fn apply(&mut self, c: Config) {
+        let _t = trace::span(|| "settings".into());
         let old = std::mem::replace(&mut self.cfg, c);
         if old.font != self.cfg.font {
             self.new_atlas();
@@ -1484,6 +1610,32 @@ impl App {
             self.forget_recents();
         }
         self.model.disable = self.cfg.displays.disable;
+        // A slider moves these sixty times a second, and nothing has to be put anywhere else for them.
+        let rest = |c: &Config| Config {
+            snow: Default::default(),
+            power: Default::default(),
+            updates: Default::default(),
+            glass: Glass { mode: c.glass.mode, screenshots: c.glass.screenshots, ..Default::default() },
+            ..c.clone()
+        };
+        if rest(&old) == rest(&self.cfg) {
+            if old.glass != self.cfg.glass {
+                self.resolve_theme();
+                // The other windows of ours look the same.
+                suite::reload();
+                if let Err(e) = self.blur_again() {
+                    crate::log(&format!("the glass: {e}"));
+                }
+                self.panes_again();
+                self.surfaces().for_each(|s| s.dirty = true);
+            }
+            self.watch_updates();
+            if let Err(e) = self.watch_snow() {
+                crate::log(&format!("it cannot snow: {e}"));
+            }
+            self.redraw_settings();
+            return;
+        }
         self.clock_at = Instant::now();
         self.refresh();
         if let Err(e) = self.configure(false) {
@@ -1503,6 +1655,7 @@ impl App {
             Setting::Text(s) => toml_edit::Value::from(s),
             // Two decimals are plenty, and keep the file readable.
             Setting::Number(n) => ((n as f64 * 100.0).round() / 100.0).into(),
+            Setting::Whole(n) => i64::from(n).into(),
             Setting::Flag(b) => b.into(),
         };
         self.edit(|src| config::edit(src, path, Some(v.clone())));
@@ -1874,6 +2027,7 @@ impl App {
 
     /// Reads the list of windows again and derives the dock and the menu bar from it.
     fn refresh(&mut self) {
+        let _t = trace::span(|| "refresh".into());
         self.wins = self.windows.list();
         if self.tray.as_ref().is_some_and(Tray::reap) {
             self.read_tray();
@@ -1896,6 +2050,7 @@ impl App {
         self.dressed.retain(|k| wins.iter().any(|w| w.key == *k));
         let bare = self.wins.iter().filter(|w| apps::is_host(&w.key) && !self.dressed.contains(&w.key));
         let found: Vec<_> = bare.filter_map(|w| Some((w.key.clone(), pictures::of_window(HWND(w.hwnd as _))?))).collect();
+        let dressed = !found.is_empty();
         for (key, px) in found {
             if self.dressed.insert(key.clone()) && self.icon_found(key, &px).is_err() {
                 return;
@@ -1953,8 +2108,11 @@ impl App {
             });
         }
         self.load(jobs);
-        self.model.dock = items;
-        self.sync_dock();
+        // Mostly it is the same: this is also where the title of a window that counts its messages leads to.
+        if dressed || items != self.model.dock {
+            self.model.dock = items;
+            self.sync_dock();
+        }
 
         let app = match &front {
             Some(k) => self.label(k),
@@ -2035,6 +2193,7 @@ impl App {
 
     /// Leaves each monitor to the application that fills it, and brings the widgets up when the desktop is being shown.
     fn make_way(&mut self, front: HWND, ours: bool) {
+        let _t = trace::span(|| "make way".into());
         // Working on our own icons is no reason to take them away.
         let still = ours && self.screens.iter().any(|s| s.widgets_raised) && (self.is_desk(front.0 as isize) || self.popup.is_some());
         let desktop = !ours && is_desktop(front) || still;
@@ -2044,15 +2203,17 @@ impl App {
         unsafe { GetWindowThreadProcessId(front, Some(&mut pid)) };
         let shell = pid == self.explorer.0 || class_of(front) == "Windows.UI.Core.CoreWindow";
         let asks = !ours && !desktop && !shell && !front.is_invalid();
-        let up: Vec<HWND> =
-            self.wins.iter().map(|w| HWND(w.hwnd as _)).filter(|h| !unsafe { IsIconic(*h) }.as_bool() && !see_through(*h)).collect();
+        // Windows is asked once where each of them is.
+        let up = self.wins.iter().map(|w| HWND(w.hwnd as _)).filter(|h| !unsafe { IsIconic(*h) }.as_bool() && !see_through(*h));
+        let up: Vec<(HWND, RECT)> = up.map(|h| (h, visible_rect(h))).collect();
+        let rects: Vec<RECT> = up.iter().map(|w| w.1).collect();
         let v = self.cfg.dock.visibility;
         let menu = self.popup.as_ref().filter(|p| matches!(p.source, Action::DockMenu(_))).map(|p| p.screen);
         for (i, s) in self.screens.iter_mut().enumerate() {
             let r = s.at.rect;
             let mut full = asks && fills(front, &r);
-            for h in &up {
-                if full || !overlap(&visible_rect(*h), &r) {
+            for (h, at) in &up {
+                if full || !overlap(at, &r) {
                     continue;
                 }
                 full = fills(*h, &r);
@@ -2066,13 +2227,12 @@ impl App {
                 s.called = false;
                 s.show_fixtures();
             }
-            let rects: Vec<RECT> = up.iter().map(|h| visible_rect(*h)).collect();
             let solid = (self.cfg.bar.solid && s.is_topped(&self.theme, &rects)) as u8 as f32;
             if s.bar_solid.target != solid {
                 s.bar_solid.target = solid;
                 s.redraw_bar();
             }
-            let crowded = full || s.dock_rect().is_some_and(|d| up.iter().any(|h| overlap(&visible_rect(*h), &d)));
+            let crowded = full || s.dock_rect().is_some_and(|d| rects.iter().any(|w| overlap(w, &d)));
             if v == Visibility::Smart && s.crowded != crowded {
                 s.crowded = crowded;
                 if !crowded {
@@ -2085,12 +2245,13 @@ impl App {
                 }
             }
             if let Some(w) = &s.widgets {
-                let raised = desktop && !up.iter().any(|h| overlap(&visible_rect(*h), &r));
+                let raised = desktop && !rects.iter().any(|w| overlap(w, &r));
                 if s.widgets_raised != raised {
                     s.widgets_raised = raised;
                     w.raise(raised);
                     if raised {
-                        // It covers the monitor: not our own bar and dock.
+                        // It covers the monitor: not our own bar and dock, nor the snow.
+                        s.sheet.iter().for_each(Sheet::to_front);
                         s.to_front();
                     }
                 }
@@ -2141,6 +2302,8 @@ impl App {
     /// Puts a picture in the dock and wherever else the application appears.
     fn icon_found(&mut self, key: String, px: &[u8]) -> Result<()> {
         let id = self.p.icons.insert(&self.p.gfx, px)?;
+        // Finding it took more memory than keeping it.
+        self.trim_at = Some(Instant::now() + Duration::from_secs(5));
         for i in self.model.dock.iter_mut().filter(|i| i.key == key) {
             i.icon = Some(id);
         }
@@ -2191,6 +2354,7 @@ impl App {
 
     /// Decides, for each surface, whether the glass shows the refracted wallpaper or lets the system blur a window.
     fn covered(&mut self) {
+        let _t = trace::span(|| "covered".into());
         // Windows stops blurring to save the battery, and never does without a graphics card. Glass that keeps showing the
         // blurred wallpaper beats a grey hole.
         let blur = !self.saver && !self.p.gfx.software;
@@ -2625,6 +2789,8 @@ enum Anchor {
     /// Sits next to the dock: the icon, and the whole of the glass.
     Dock(Rect, Rect),
     Middle,
+    /// All of the monitor, edge to edge.
+    Whole,
     /// The top left corner of what it replaces.
     Same(f32, f32),
 }

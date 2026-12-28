@@ -23,6 +23,7 @@ impl App {
             }
             Content::Panel(kind) => panel::size(*kind, &self.model),
             Content::Switch(list, _) => list.size,
+            Content::Power => s.size(),
         };
         let (sw, sh) = s.size();
         // Position of the pane; the surface around it is larger by the shadow margin.
@@ -54,14 +55,21 @@ impl App {
             }
             // Whoever changes windows is in a hurry.
             Anchor::Middle if matches!(content, Content::Switch(..)) => ((sw - w) * 0.5, (sh - h) * 0.5, Reveal::done()),
-            Anchor::Middle => ((sw - w) * 0.5, (sh - h) * 0.42, Reveal::rising()),
+            Anchor::Middle | Anchor::Whole => ((sw - w) * 0.5, (sh - h) * 0.42, Reveal::rising()),
             Anchor::Same(x, y) => (x, y, Reveal::done()),
         };
         let (x, y) = (x.clamp(8.0, (sw - w - 8.0).max(8.0)), y.clamp(if drop.is_some() { 0.0 } else { 8.0 }, (sh - h - 8.0).max(8.0)));
-        let at = [s.at.rect.left + s.px(x - MARGIN), s.at.rect.top + s.px(y - MARGIN), s.px(size.0), s.px(size.1)];
+        let whole = matches!(content, Content::Power);
+        let at = if whole {
+            let (w, h) = s.size_px();
+            [s.at.rect.left, s.at.rect.top, w, h]
+        } else {
+            [s.at.rect.left + s.px(x - MARGIN), s.at.rect.top + s.px(y - MARGIN), s.px(size.0), s.px(size.1)]
+        };
         let title = match &content {
             Content::Menu { .. } => "Menu",
             Content::Switch(..) => S::Switcher.get(self.lang),
+            Content::Power => S::DoShutDown.get(self.lang),
             Content::Panel(k) => match k {
                 PanelKind::Cpu => S::Processor,
                 PanelKind::Memory => S::Memory,
@@ -84,11 +92,14 @@ impl App {
         };
         let mut surface = Surface::new(&self.p.gfx, &self.comp, title, Level::Popup, at, k)?;
         surface.exclude_from_capture(self.hidden);
-        if s.bar.as_ref().is_some_and(Surface::shown) && drop.is_none() {
+        if s.bar.as_ref().is_some_and(Surface::shown) && drop.is_none() && !whole {
             surface.let_through(s.at.rect.top + s.px(self.theme.bar_height + self.theme.bar_margin) - at[1]);
         }
         if matches!(content, Content::Panel(PanelKind::Launcher)) {
             surface.input.focus = Some(launcher::query());
+        }
+        if whole {
+            surface.input.focus = Some(view_power::sure());
         }
         // A meeting that was just moved: not at every glance either.
         let old = self.outlook_read.is_none_or(|t| t.elapsed() > Duration::from_secs(2 * 60));
@@ -182,6 +193,7 @@ impl App {
             self.read_calendar();
         }
         let screen = p.screen;
+        self.leave_at = None;
         self.closing.push(p);
         if detail {
             self.forget_processes();
@@ -260,12 +272,16 @@ impl App {
         if matches!(a, Action::Panel(PanelKind::Launcher | PanelKind::About | PanelKind::Displays)) {
             return Anchor::Middle;
         }
-        if matches!(a, Action::DeskMenu(_) | Action::Menu(MenuKind::Quick | MenuKind::Desk | MenuKind::Card(_) | MenuKind::Title)) {
+        if matches!(
+            a,
+            Action::DeskMenu(_) | Action::Menu(MenuKind::Quick | MenuKind::Desk | MenuKind::Card(_) | MenuKind::Title | MenuKind::Snow)
+        ) {
             let mut p = POINT::default();
             let _ = unsafe { GetCursorPos(&mut p) };
             let k = s.at.scale;
             let at = Rect::new((p.x - s.at.rect.left) as f32 / k, (p.y - s.at.rect.top) as f32 / k, 0.0, 0.0);
-            if matches!(a, Action::Menu(MenuKind::Title)) || s.widgets.as_ref().is_some_and(|w| w.input.pointer.is_some()) {
+            if matches!(a, Action::Menu(MenuKind::Title | MenuKind::Snow)) || s.widgets.as_ref().is_some_and(|w| w.input.pointer.is_some())
+            {
                 return Anchor::Same(at.x, at.y);
             }
             return match &s.dock {
@@ -312,10 +328,15 @@ impl App {
         let l = &mut self.model.launcher;
         l.page = 0;
         let q = search::fold(&l.query);
-        let mut found: Vec<(i32, usize)> =
-            l.programs.iter().enumerate().filter_map(|(i, p)| Some((search::score(&p.folded, &q)?, i))).collect();
-        found.sort_by_key(|(s, i)| (-s, *i));
+        let mut found: Vec<(i32, Hit)> =
+            l.programs.iter().enumerate().filter_map(|(i, p)| Some((search::score(&p.folded, &q)?, Hit::Program(i)))).collect();
+        if l.commands {
+            found.extend(Tool::ALL.into_iter().filter_map(|t| Some((t.score(&q, self.lang)?, Hit::Tool(t)))));
+        }
+        // Those that do as well stay in the order they came in.
+        found.sort_by_key(|(s, _)| -s);
         l.found = found.into_iter().map(|f| f.1).collect();
+        l.sum = if self.cfg.launcher.sums { sum::solve(&l.query) } else { None };
         self.fill_home();
         self.load_program_icons();
     }
@@ -390,8 +411,9 @@ impl App {
     pub(super) fn load_program_icons(&mut self) {
         let l = &self.model.launcher;
         let page = launcher::shown(l).into_iter();
+        let page = page.filter_map(|h| if let Hit::Program(i) = h { l.programs.get(i) } else { None });
         let missing: Vec<Job> =
-            page.map(|i| &l.programs[i].target).filter(|t| self.asked.insert((*t).clone())).map(|t| Job::ProgramIcon(t.clone())).collect();
+            page.map(|p| &p.target).filter(|t| self.asked.insert((*t).clone())).map(|t| Job::ProgramIcon(t.clone())).collect();
         self.load(missing);
         self.redraw_popup();
     }
@@ -468,7 +490,8 @@ impl App {
         if matches!(vk, VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN) {
             self.model.launcher.selected = false;
         }
-        let programs: Vec<Node> = p.surface.nodes.iter().filter(|n| matches!(n.action, Some(Action::Open(_)))).cloned().collect();
+        let answer = |n: &&Node| matches!(n.action, Some(Action::Open(_))) || n.role == Role::MenuItem;
+        let programs: Vec<Node> = p.surface.nodes.iter().filter(answer).cloned().collect();
         let on = p.surface.input.keyboard.then_some(p.surface.input.focus).flatten();
         let at = programs.iter().position(|n| Some(n.id) == on);
         let step = match vk {
@@ -488,8 +511,9 @@ impl App {
             VK_RETURN if on.is_none() || on == Some(launcher::query()) => {
                 // From the list rather than from the screen, which a fast typist is ahead of.
                 let l = &self.model.launcher;
-                if let Some(i) = launcher::shown(l).first() {
-                    self.act(Action::Open(l.programs[*i].target.clone()))?;
+                let first = || launcher::shown(l).first().and_then(|h| launcher::action(*h, &self.model));
+                if let Some(a) = if l.sum.is_some() { Some(Action::CopySum) } else { first() } {
+                    self.act(a)?;
                 }
                 return Ok(true);
             }

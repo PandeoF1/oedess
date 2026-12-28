@@ -1,11 +1,12 @@
 use oedess_core::geom::Rect;
 use oedess_core::text::{Lang, S};
 use oedess_core::tiling::Tile;
+use oedess_core::update::{self, Version};
 
 use super::{MARGIN, Reveal};
 use crate::gfx::draw::{Align, Draw};
 use crate::gfx::glyphs::Glyph;
-use crate::model::{Action, MenuKind, PanelKind, SystemOp, WindowOp};
+use crate::model::{Action, MenuKind, PanelKind, Setting, SystemOp, WindowOp};
 use crate::ui::{BODY, CAPTION, Node, Role, Ui, id};
 
 const ROW: f32 = 28.0;
@@ -35,6 +36,10 @@ pub struct Space {
     pub screens: usize,
     /// The window already stays above the others.
     pub on_top: bool,
+    /// Shutting down wants a second click there, rather than the whole screen.
+    pub twice: bool,
+    /// A newer version waits to be put in place.
+    pub update: Option<Version>,
 }
 
 impl Entry {
@@ -94,7 +99,14 @@ pub fn entries(kind: MenuKind, l: Lang, space: Space) -> Vec<Entry> {
     let keys = |s: S, hint, k: &'static [u16]| Entry::new(s.get(l), hint, Action::Keys(k));
     let win = |s: S, op| Entry::new(s.get(l), "", Action::Window(op));
     let sys = |s: S, op| Entry::new(s.get(l), "", Action::System(op));
+    let out = |s: S, op| if space.twice { sys(s, op).confirm() } else { Entry::new(s.get(l), "", Action::Power(op)) };
     match kind {
+        MenuKind::System if space.update.is_some() => {
+            let v = update::name(space.update.unwrap_or_default());
+            let first = Entry::new(S::UpdateTo.get(l).replace("{}", &v), "", Action::InstallUpdate);
+            let rest = entries(kind, l, Space { update: None, ..space });
+            [first, Entry::rule()].into_iter().chain(rest).collect()
+        }
         MenuKind::System => vec![
             Entry::new(S::ThisPc.get(l), "", Action::Panel(PanelKind::About)),
             Entry::rule(),
@@ -105,9 +117,9 @@ pub fn entries(kind: MenuKind, l: Lang, space: Space) -> Vec<Entry> {
             Entry::new(S::ProbeMenu.get(l), "", Action::OpenProbe),
             Entry::rule(),
             sys(S::Lock, SystemOp::Lock),
-            sys(S::Sleep, SystemOp::Sleep),
-            sys(S::Restart, SystemOp::Restart).confirm(),
-            sys(S::ShutDown, SystemOp::ShutDown).confirm(),
+            Entry::new(S::Sleep.get(l), "", Action::Power(SystemOp::Sleep)),
+            out(S::Restart, SystemOp::Restart),
+            out(S::ShutDown, SystemOp::ShutDown),
             Entry::rule(),
             Entry::new(S::Quit.get(l), "", Action::Quit),
         ],
@@ -181,6 +193,12 @@ pub fn entries(kind: MenuKind, l: Lang, space: Space) -> Vec<Entry> {
         MenuKind::Card(w) => {
             vec![Entry::new(S::RemoveWidget.get(l), "", Action::Widget(w)), Entry::new(S::ChooseWidgets.get(l), "", Action::ChooseWidgets)]
         }
+        MenuKind::Snow => vec![
+            Entry::new(S::SweepSnow.get(l), "", Action::Sweep),
+            Entry::new(S::SnowSettings.get(l), "", Action::SnowSettings),
+            Entry::rule(),
+            Entry::new(S::StopSnow.get(l), "", Action::Set("snow.enabled", Setting::Flag(false))),
+        ],
         MenuKind::Front | MenuKind::Input | MenuKind::App(_) | MenuKind::Desk => Vec::new(),
     }
 }

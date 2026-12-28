@@ -78,6 +78,21 @@ right = ["tray", "memory", "cpu", "gpu", "gamepads", "phone", "volume", "network
 windows_key = true          # the Windows key alone opens it, instead of the Start menu
 recent = true               # the first page shows what was opened last; false forgets it
 favorites = []              # the star of an application in the launcher puts it here
+buttons = true              # settings, lock, sleep, restart and shut down at its foot
+commands = true             # the same and a few others among the answers: type "restart", "dark" or "screenshot"
+sums = true                 # 12.5 * 8 + 20% : Enter copies the result
+
+[power]
+confirm = "screen"          # screen: asks over the whole screen | click: a second click in the menu | never
+countdown = 0               # 0..120: seconds before it goes ahead without an answer, 0 waits
+sleep = false               # ask before sleeping too
+
+[updates]
+# Once a day, the list of versions is read on GitHub. Nothing about you or this computer is sent.
+# auto:   a new version is downloaded, checked, and put in place while nobody is using the computer.
+# notify: it is downloaded and waits for you to say so.
+# off:    nobody is asked.
+mode = "auto"
 
 [desktop]
 icons = "windows"           # windows | own (ours, wherever you put them) | none (only the widgets, or nothing at all)
@@ -125,3 +140,12 @@ font = ""                   # empty: Cascadia Mono
 size = 13.0
 opacity = 0.35              # 0: as clear as the other panels, 1: plain
 scrollback = 5000           # lines that are remembered
+
+[snow]                      # also: type "snow" in the launcher
+enabled = false             # never over a game or a film that fills the screen
+amount = 1.0                # 0.1..2: from a few flakes to a storm
+size = 1.0                  # 0.5..2
+wind = 0.2                  # -1..1: below 0, towards the left
+depth = 0.5                 # 0..1: how deep it gets on windows and at the foot of the screen, 0 = it does not settle
+play = true                 # take it in hand: roll it, throw it, and put one big ball on another
+screens = "all"             # all | primary

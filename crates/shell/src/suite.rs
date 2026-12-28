@@ -17,7 +17,6 @@ use oedess_core::geom::Rect;
 use oedess_core::style::{System, Theme};
 use oedess_core::text::{Lang, S};
 use windows::Win32::Foundation::*;
-use windows::Win32::Graphics::Dwm::DwmFlush;
 use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint, MonitorFromWindow,
 };
@@ -298,7 +297,7 @@ pub fn run(kind: Kind, folder: &str) -> Result<()> {
         }
         turn();
         if SUITE.with_borrow(|s| s.as_ref().unwrap().wins.iter().any(|w| w.s.moving && !w.hidden)) {
-            let _ = unsafe { DwmFlush() };
+            next_frame();
         }
     }
     // The windows are gone. What remains is not worth the time it takes to put away.
