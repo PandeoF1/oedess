@@ -12,6 +12,7 @@ Un plantage de moins.
 
 - Œdess pouvait planter quand la sortie son changeait : au démarrage de Windows, ou en branchant un casque.
 - Le chapeau d'un bonhomme de neige cassé était un carré noir.
+- L'icône du programme était encore l'ancienne.
 
 ## 0.5.0 - 2026-12-28
 
