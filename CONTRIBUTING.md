@@ -27,7 +27,7 @@ Code, comments and commit messages are in English. Texts of the interface go in 
 
 `tools/smoke.ps1` uses oedess like a person would, and measures it. **It is made for a machine one can throw away**: it clicks everywhere, changes the wallpaper and restarts the Explorer. `tools/installer.ps1` installs, upgrades and uninstalls. The CI runs both.
 
-On a branch, the CI only tries what the changes touch since the last run that passed: `tools/changed.sh` says what. Everything is tried on `main`, for a release, by hand, or when the commit message contains `[full]`. `tools/share.sh` shares it between several desktops that run at once.
+On a branch, the CI only tries what the changes touch since the last run that passed: `tools/changed.sh` says what. Everything is tried on `main`, for a release, by hand, or when the commit message contains `[full]`. What has passed once is not built a second time: `tools/plan.sh` finds the run that had the same files. `[pictures]` in the message draws the pictures of the site again, and leaves them with the run.
 
 ## Pictures and site
 
