@@ -739,8 +739,9 @@ if (Want 'live') {
     $env:OEDESS_LIVE = $null
     $dock = [Win]::Ours('Dock')
     $notepad.Refresh()
+    # The dock stays under the pointer, which the first steps have left there.
+    [void][Win]::SetCursorPos(960, 500)
     [void][Win]::ShowWindow($notepad.MainWindowHandle, 3)
-    # It leaves by itself, which takes longer right after a start: how long is worth knowing.
     $since = [Diagnostics.Stopwatch]::StartNew(); Start-Sleep 1
     $rests = Until 5 { -not [Win]::Hidden($dock) }
     Write-Host ("        the dock was away after {0:N1} s, on screen: {1}" -f $since.Elapsed.TotalSeconds, [Win]::IsWindowVisible($dock))
