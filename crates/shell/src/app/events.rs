@@ -826,10 +826,22 @@ impl App {
                     self.covered();
                     return Ok(());
                 }
+                if lp == crate::live::HELD {
+                    // What it holds gets older and older.
+                    s.live_held = true;
+                    s.live_seen.clear();
+                    self.covered();
+                    return Ok(());
+                }
                 let mut new = Vec::new();
                 if let Some(l) = &s.live {
                     new = l.handled();
                     self.counts.captures += 1;
+                }
+                if std::mem::take(&mut s.live_held) {
+                    // Our glass is on this one: it could be seen until now. The next one comes as soon as it is not.
+                    self.covered();
+                    return Ok(());
                 }
                 let at = s.at.rect;
                 let new: Vec<RECT> = new

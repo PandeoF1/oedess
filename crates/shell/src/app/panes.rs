@@ -1,5 +1,7 @@
 //! The glass of the windows the dock opens itself: settings, task manager, diagnostics. Like terminals and folders, they look at
 //! the windows behind them one by one, and never hide from captures: that is how they see each other, whichever is in front.
+//!
+//! Where a monitor cannot be copied as a whole, see `Screen::alone`, the bar, the dock and the panels there do the same.
 
 use super::*;
 use crate::behind::{self, Behind};
@@ -14,6 +16,24 @@ pub(super) struct Pane {
     look_at: Option<Instant>,
     take_at: Option<Instant>,
     taken: Instant,
+}
+
+/// A monitor: where it is, and what its desktop looks like.
+#[derive(Clone, Copy)]
+pub(super) struct Ground<'a> {
+    pub at: RECT,
+    pub wall: Option<&'a Backdrop>,
+}
+
+impl<'a> Ground<'a> {
+    pub fn of(s: &'a Screen) -> Self {
+        Self { at: s.at.rect, wall: s.desktop() }
+    }
+}
+
+/// `r` with room for a shadow around it, as our windows and panels have.
+pub(super) fn grown(r: RECT, scale: f32) -> RECT {
+    shrink(r, -MARGIN * scale)
 }
 
 impl Pane {
@@ -33,19 +53,25 @@ impl Pane {
         self.behind.picture.is_some() && self.behind.area.right > self.behind.area.left
     }
 
-    /// What to draw through the glass, and the part of the desktop that it holds.
-    pub fn picture<'a>(panes: &'a mut [Self], s: &Surface, on: &'a Screen, gfx: &Gfx, frost: f32) -> Result<(RECT, Option<&'a Backdrop>)> {
-        let wall = on.desktop();
+    /// What to draw through the glass of `s`, which covers `whole`, and the part of the desktop that it holds.
+    pub fn picture<'a>(
+        panes: &'a mut [Self],
+        s: &Surface,
+        whole: RECT,
+        on: Ground<'a>,
+        gfx: &Gfx,
+        frost: f32,
+    ) -> Result<(RECT, Option<&'a Backdrop>)> {
         let Some(p) = panes.iter_mut().find(|p| p.hwnd == s.hwnd.0 as isize && p.has()).filter(|_| s.picture.target > 0.0) else {
-            return Ok((on.at.rect, wall));
+            return Ok((on.at, on.wall));
         };
         // It may have moved since. As long as none of the windows there has come, what was seen last does better than the bare
         // wallpaper: that would be a flash of colour.
-        let (own, area) = reach(s.screen_rect(), s.scale, on);
+        let (own, area) = reach(whole, s.scale, on.at);
         // Before it is drawn there, not after: another window may have come into view.
         let looked = p.behind.looked == area || p.behind.look(s.hwnd, own, area).is_ok();
         if looked && p.sees() && !p.behind.resting {
-            p.behind.compose(gfx, wall.map(|w| (w, on.at.rect)), area, short(on), frost)?;
+            p.behind.compose(gfx, on.wall.map(|w| (w, on.at)), area, short(on.at), frost)?;
         }
         Ok((p.behind.area, p.behind.picture.as_ref()))
     }
@@ -53,8 +79,8 @@ impl Pane {
 
 /// The pane that `whole`, a window and its shadow, is about; and the part of the desktop that shows through it, as far as its
 /// glass reaches past its edges.
-fn reach(whole: RECT, scale: f32, on: &Screen) -> (RECT, RECT) {
-    let (own, m) = (shrink(whole, MARGIN * scale), on.at.rect);
+fn reach(whole: RECT, scale: f32, m: RECT) -> (RECT, RECT) {
+    let own = shrink(whole, MARGIN * scale);
     let r = shrink(own, -100.0 * scale);
     let area = RECT {
         left: r.left.max(m.left).min(whole.left),
@@ -65,9 +91,8 @@ fn reach(whole: RECT, scale: f32, on: &Screen) -> (RECT, RECT) {
     (own, area)
 }
 
-fn short(on: &Screen) -> u32 {
-    let (w, h) = on.size_px();
-    w.min(h) as u32
+fn short(m: RECT) -> u32 {
+    (m.right - m.left).min(m.bottom - m.top) as u32
 }
 
 impl App {
@@ -76,11 +101,33 @@ impl App {
         a.iter_mut().map(|s| &mut s.0).chain(b.iter_mut().map(|t| &mut t.0)).chain(c.iter_mut().map(|t| &mut t.0))
     }
 
+    /// All that looks for itself, with what it covers, shadow included, and its scale.
+    pub(super) fn lookers(&self) -> Vec<(HWND, RECT, f32)> {
+        let mine = |s: &Surface| (s.hwnd, s.screen_rect(), s.scale);
+        let windows = self.settings.iter().map(|s| &s.0).chain(self.tasks.iter().map(|t| &t.0)).chain(self.probe.iter().map(|t| &t.0));
+        let mut all: Vec<_> = windows.map(mine).collect();
+        if !self.may_live() || !self.screens.iter().any(Screen::alone) {
+            return all;
+        }
+        for s in self.screens.iter().filter(|s| s.alone()) {
+            // Without islands there is no glass up there.
+            let bar = s.bar.iter().filter(|b| b.shown() && self.theme.bar_shape == BarShape::Islands);
+            all.extend(bar.map(|b| (b.hwnd, grown(b.screen_rect(), b.scale), b.scale)));
+            // The surface is much larger than the dock it holds.
+            if let (Some(d), Some(r)) = (s.dock.as_ref().filter(|_| s.dock_seen()), s.dock_rect()) {
+                all.push((d.hwnd, grown(r, d.scale), d.scale));
+            }
+        }
+        let floating = self.popup.iter().chain(&self.closing).map(|p| &p.surface).chain(self.bubbles.iter().map(|b| &b.surface));
+        all.extend(floating.filter(|s| self.screens[home(&self.screens, &s.screen_rect())].alone()).map(mine));
+        all
+    }
+
     /// Chooses what shows through them. `over`: those that have a window behind them, which Windows blurs until we have its picture.
-    pub(super) fn glaze(&mut self, over: &[isize], blur: bool) {
+    pub(super) fn glaze(&mut self, all: &[(HWND, RECT, f32)], over: &[isize], blur: bool) {
         let see = self.may_live() && !self.blind;
         let now = Instant::now();
-        let all: Vec<isize> = self.own_windows().map(|s| s.hwnd.0 as isize).collect();
+        let all: Vec<isize> = all.iter().map(|l| l.0.0 as isize).collect();
         self.panes.retain(|p| see && all.contains(&p.hwnd));
         for h in all {
             if see && self.panes.iter().all(|p| p.hwnd != h) {
@@ -94,7 +141,7 @@ impl App {
             }
             let seen = self.panes.iter().any(|p| p.hwnd == h && p.sees());
             let target = if blur && !seen && over.contains(&h) { 0.0 } else { 1.0 };
-            let Some(s) = self.own_windows().find(|s| s.hwnd.0 as isize == h) else { continue };
+            let Some(s) = self.surfaces().find(|s| s.hwnd.0 as isize == h) else { continue };
             s.live = false;
             if s.picture.target != target {
                 s.picture.target = target;
@@ -134,20 +181,22 @@ impl App {
         if behind::moved() {
             self.panes.iter_mut().for_each(|p| p.look_at = Some(now));
         }
+        if !self.panes.iter().any(|p| due(p.look_at) || due(p.take_at)) {
+            return;
+        }
+        let all = self.lookers();
         for i in 0..self.panes.len() {
             let (h, look) = (self.panes[i].hwnd, due(self.panes[i].look_at));
             if !look && !due(self.panes[i].take_at) {
                 continue;
             }
-            let Some((hwnd, whole, scale)) =
-                self.own_windows().find(|s| s.hwnd.0 as isize == h).map(|s| (s.hwnd, s.screen_rect(), s.scale))
-            else {
+            let Some(&(hwnd, whole, scale)) = all.iter().find(|l| l.0.0 as isize == h) else {
                 self.panes[i].look_at = None;
                 self.panes[i].take_at = None;
                 continue;
             };
             if look {
-                let (own, area) = reach(whole, scale, &self.screens[home(&self.screens, &whole)]);
+                let (own, area) = reach(whole, scale, self.screens[home(&self.screens, &whole)].at.rect);
                 self.panes[i].look_at = None;
                 if let Err(e) = self.panes[i].behind.look(hwnd, own, area) {
                     crate::log(&format!("the windows behind cannot be seen, Windows blurs instead: {e}"));
@@ -155,11 +204,11 @@ impl App {
                     return self.covered();
                 }
             }
-            self.take_behind(i);
+            self.take_behind(i, whole, scale);
         }
     }
 
-    fn take_behind(&mut self, i: usize) {
+    fn take_behind(&mut self, i: usize, whole: RECT, scale: f32) {
         let h = self.panes[i].hwnd;
         let p = &mut self.panes[i];
         (p.taken, p.take_at) = (Instant::now(), None);
@@ -175,15 +224,12 @@ impl App {
             return;
         }
         let frost = self.theme.frost;
-        let Self { p, panes, screens, settings, tasks, probe, .. } = self;
-        let mut all =
-            settings.iter_mut().map(|s| &mut s.0).chain(tasks.iter_mut().map(|t| &mut t.0)).chain(probe.iter_mut().map(|t| &mut t.0));
-        let Some(s) = all.find(|s| s.hwnd.0 as isize == h) else { return };
-        let on = &screens[home(screens, &s.screen_rect())];
-        let wall = on.desktop().map(|w| (w, on.at.rect));
-        if let Err(e) = panes[i].behind.compose(&p.gfx, wall, reach(s.screen_rect(), s.scale, on).1, short(on), frost) {
+        let on = Ground::of(&self.screens[home(&self.screens, &whole)]);
+        let wall = on.wall.map(|w| (w, on.at));
+        if let Err(e) = self.panes[i].behind.compose(&self.p.gfx, wall, reach(whole, scale, on.at).1, short(on.at), frost) {
             crate::log(&format!("the windows behind: {e}"));
         }
+        let Some(s) = self.surfaces().find(|s| s.hwnd.0 as isize == h) else { return };
         if !before || s.picture.target != 1.0 {
             s.picture.target = 1.0;
         }

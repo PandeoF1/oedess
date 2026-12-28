@@ -2,8 +2,8 @@ use std::collections::HashMap;
 
 use oedess_core::color::Color;
 use oedess_core::config::{
-    Appearance, City, Config, Confirm, DeskIcons, Edge, GlassMode, IconLook, Island, Knob, Mirror, Module, Motion, Place, Screens, Spot,
-    Style, Upgrade, Visibility, Wide, Widget,
+    Appearance, City, Config, Confirm, DeskIcons, Edge, GlassMode, IconLook, Island, Knob, Mirror, Module, Motion, Place, Screens, Shape,
+    Spot, Style, Upgrade, Visibility, Wide, Widget,
 };
 use oedess_core::field::Field;
 use oedess_core::firefox::State;
@@ -364,6 +364,10 @@ fn appearance(ui: &mut Ui, p: &mut Page, c: &Config, m: &Model) {
         ui.focus_ring(nid, r, 14.0);
     }
     p.y += 280.0;
+    // What one takes from another style more than anything else, without looking for it in the other pages.
+    let g = p.group(ui, 2);
+    bar_shape(ui, p, g, 0, S::MenuBar, c);
+    icon_look(ui, p, g, 1);
     let g = p.group(ui, 4);
     let round = c.roundness.unwrap_or(0.5);
     p.slide(ui, g, 3, S::Roundness, unit(round), pct(round), |v| Action::Set("roundness", Setting::Number((v * 100.0).round() / 100.0)));
@@ -396,6 +400,24 @@ fn appearance(ui: &mut Ui, p: &mut Page, c: &Config, m: &Model) {
         p.y += h + 10.0;
     }
     p.link(ui, S::LockPicture, Action::System(SystemOp::LockPicture));
+}
+
+fn bar_shape(ui: &mut Ui, p: &mut Page, g: Rect, i: usize, label: S, c: &Config) {
+    let shape = |s, v: Shape| (s, c.bar.shape == v, text("bar.shape", v.key()));
+    let all = vec![shape(S::AsStyle, Shape::Auto), shape(S::ShapeLine, Shape::Line), shape(S::ShapeIslands, Shape::Islands)];
+    p.choice(ui, g, i, label, "bar-shape", 350.0, all);
+}
+
+fn icon_look(ui: &mut Ui, p: &mut Page, g: Rect, i: usize) {
+    let now = ui.t.icon_look;
+    let look = |s, v: IconLook| (s, now == v, text("dock.icons", v.key()));
+    let all = vec![
+        look(S::IconTile, IconLook::Tile),
+        look(S::IconNatural, IconLook::Natural),
+        look(S::IconMono, IconLook::Mono),
+        look(S::IconTinted, IconLook::Tinted),
+    ];
+    p.choice(ui, g, i, S::Icons, "icons", 350.0, all);
 }
 
 fn miniature(ui: &mut Ui, r: Rect, style: Style, c: &Config) {
@@ -553,7 +575,7 @@ fn music(ui: &mut Ui, p: &mut Page, c: &Config) {
 
 fn dock(ui: &mut Ui, p: &mut Page, c: &Config) {
     let t = ui.t;
-    let (size, mag, look) = (t.icon_size, t.magnification, t.icon_look);
+    let (size, mag) = (t.icon_size, t.magnification);
     let zoom = mag > 1.0;
     let g = p.group(ui, if zoom { 3 } else { 2 });
     p.slide(ui, g, 0, S::IconSize, Range { value: size, min: 24.0, max: 96.0 }, format!("{size:.0}"), |v| {
@@ -566,21 +588,7 @@ fn dock(ui: &mut Ui, p: &mut Page, c: &Config) {
         });
     }
     let g = p.group(ui, 2);
-    let icons = |s, v: IconLook| (s, look == v, text("dock.icons", v.key()));
-    p.choice(
-        ui,
-        g,
-        0,
-        S::Icons,
-        "icons",
-        350.0,
-        vec![
-            icons(S::IconTile, IconLook::Tile),
-            icons(S::IconNatural, IconLook::Natural),
-            icons(S::IconMono, IconLook::Mono),
-            icons(S::IconTinted, IconLook::Tinted),
-        ],
-    );
+    icon_look(ui, p, g, 0);
     let vis = |s, v: Visibility| (s, c.dock.visibility == v, text("dock.visibility", v.key()));
     p.choice(
         ui,
@@ -663,10 +671,11 @@ fn bar(ui: &mut Ui, p: &mut Page, c: &Config, m: &Model) {
     p.slide(ui, g, 2, S::BarHeight, Range { value: h, min: 22.0, max: 48.0 }, format!("{h:.0}"), |v| {
         Action::Set("bar.height", Setting::Number(v.round()))
     });
-    let g = p.group(ui, 2);
-    p.choice(ui, g, 0, S::ScreensLabel, "bar-screens", 200.0, screens("bar.screens", c.bar.screens));
+    let g = p.group(ui, 3);
+    bar_shape(ui, p, g, 0, S::Shape, c);
+    p.choice(ui, g, 1, S::ScreensLabel, "bar-screens", 200.0, screens("bar.screens", c.bar.screens));
     let wide = |s, v: Wide| (s, c.bar.ultrawide == v, text("bar.ultrawide", v.key()));
-    p.choice(ui, g, 1, S::Ultrawide, "ultrawide", 230.0, vec![wide(S::WideEdges, Wide::Edges), wide(S::WideCenter, Wide::Center)]);
+    p.choice(ui, g, 2, S::Ultrawide, "ultrawide", 230.0, vec![wide(S::WideEdges, Wide::Edges), wide(S::WideCenter, Wide::Center)]);
     let pieces: Vec<Module> = Module::ALL.iter().copied().filter(|m| !matches!(m, Module::Logo | Module::App | Module::Menus)).collect();
     let shown = |k: &Module| [&c.bar.left, &c.bar.center, &c.bar.right].iter().any(|l| l.contains(k));
     let g = p.group(ui, pieces.len().div_ceil(PER_ROW));

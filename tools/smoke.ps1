@@ -796,7 +796,7 @@ if (Want 'live') {
     $g = [System.Drawing.Graphics]::FromImage($b); $g.Clear([System.Drawing.Color]::Blue); $g.Dispose(); $b.Save($blue); $b.Dispose()
     [void][Win]::SystemParametersInfo(20, 0, $blue, 3)
     [void][Win]::ShowWindow($notepad.MainWindowHandle, 6)
-    $grey = Start-Process powershell -PassThru -WindowStyle Hidden -ArgumentList '-NoProfile', '-Command', @"
+    $greys = @"
 Add-Type -AssemblyName System.Windows.Forms
 foreach (`$r in @(200, 0, 1400, 850), @(200, 850, 1400, 230)) {
     `$f = New-Object Windows.Forms.Form -Property @{ FormBorderStyle = 'None'; StartPosition = 'Manual'; Text = 'Grey'; BackColor = [Drawing.Color]::FromArgb(60, 60, 60) }
@@ -804,6 +804,7 @@ foreach (`$r in @(200, 0, 1400, 850), @(200, 850, 1400, 230)) {
 }
 [Windows.Forms.Application]::Run()
 "@
+    $grey = Start-Process powershell -PassThru -WindowStyle Hidden -ArgumentList '-NoProfile', '-Command', $greys
     [void](Until 10 { [Win]::Named('Grey') -ne [IntPtr]::Zero }); Start-Sleep 2
     Start-Process $Exe -Wait
     [void](Until 5 { [Win]::Settings() -ne [IntPtr]::Zero }); Start-Sleep 2
@@ -835,6 +836,26 @@ foreach (`$r in @(200, 0, 1400, 850), @(200, 850, 1400, 230)) {
     Write-Host "        difference the widgets make behind the glass: $([int]($sum / 400))"
     Check 'widgets show through the windows above them' ($sum / 400 -gt 6)
     Send '{ESC}'
+    # Something keeps the screen from being copied, for a while: panels then look at the windows behind them as those above do.
+    Start-Process $Exe -ArgumentList '--quit' -Wait; [void]$p.WaitForExit(5000)
+    $env:OEDESS_LIVE = 'held'; Start-Oedess; $env:OEDESS_LIVE = '1'
+    $grey = Start-Process powershell -PassThru -WindowStyle Hidden -ArgumentList '-NoProfile', '-Command', $greys
+    [void](Until 10 { [Win]::Named('Grey') -ne [IntPtr]::Zero }); Start-Sleep 1
+    [Win]::Tap(0x5B)
+    [void](Until 5 { (Surfaces '^(Launcher|Lanceur)$').Count -gt 0 }); Start-Sleep 2
+    Shot '29-launcher-alone'
+    $l = [Win]::Ours('Launcher'); if ($l -eq [IntPtr]::Zero) { $l = [Win]::Ours('Lanceur') }
+    # The wallpaper is blue, and the window is not.
+    $b = New-Object System.Drawing.Bitmap "$Out\29-launcher-alone.png"; $most = 0
+    foreach ($x in 700, 850, 1000, 1150) { $c = $b.GetPixel($x, 520); $most = [math]::Max($most, $c.B - $c.R) }
+    $b.Dispose()
+    Check "a panel sees the window behind it when the screen cannot be copied (blue: $most)" ($most -lt 60 -and -not [Win]::Hidden($l))
+    Check 'and is live again as soon as it can' (Until 20 { [Win]::Hidden($l) })
+    Check 'still answering after that' ([Win]::Answers())
+    Send '{ESC}'
+    Stop-Process -Id $grey.Id -Force
+    Start-Process $Exe -ArgumentList '--quit' -Wait; [void]$p.WaitForExit(5000)
+    Start-Oedess; $env:OEDESS_LIVE = $null
     [void][Win]::SystemParametersInfo(20, 0, "$Out\preview-wallpaper.png", 3)
     [void][Win]::ShowWindow($notepad.MainWindowHandle, 9); Start-Sleep 1
     # Without anything to say, there is no log at all.

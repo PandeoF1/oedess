@@ -1,7 +1,7 @@
 //! Turns the configuration into concrete numbers and colours for the views.
 
 use crate::color::Color;
-use crate::config::{Appearance, Config, Edge, GlassMode, IconLook, Lens, Mirror, Spot, Style};
+use crate::config::{Appearance, Config, Edge, GlassMode, IconLook, Lens, Mirror, Shape, Spot, Style};
 
 /// How light plays on the glass.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -174,7 +174,10 @@ impl Theme {
             Style::Cristal => (52.0, 1.5, IconLook::Tile, 8.0, 10.0, 8.0),
             Style::Aurore => (50.0, 1.55, IconLook::Tile, 10.0, 10.0, 9.0),
         };
-        let islands = matches!(c.style, Style::Ilots | Style::Aurore);
+        let islands = match c.bar.shape {
+            Shape::Auto => matches!(c.style, Style::Ilots | Style::Aurore),
+            shape => shape == Shape::Islands,
+        };
         let g = &c.glass;
         let (panel, dock) = (optics(&g.panels, tints.1, 1.0), optics(&g.dock, tints.0, 1.0));
         let (bar, music) = (optics(&g.bar, tints.0 * 1.15, 0.6), optics(&g.music, tints.1, 1.0));
@@ -334,6 +337,20 @@ mod tests {
         (c.dock.icon_size, c.dock.icons, c.glass.all.tint) = (Some(64.0), Some(IconLook::Natural), Some(0.0));
         let t = Theme::resolve(&c, &System::default());
         assert_eq!((t.icon_size, t.icon_look, t.dock.tint.a), (64.0, IconLook::Natural, 0.0));
+    }
+
+    #[test]
+    fn the_bar_can_be_of_another_shape_than_the_style_has_it() {
+        for (mut c, sys) in all() {
+            let own = Theme::resolve(&c, &sys);
+            for (shape, want) in [(Shape::Line, BarShape::Clear), (Shape::Islands, BarShape::Islands), (Shape::Auto, own.bar_shape)] {
+                c.bar.shape = shape;
+                let t = Theme::resolve(&c, &sys);
+                assert_eq!((t.bar_shape, t.bar_margin > 0.0), (want, want == BarShape::Islands));
+                // Nothing else is.
+                assert_eq!((t.icon_look, t.icon_size, t.dock), (own.icon_look, own.icon_size, own.dock));
+            }
+        }
     }
 
     #[test]

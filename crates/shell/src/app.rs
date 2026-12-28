@@ -33,6 +33,7 @@ use oedess_core::search;
 use oedess_core::style::{BarShape, System, Theme};
 use oedess_core::sum;
 use oedess_core::text::{Lang, S};
+use panes::Ground;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
 use windows::Win32::Graphics::Gdi::*;
@@ -1051,6 +1052,7 @@ impl App {
             let (wallpaper, live) = (s.wallpaper.as_deref(), s.live_picture.as_ref());
             let pick = |s: &Surface| live.filter(|_| s.live).or(wallpaper);
             let screen = s.at.rect;
+            let (alone, on, dock) = (s.alone(), Ground { at: screen, wall: wallpaper }, s.dock_rect());
             let (room, zone, height) = (s.dock_room(theme), s.zone(cfg.bar.ultrawide), s.size().1);
             let fill = &mut s.bar_solid;
             if let Some(s) = s.bar.as_mut().filter(|s| s.shown() && (s.dirty || s.moving)) {
@@ -1067,7 +1069,12 @@ impl App {
                     open: open.filter(|o| o.0 == i).map(|o| o.1.clone()),
                 };
                 let w = s.size().0;
-                s.paint(&mut self.p, screen, env(theme, lang, pace, picture), |ui| {
+                let (part, picture) = if alone {
+                    panes::Pane::picture(&mut self.panes, s, panes::grown(s.screen_rect(), s.scale), on, &self.p.gfx, theme.frost)?
+                } else {
+                    (screen, picture)
+                };
+                s.paint(&mut self.p, part, env(theme, lang, pace, picture), |ui| {
                     if ui.still {
                         fill.jump(fill.target);
                     }
@@ -1079,10 +1086,13 @@ impl App {
             }
             let view = &mut s.dock_view;
             if let Some(s) = s.dock.as_mut().filter(|s| s.shown() && (s.dirty || s.moving)) {
-                let picture = pick(s);
+                let (part, picture) = match dock.filter(|_| alone) {
+                    Some(r) => panes::Pane::picture(&mut self.panes, s, panes::grown(r, s.scale), on, &self.p.gfx, theme.frost)?,
+                    None => (screen, pick(s)),
+                };
                 let size = s.size();
                 let labels = cfg.dock.labels && open.is_none();
-                s.paint(&mut self.p, screen, env(theme, lang, pace, picture), |ui| view.draw(ui, size, room, labels))?;
+                s.paint(&mut self.p, part, env(theme, lang, pace, picture), |ui| view.draw(ui, size, room, labels))?;
                 moving |= s.moving;
                 // Only the visible dock may catch the mouse; the rest of the surface is empty space over other windows.
                 s.clip_all(&view.catch_area(size, cfg.dock.visibility, s.moving));
@@ -1144,21 +1154,21 @@ impl App {
 
         if let Some((s, view)) = self.settings.as_mut().filter(|(s, _)| s.dirty || s.moving) {
             let on = &self.screens[home(&self.screens, &s.screen_rect())];
-            let (part, picture) = panes::Pane::picture(&mut self.panes, s, on, &self.p.gfx, theme.frost)?;
+            let (part, picture) = panes::Pane::picture(&mut self.panes, s, s.screen_rect(), Ground::of(on), &self.p.gfx, theme.frost)?;
             s.paint(&mut self.p, part, env(theme, lang, pace, picture), |ui| view.draw(ui, cfg, model))?;
             moving |= s.moving;
         }
 
         if let Some((s, view)) = self.tasks.as_mut().filter(|(s, _)| s.dirty || s.moving) {
             let on = &self.screens[home(&self.screens, &s.screen_rect())];
-            let (part, picture) = panes::Pane::picture(&mut self.panes, s, on, &self.p.gfx, theme.frost)?;
+            let (part, picture) = panes::Pane::picture(&mut self.panes, s, s.screen_rect(), Ground::of(on), &self.p.gfx, theme.frost)?;
             s.paint(&mut self.p, part, env(theme, lang, pace, picture), |ui| view.draw(ui, model))?;
             moving |= s.moving;
         }
 
         if let Some((s, view)) = self.probe.as_mut().filter(|(s, _)| s.dirty || s.moving) {
             let on = &self.screens[home(&self.screens, &s.screen_rect())];
-            let (part, picture) = panes::Pane::picture(&mut self.panes, s, on, &self.p.gfx, theme.frost)?;
+            let (part, picture) = panes::Pane::picture(&mut self.panes, s, s.screen_rect(), Ground::of(on), &self.p.gfx, theme.frost)?;
             s.paint(&mut self.p, part, env(theme, lang, pace, picture), |ui| view.draw(ui))?;
             moving |= s.moving;
         }
@@ -1167,12 +1177,18 @@ impl App {
             let size = p.surface.size();
             let (reveal, content) = (&mut p.reveal, &p.content);
             let on = &self.screens[p.screen];
-            let picture = on.live_picture.as_ref().filter(|_| p.surface.live).or(on.desktop());
+            let (part, picture) = match on.live_picture.as_ref().filter(|_| p.surface.live) {
+                Some(b) => (on.at.rect, Some(b)),
+                None => {
+                    let whole = p.surface.screen_rect();
+                    panes::Pane::picture(&mut self.panes, &p.surface, whole, Ground::of(on), &self.p.gfx, theme.frost)?
+                }
+            };
             // Black, or the cover: white is written on both.
             let dark = matches!(content, Content::Panel(PanelKind::Media)) && model.bar.island.is_some_and(|i| i.open != Island::Glass);
             // The full screen is dark whatever the theme: it is the computer going out.
             let theme = if dark || matches!(content, Content::Power) { &self.night } else { theme };
-            p.surface.paint(&mut self.p, on.at.rect, env(theme, lang, pace, picture), |ui| match content {
+            p.surface.paint(&mut self.p, part, env(theme, lang, pace, picture), |ui| match content {
                 Content::Menu { entries, armed } => menu::draw(ui, reveal, size, entries, *armed),
                 Content::Panel(kind) => panel::draw(ui, reveal, size, *kind, model),
                 Content::Switch(list, _) => list.draw(ui, reveal),
@@ -1186,9 +1202,15 @@ impl App {
         }
         if let Some(b) = self.bubbles.as_mut().filter(|b| b.surface.dirty || b.surface.moving) {
             let on = &self.screens[b.screen];
-            let picture = on.live_picture.as_ref().filter(|_| b.surface.live).or(on.desktop());
+            let (part, picture) = match on.live_picture.as_ref().filter(|_| b.surface.live) {
+                Some(l) => (on.at.rect, Some(l)),
+                None => {
+                    let whole = b.surface.screen_rect();
+                    panes::Pane::picture(&mut self.panes, &b.surface, whole, Ground::of(on), &self.p.gfx, theme.frost)?
+                }
+            };
             let list = &mut b.list;
-            b.surface.paint(&mut self.p, on.at.rect, env(theme, lang, pace, picture), |ui| view_notices::draw(ui, list))?;
+            b.surface.paint(&mut self.p, part, env(theme, lang, pace, picture), |ui| view_notices::draw(ui, list))?;
             moving |= b.surface.moving;
         }
         self.closing.retain(|p| !p.reveal.closed());
@@ -2368,11 +2390,16 @@ impl App {
         // The rectangle to watch, if a window is behind this glass and the live picture is worth having.
         // `seen`: what the picture holds. Elsewhere it is black, or a memory: glass that has just appeared lets Windows blur
         // until it is in the picture. Glass that moves keeps looking at what there is.
-        let judge = |s: &mut Surface, r: RECT, (seen, at): (&[RECT], RECT), reach: f32| {
+        // `alone`: it looks at what is behind by itself, see `glaze`. The place is still watched, for the day when that works again.
+        let judge = |s: &mut Surface, r: RECT, (seen, at): (&[RECT], RECT), reach: f32, alone: bool| {
             let inside =
                 RECT { left: r.left.max(at.left), top: r.top.max(at.top), right: r.right.min(at.right), bottom: r.bottom.min(at.bottom) };
             let ready = !seen.is_empty() && (s.live || seen.iter().any(|a| contains(a, &inside)));
             let behind = rects.iter().any(|w| overlap(w, &r)) || windows.iter().any(|(h, w)| *h != s.hwnd && overlap(w, &r));
+            let watched = behind.then(|| shrink(r, -reach * s.scale));
+            if alone {
+                return watched;
+            }
             let live = behind && ready && (!shot || s.live);
             let target = if blur && behind && !live { 0.0 } else { 1.0 };
             s.dirty |= s.live != live || s.picture.target != target;
@@ -2383,7 +2410,7 @@ impl App {
                     s.picture.jump(target);
                 }
             }
-            behind.then(|| shrink(r, -reach * s.scale))
+            watched
         };
         let inner = |s: &Surface| shrink(s.screen_rect(), MARGIN * s.scale * 0.9);
         let islands = self.theme.bar_shape == BarShape::Islands;
@@ -2391,9 +2418,10 @@ impl App {
         for s in &mut self.screens {
             let held = if s.live_picture.is_some() { s.live_seen.clone() } else { Vec::new() };
             let ready = (&held[..], s.at.rect);
+            let alone = may_live && s.alone();
             let mut mine = Vec::new();
             if let Some(b) = &mut s.bar {
-                let r = judge(b, inner(b), ready, 40.0);
+                let r = judge(b, inner(b), ready, 40.0, alone && islands && b.shown());
                 // Without islands there is no glass up there.
                 mine.extend(r.filter(|_| islands && b.shown()));
             }
@@ -2402,7 +2430,7 @@ impl App {
             let seen = s.dock_seen();
             if let (Some(r), Some(d)) = (s.dock_rect(), &mut s.dock) {
                 // As far as the names of the icons go.
-                mine.extend(judge(d, r, ready, 84.0).filter(|_| seen));
+                mine.extend(judge(d, r, ready, 84.0, alone && seen).filter(|_| seen));
             }
             if s.widgets.is_some() {
                 let r = shrink(s.work_area(), 2.0);
@@ -2416,18 +2444,19 @@ impl App {
             // As far as the blur reaches: beyond, an old picture would show through.
             let there = &self.screens[on];
             let held = if there.live_picture.is_some() { &there.live_seen[..] } else { &[] };
-            areas[on].extend(judge(s, inner(s), (held, there.at.rect), 100.0));
+            areas[on].extend(judge(s, inner(s), (held, there.at.rect), 100.0, may_live && there.alone()));
         }
         // Our own windows look for themselves.
+        let all = self.lookers();
         let own = |h: &HWND, r: &RECT| rects.iter().any(|w| overlap(w, r)) || windows.iter().any(|(o, w)| o != h && overlap(w, r));
-        let over: Vec<isize> = windows.iter().filter(|(h, r)| own(h, r)).map(|(h, _)| h.0 as isize).collect();
-        self.glaze(&over, blur);
+        let over = all.iter().filter(|(h, r, k)| own(h, &shrink(*r, MARGIN * k))).map(|(h, ..)| h.0 as isize).collect::<Vec<_>>();
+        self.glaze(&all, &over, blur);
         if !may_live {
             self.screens.iter_mut().for_each(Screen::stop_live);
         } else if !shot {
             self.watch(areas);
         }
-        let hidden = may_live && !shot && self.screens.iter().any(|s| !s.live_areas.is_empty());
+        let hidden = may_live && !shot && self.screens.iter().any(|s| !s.live_areas.is_empty() && !s.alone());
         if self.hidden != hidden {
             self.hidden = hidden;
             self.surfaces().for_each(|s| s.exclude_from_capture(hidden));

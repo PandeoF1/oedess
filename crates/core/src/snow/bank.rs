@@ -19,6 +19,8 @@ pub const DEEP: f32 = 92.0;
 pub const TOP: f32 = 44.0;
 /// Here and there it gets a little higher than that.
 pub const CROWN: f32 = 1.12;
+/// This much comes sooner than the rest.
+const FIRST: f32 = 9.0;
 /// It holds together: walls stand steeper than those of sand.
 const STEEP: f32 = 1.25;
 
@@ -193,9 +195,12 @@ impl Ledge {
         self.column * self.back / self.rows as f32
     }
 
-    /// A flake comes down. It stands for many that were too small to be drawn.
+    /// A flake comes down. It stands for many that were too small to be drawn: for more of them where there is little yet, or one
+    /// would wait minutes for enough to play with.
     pub(super) fn land(&mut self, x: f32, z: f32, r: f32) {
-        self.drop(x, z, 3.4 * self.column + r, self.back * r * r * 2.4);
+        let deep = self.at(x).map_or(0.0, |c| self.depth[c]) * COLUMN / self.column;
+        let first = 1.0 + 4.0 * (1.0 - deep / FIRST).max(0.0);
+        self.drop(x, z, 3.4 * self.column + r, self.back * r * r * 2.4 * first);
     }
 
     /// Adds this much snow around there, in cubic pixels. The deeper it already is, the less stays.

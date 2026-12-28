@@ -1,3 +1,4 @@
+use oedess_core::config::Shape;
 use oedess_core::geom::Rect;
 use oedess_core::text::{Lang, S};
 use oedess_core::tiling::Tile;
@@ -36,6 +37,8 @@ pub struct Space {
     pub screens: usize,
     /// The window already stays above the others.
     pub on_top: bool,
+    /// The bar is made of islands.
+    pub islands: bool,
     /// Shutting down wants a second click there, rather than the whole screen.
     pub twice: bool,
     /// A newer version waits to be put in place.
@@ -125,6 +128,12 @@ pub fn entries(kind: MenuKind, l: Lang, space: Space) -> Vec<Entry> {
         ],
         MenuKind::Quick => vec![
             sys(S::TaskManager, SystemOp::TaskManager),
+            Entry::rule(),
+            Entry::new(S::BarIslands.get(l), "", {
+                let other = if space.islands { Shape::Line } else { Shape::Islands };
+                Action::Set("bar.shape", Setting::Text(other.key().into()))
+            })
+            .checked(space.islands),
             Entry::rule(),
             sys(S::WindowsSettings, SystemOp::Settings),
             Entry::new(S::SettingsMenu.get(l), "", Action::OpenSettings),

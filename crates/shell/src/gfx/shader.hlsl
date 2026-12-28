@@ -211,7 +211,10 @@ float4 ps_ui(Varying i) : SV_Target
         {
             // Keep only what stands out from the icon's own background, as light on glass.
             float3 flat = c.rgb / max(c.a, 0.001);
-            float glyph = i.c1.a > 0 ? smoothstep(0.10, 0.42, distance(flat, i.c1.rgb)) : 0.55 + 0.45 * smoothstep(0.1, 0.9, luma(flat));
+            // Its own light and shade stay, whichever way round the ink is: with a dark one, what is bright is what gets little of it.
+            float l = smoothstep(0.1, 0.9, luma(flat));
+            float shade = luma(i.c0.rgb) < 0.5 ? 0.92 - 0.62 * l : 0.55 + 0.45 * l;
+            float glyph = i.c1.a > 0 ? smoothstep(0.10, 0.42, distance(flat, i.c1.rgb)) : shade;
             float4 light = float4(i.c0.rgb, 1) * (c.a * glyph);
             c = lerp(c, light, i.p.y);
         }

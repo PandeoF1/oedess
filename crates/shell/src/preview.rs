@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 use oedess_core::calendar::Date;
 use oedess_core::color::Color;
-use oedess_core::config::{Appearance, City, Config, Edge, GlassMode, IconLook, Island, Mirror, Spot, Style, Wide, Widget};
+use oedess_core::config::{Appearance, City, Config, Edge, GlassMode, IconLook, Island, Mirror, Shape, Spot, Style, Wide, Widget};
 use oedess_core::geom::Rect;
 use oedess_core::listing::Item;
 use oedess_core::smbios::MemoryModule;
@@ -117,6 +117,7 @@ fn parse(args: &[String]) -> std::result::Result<Args, String> {
                 a.size = (w, h);
             }
             "--edge" => a.config.dock.position = *Edge::ALL.iter().find(|s| s.key() == v).ok_or("unknown edge")?,
+            "--bar" => a.config.bar.shape = *Shape::ALL.iter().find(|s| s.key() == v).ok_or("auto, line or islands")?,
             "--ultrawide" => a.config.bar.ultrawide = *Wide::ALL.iter().find(|s| s.key() == v).ok_or("edges or center")?,
             "--refraction" => a.config.glass.all.refraction = Some(number()?),
             "--blur" => a.config.glass.all.blur = Some(number()?),
@@ -373,7 +374,7 @@ fn draw(a: &Args) -> Result<()> {
             let entries = menu::entries(
                 kind,
                 a.lang,
-                Space { wide: a.size.0 > 2.0 * a.size.1, screens: 2, on_top: true, twice: false, update: None },
+                Space { wide: a.size.0 > 2.0 * a.size.1, screens: 2, on_top: true, islands: true, twice: false, update: None },
             );
             let x = anchor(&Action::Menu(kind));
             let mut s = (0.0, 0.0);

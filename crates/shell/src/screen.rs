@@ -127,6 +127,8 @@ pub struct Screen {
     pub live_idle: Option<Instant>,
     /// It does not work here: do not try again before something changes.
     pub live_failed: bool,
+    /// The screen cannot be copied for now. It is still being tried.
+    pub live_held: bool,
 
     /// An application fills this monitor: stay out of its way.
     pub fullscreen: bool,
@@ -164,6 +166,7 @@ impl Screen {
             live_seen: Vec::new(),
             live_idle: None,
             live_failed: false,
+            live_held: false,
             sheet: None,
             fullscreen: false,
             dark: false,
@@ -307,10 +310,16 @@ impl Screen {
         self.scene.as_ref().or(self.wallpaper.as_deref())
     }
 
+    /// Without a picture of the whole, each piece of glass here looks at the windows behind it, as our windows do.
+    pub fn alone(&self) -> bool {
+        self.live_failed || self.live_held
+    }
+
     pub fn stop_live(&mut self) {
         (self.live, self.live_picture, self.live_waiting, self.live_idle) = (None, None, None, None);
         self.live_areas.clear();
         self.live_seen.clear();
+        self.live_held = false;
         self.fixtures().for_each(|s| s.live = false);
     }
 

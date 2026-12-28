@@ -65,6 +65,17 @@ choice!(
         Vivid = "vivid",
     }
 );
+choice!(
+    /// What the bar is, whatever the style.
+    Shape {
+        /// As the style has it.
+        Auto = "auto",
+        /// One line, right on the wallpaper.
+        Line = "line",
+        /// Pieces of glass that float.
+        Islands = "islands",
+    }
+);
 choice!(IconLook { Tile = "tile", Natural = "natural", Mono = "mono", Tinted = "tinted" });
 choice!(
     Visibility {
@@ -352,6 +363,7 @@ pub struct Bar {
     pub ultrawide: Wide,
     /// Show the real menus of applications that have some.
     pub app_menus: bool,
+    pub shape: Shape,
     pub height: Option<f32>,
     /// Hide the wallpaper behind the bar while a maximised window touches it.
     pub solid: bool,
@@ -659,6 +671,7 @@ impl Default for Bar {
             screens: Screens::All,
             ultrawide: Wide::Edges,
             app_menus: true,
+            shape: Shape::Auto,
             height: None,
             solid: true,
             merge_titles: false,

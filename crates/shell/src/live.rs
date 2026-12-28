@@ -50,8 +50,10 @@ const EVERYWHERE: RECT = RECT { left: 0, top: 0, right: 1 << 20, bottom: 1 << 20
 
 pub struct Live(Arc<Shared>);
 
-/// What `WM_LIVE` says in its second parameter.
+/// What `WM_LIVE` says in its second parameter. It cannot work here.
 pub const FAILED: isize = 1;
+/// The screen cannot be copied for now. The next picture says that it can again.
+pub const HELD: isize = 2;
 
 /// Handed from one thread to the other, and used by one at a time.
 struct Parcel(IDXGIAdapter, HANDLE);
@@ -95,7 +97,14 @@ impl Live {
         std::thread::spawn(move || {
             let parcel = parcel;
             match unsafe { Remote::new(&parcel, HMONITOR(tell.1 as _)) } {
-                Ok(r) => run(&r, &mine, tell),
+                Ok(r) => {
+                    // For the tests: as if something were in the way for a while.
+                    if std::env::var("OEDESS_LIVE").is_ok_and(|v| v == "held") {
+                        say(HELD, tell);
+                        std::thread::sleep(Duration::from_secs(12));
+                    }
+                    run(&r, &mine, tell)
+                }
                 Err(e) => fail(&e, tell),
             }
         });
@@ -149,9 +158,13 @@ impl Remote {
     }
 }
 
-fn fail(e: &windows::core::Error, (window, monitor): (isize, usize)) {
-    crate::log(&format!("live glass unavailable, Windows blurs instead: {e}"));
-    let _ = unsafe { PostMessageW(Some(HWND(window as _)), WM_LIVE, WPARAM(monitor), LPARAM(FAILED)) };
+fn fail(e: &windows::core::Error, tell: (isize, usize)) {
+    crate::log(&format!("live glass unavailable, each piece of it looks for itself: {e}"));
+    say(FAILED, tell);
+}
+
+fn say(what: isize, (window, monitor): (isize, usize)) {
+    let _ = unsafe { PostMessageW(Some(HWND(window as _)), WM_LIVE, WPARAM(monitor), LPARAM(what)) };
 }
 
 unsafe fn find_output(adapter: &IDXGIAdapter, monitor: HMONITOR) -> Result<IDXGIOutput1> {
@@ -168,7 +181,8 @@ unsafe fn find_output(adapter: &IDXGIAdapter, monitor: HMONITOR) -> Result<IDXGI
 }
 
 fn run(r: &Remote, shared: &Shared, tell: (isize, usize)) {
-    let mut failures = 0;
+    // In a row: one that worked in between starts the count again.
+    let (mut failures, mut logged) = (0, false);
     loop {
         {
             let mut regions = shared.regions.lock().unwrap();
@@ -179,31 +193,31 @@ fn run(r: &Remote, shared: &Shared, tell: (isize, usize)) {
         if shared.stop.load(Ordering::Acquire) {
             return;
         }
-        match unsafe { duplicate(r, shared, tell) } {
-            Ok(()) => failures = 0,
-            // The lock screen and the prompts of the administrator hide the desktop for as long as they please: that is no
-            // reason to give up for good.
-            Err(e) if e.code() == E_ACCESSDENIED => {
-                let regions = shared.regions.lock().unwrap();
-                if !shared.stop.load(Ordering::Acquire) {
-                    drop(shared.bell.wait_timeout(regions, Duration::from_secs(1)).unwrap());
-                }
+        let Err(e) = (unsafe { duplicate(r, shared, tell, &mut failures) }) else {
+            failures = 0;
+            continue;
+        };
+        // The duplication dies on every mode change, prompt of the administrator or exclusive full screen, and mostly starts again at
+        // once. The lock screen hides the desktop for as long as it pleases, and other programs may be in the way: that is no reason
+        // to give up for good, but not one to leave the glass without a picture either.
+        failures += 1;
+        let denied = e.code() == E_ACCESSDENIED;
+        if failures == if denied { 3 } else { 6 } {
+            if !std::mem::replace(&mut logged, true) {
+                crate::log(&format!("the screen cannot be copied for now, each piece of glass looks for itself: {e}"));
             }
-            // The duplication dies on every mode change, UAC prompt or exclusive full screen. When it cannot even start
-            // (remote session, another graphics card), there is no point in insisting.
-            Err(e) => {
-                failures += 1;
-                if failures == 6 {
-                    return fail(&e, tell);
-                }
-                std::thread::sleep(Duration::from_millis(80 * failures));
-            }
+            say(HELD, tell);
+        }
+        let pause = if denied { 1000 } else { (80 * failures).min(5000) };
+        let regions = shared.regions.lock().unwrap();
+        if !shared.stop.load(Ordering::Acquire) {
+            drop(shared.bell.wait_timeout(regions, Duration::from_millis(pause)).unwrap());
         }
     }
 }
 
-/// Until there is nothing to look at.
-unsafe fn duplicate(r: &Remote, shared: &Shared, window: (isize, usize)) -> Result<()> {
+/// Until there is nothing to look at. `failures` goes back to 0 once a picture has come.
+unsafe fn duplicate(r: &Remote, shared: &Shared, window: (isize, usize), failures: &mut u64) -> Result<()> {
     unsafe {
         let dup = r.output.DuplicateOutput(&r.device)?;
         let mut rects: Vec<u8> = Vec::new();
@@ -256,7 +270,7 @@ unsafe fn duplicate(r: &Remote, shared: &Shared, window: (isize, usize)) -> Resu
                     if let Some(n) = revision {
                         shared.served.store(n, Ordering::Release);
                     }
-                    first = false;
+                    (first, *failures) = (false, 0);
                     notify(shared, window, &[EVERYWHERE]);
                 } else if let Some(dirty) = dirty(&dup, &info, &mut rects) {
                     let mut new = Vec::new();
