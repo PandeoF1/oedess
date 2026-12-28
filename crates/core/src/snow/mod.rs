@@ -524,6 +524,9 @@ impl World {
             }
             let least = 5.0 * self.weather.unit;
             self.balls.retain(|b| b.r > least);
+            // What is on its way does not arrive.
+            self.flakes.iter_mut().for_each(|f| f.r *= 1.0 - 0.7 * STEP);
+            self.flakes.retain(|f| f.r > 0.35 * self.weather.unit);
             self.men.retain(|m| m.r[0] > 2.0 * least);
         }
     }
@@ -1151,6 +1154,19 @@ mod tests {
         assert!(!w.gone());
         run(&mut w, 25.0);
         assert!(w.gone(), "{} {} {}", w.flakes.len(), w.balls.len(), w.men.len());
+    }
+
+    #[test]
+    fn nobody_waits_for_a_whole_screen_to_melt() {
+        let room = Rect::new(0.0, 0.0, 1920.0, 1080.0);
+        let mut w = World::new(vec![room], Weather { amount: 2.0, size: 2.0, depth: 1.0, ..FAIR }, 7);
+        let mut all = World::grounds(&[room]);
+        all.push(window(500.0, 420.0, 900.0));
+        w.place(&all, 0.05);
+        run(&mut w, 40.0);
+        w.melting = true;
+        run(&mut w, 9.0);
+        assert!(w.gone(), "{} {:?}", w.flakes.len(), w.ledges.iter().map(Ledge::bare).collect::<Vec<_>>());
     }
 
     #[test]

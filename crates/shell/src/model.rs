@@ -400,7 +400,7 @@ pub enum ItemKind {
     Trash,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, PartialEq, Debug)]
 pub struct DockItem {
     pub key: String,
     pub name: String,

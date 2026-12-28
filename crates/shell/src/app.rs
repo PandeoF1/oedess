@@ -1555,7 +1555,8 @@ impl App {
 
     fn reload_config(&mut self) {
         let Ok(src) = std::fs::read_to_string(config_dir().join("config.toml")) else { return };
-        if src == self.cfg_src || self.save_at.is_some() {
+        // Many programs empty a file before they write it. The rest comes in a moment, and says so.
+        if src == self.cfg_src || self.save_at.is_some() || src.is_empty() {
             return;
         }
         match Config::parse(&src) {
@@ -2026,6 +2027,7 @@ impl App {
         self.dressed.retain(|k| wins.iter().any(|w| w.key == *k));
         let bare = self.wins.iter().filter(|w| apps::is_host(&w.key) && !self.dressed.contains(&w.key));
         let found: Vec<_> = bare.filter_map(|w| Some((w.key.clone(), pictures::of_window(HWND(w.hwnd as _))?))).collect();
+        let dressed = !found.is_empty();
         for (key, px) in found {
             if self.dressed.insert(key.clone()) && self.icon_found(key, &px).is_err() {
                 return;
@@ -2083,8 +2085,11 @@ impl App {
             });
         }
         self.load(jobs);
-        self.model.dock = items;
-        self.sync_dock();
+        // Mostly it is the same: this is also where the title of a window that counts its messages leads to.
+        if dressed || items != self.model.dock {
+            self.model.dock = items;
+            self.sync_dock();
+        }
 
         let app = match &front {
             Some(k) => self.label(k),

@@ -226,9 +226,12 @@ impl App {
             snow.world.release();
         }
         let dt = gone.as_secs_f32().min(SLOWEST);
-        let shelves = self.shelves(&snow.world);
-        snow.world.place(&shelves, dt);
-        snow.world.step(dt);
+        {
+            let _t = trace::span(|| "snow".into());
+            let shelves = self.shelves(&snow.world);
+            snow.world.place(&shelves, dt);
+            snow.world.step(dt);
+        }
         let reach = if snow.world.holding() { None } else { Some(snow.world.reach()) };
         let high = snow::Heights::of(&snow.world);
         high.send(&self.p.gfx)?;

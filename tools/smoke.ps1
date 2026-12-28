@@ -715,7 +715,10 @@ if (Want 'snow') {
     $f | Stop-Process -Force -ErrorAction SilentlyContinue
     Check 'but goes on afterwards' (Until 5 { [Win]::IsWindowVisible([Win]::Ours('Snow')) })
     Edit-Config '(\[snow\][^\r\n]*\s+enabled = )true' '${1}false'
-    Check 'and melts when it has been enough' (Until 40 { [Win]::Ours('Snow') -eq [IntPtr]::Zero })
+    $since = [Diagnostics.Stopwatch]::StartNew()
+    $gone = Until 40 { [Win]::Ours('Snow') -eq [IntPtr]::Zero }
+    if (-not $gone) { Shot '27-snow-stays'; Measure-Work 'it still snows' { Start-Sleep 2 } }
+    Check ("and melts when it has been enough ({0:N0} s)" -f $since.Elapsed.TotalSeconds) $gone
     Check 'still answering after the snow' ([Win]::Answers())
     Start-Sleep 6 # what it needed is given back
     [void](Measure-Idle 'after the snow' 5)

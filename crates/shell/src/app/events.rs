@@ -219,9 +219,11 @@ impl App {
         }
         let Some(s) = self.surface(h) else { return Ok(()) };
         let at = (x as f32 / s.scale, y as f32 / s.scale);
-        let entered = s.input.pointer.replace(at).is_none();
+        let was = s.input.pointer.replace(at);
+        let entered = was.is_none();
+        // Windows also reports a pointer that has not moved, each time that something moves anywhere on the screen.
+        s.dirty |= was != Some(at) || s.input.keyboard;
         s.input.keyboard = false;
-        s.dirty = true;
         let hovered = s.nodes.iter().find(|n| n.rect.contains(at.0, at.1)).and_then(|n| n.action.clone());
         self.pass(h, Some(at));
 
