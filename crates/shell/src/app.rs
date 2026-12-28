@@ -173,6 +173,8 @@ enum Gesture {
 
 /// How long the glass stands still for a screenshot.
 const SHOT: Duration = Duration::from_secs(4);
+/// The settings are read once nobody has touched the file for that long.
+const SETTLED: Duration = Duration::from_millis(40);
 
 pub struct App {
     ctl: HWND,
@@ -255,6 +257,8 @@ pub struct App {
     places: Places,
     /// Files came or went.
     files_at: Option<Instant>,
+    /// When to read the settings, and how many times that was tried.
+    config_at: Option<(Instant, u8)>,
     /// Tells when that happens. Only while we show them.
     desktops: Vec<HANDLE>,
     /// Explorer's icons are hidden, by us.
@@ -524,6 +528,7 @@ impl App {
             gpu: None,
             places: desktop::load_places(),
             files_at: None,
+            config_at: None,
             desktops: Vec::new(),
             icons_hidden: false,
             picked_at: None,
@@ -770,6 +775,7 @@ impl App {
             self.bubbles_next(),
             self.switching.as_ref().and_then(Switching::next),
             self.probed.as_ref().map(|p| p.at),
+            self.config_at.map(|c| c.0),
         ]
         .into_iter()
         .chain(self.screens.iter().flat_map(|s| [s.hide_at, s.call_at, s.live_idle]))
@@ -788,7 +794,7 @@ impl App {
         if let Some(h) = handles.get(r.0.wrapping_sub(WAIT_OBJECT_0.0) as usize) {
             let _ = unsafe { FindNextChangeNotification(*h) };
             if *h == self.folder {
-                self.reload_config();
+                self.config_at = Some((Instant::now() + SETTLED, 0));
             } else {
                 // A copy comes in many small steps.
                 self.files_at = Some(Instant::now() + Duration::from_millis(250));
@@ -801,6 +807,9 @@ impl App {
         let due = |t: Option<Instant>| t.is_some_and(|t| t <= now);
         self.switch_timers(now)?;
         self.probe_again()?;
+        if let Some((_, tries)) = self.config_at.take_if(|c| c.0 <= now) {
+            self.reload_config(tries);
+        }
         if due(self.files_at) {
             self.files_at = None;
             self.read_files();
@@ -1553,10 +1562,16 @@ impl App {
         }
     }
 
-    fn reload_config(&mut self) {
-        let Ok(src) = std::fs::read_to_string(config_dir().join("config.toml")) else { return };
-        // Many programs empty a file before they write it. The rest comes in a moment, and says so.
-        if src == self.cfg_src || self.save_at.is_some() || src.is_empty() {
+    /// Many programs empty a file before they write it, and let nobody read it meanwhile. Windows speaks of the first of these steps,
+    /// and not always of the last one.
+    fn reload_config(&mut self, tries: u8) {
+        let src = std::fs::read_to_string(config_dir().join("config.toml"));
+        if src.as_ref().map_or(true, String::is_empty) && tries < 8 {
+            self.config_at = Some((Instant::now() + 3 * SETTLED, tries + 1));
+            return;
+        }
+        let Ok(src) = src else { return };
+        if src == self.cfg_src || self.save_at.is_some() {
             return;
         }
         match Config::parse(&src) {

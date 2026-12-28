@@ -928,7 +928,13 @@ impl App {
                         self.clear_firefox();
                         self.refresh_at = Some(Instant::now());
                     }
-                    EVENT_OBJECT_LOCATIONCHANGE if lp != self.front => return Ok(()),
+                    EVENT_OBJECT_LOCATIONCHANGE if lp != self.front => {
+                        // A film may fill another monitor without ever being in front.
+                        if self.wins.iter().any(|w| w.hwnd == lp) {
+                            soon(&mut self.refresh_at, 250);
+                        }
+                        return Ok(());
+                    }
                     EVENT_OBJECT_LOCATIONCHANGE => self.glance(),
                     _ => {}
                 }

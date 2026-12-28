@@ -26,15 +26,39 @@ pub const PAGE: &str = "https://github.com/PandeoF1/oedess/releases";
 /// A version weighs four megabytes. Whatever weighs much more is something else.
 const MOST: u64 = 96 << 20;
 
+#[derive(PartialEq, Debug)]
 pub enum Answer {
     /// There is none.
     Latest,
     /// It is here, whole: what `start` wants.
-    Ready(Release, PathBuf),
+    Ready(Version, PathBuf),
     /// Nobody answers.
     Silent,
     /// It cannot be fetched, or is not what was announced.
-    Broken(Release),
+    Broken(Version),
+}
+
+impl Answer {
+    fn write(&self) -> String {
+        match self {
+            Self::Latest => "latest".into(),
+            Self::Ready(v, file) => format!("ready {} {}", update::name(*v), file.display()),
+            Self::Silent => "silent".into(),
+            Self::Broken(v) => format!("broken {}", update::name(*v)),
+        }
+    }
+
+    fn read(s: &str) -> Option<Self> {
+        let mut words = s.trim().splitn(3, ' ');
+        let (what, v) = (words.next()?, words.next().and_then(update::version));
+        Some(match what {
+            "latest" => Self::Latest,
+            "ready" => Self::Ready(v?, words.next()?.into()),
+            "silent" => Self::Silent,
+            "broken" => Self::Broken(v?),
+            _ => return None,
+        })
+    }
 }
 
 pub fn now() -> Version {
@@ -70,23 +94,39 @@ pub fn arrived() -> Option<(Version, bool)> {
     Some((v, v <= now()))
 }
 
-/// Asks GitHub away from the interface, and fetches what is newer. `message` is posted to `window` when there is an answer.
+/// Asks GitHub, and fetches what is newer. `message` is posted to `window` when there is an answer.
+///
+/// Another process does it: once a day, what Windows needs to talk to a server would stay with this one until the next.
 pub fn look(copy: Copy, window: HWND, message: u32) -> Receiver<Answer> {
     let (tx, rx) = channel();
     let window = window.0 as isize;
     std::thread::spawn(move || {
-        let _ = tx.send(find(copy));
+        let ask = || {
+            let out = Command::new(std::env::current_exe().ok()?).args(["--find", kind(copy)]).creation_flags(CREATE_NO_WINDOW.0).output();
+            Answer::read(&String::from_utf8_lossy(&out.ok()?.stdout))
+        };
+        let _ = tx.send(ask().unwrap_or(Answer::Silent));
         let _ = unsafe { PostMessageW(Some(HWND(window as _)), message, WPARAM(0), LPARAM(0)) };
     });
     rx
+}
+
+/// What that process does: `oedess --find installed|portable`.
+pub fn errand(args: &[String]) {
+    let copy = if args.first().is_some_and(|k| k == kind(Copy::Installed)) { Copy::Installed } else { Copy::Portable };
+    println!("{}", find(copy).write());
+}
+
+fn kind(copy: Copy) -> &'static str {
+    if copy == Copy::Installed { "installed" } else { "portable" }
 }
 
 fn find(copy: Copy) -> Answer {
     let Some(list) = patiently(|| http::get(LIST, 4 << 20).and_then(|t| Json::parse(&t))) else { return Answer::Silent };
     let Some(r) = update::newer(&list, now(), copy) else { return Answer::Latest };
     match fetch(&r, copy) {
-        Some(file) => Answer::Ready(r, file),
-        None => Answer::Broken(r),
+        Some(file) => Answer::Ready(r.version, file),
+        None => Answer::Broken(r.version),
     }
 }
 
@@ -151,8 +191,7 @@ pub fn start(copy: Copy, version: Version, file: &Path) -> std::io::Result<()> {
     if let Some(n) = note() {
         std::fs::write(n, update::name(version))?;
     }
-    let kind = if copy == Copy::Installed { "installed" } else { "portable" };
-    Command::new(helper).args(["--renew", kind]).arg(file).arg(exe).arg(std::process::id().to_string()).spawn().map(drop)
+    Command::new(helper).args(["--renew", kind(copy)]).arg(file).arg(exe).arg(std::process::id().to_string()).spawn().map(drop)
 }
 
 /// `oedess --update`: all of it at once, for those who like to be asked by a script. What it says goes to the console.
@@ -160,12 +199,12 @@ pub fn by_hand() -> Result<String, String> {
     let Some(copy) = copy() else { return Err("this copy was built here, it does not replace itself".into()) };
     match find(copy) {
         Answer::Latest => Ok(format!("oedess {} is the latest version", update::name(now()))),
-        Answer::Ready(r, file) => {
-            let v = update::name(r.version);
-            start(copy, r.version, &file).map(|_| format!("oedess {v} is on its way in")).map_err(|e| format!("oedess {v}: {e}"))
+        Answer::Ready(version, file) => {
+            let v = update::name(version);
+            start(copy, version, &file).map(|_| format!("oedess {v} is on its way in")).map_err(|e| format!("oedess {v}: {e}"))
         }
         Answer::Silent => Err("GitHub does not answer".into()),
-        Answer::Broken(r) => Err(format!("oedess {} could not be downloaded", update::name(r.version))),
+        Answer::Broken(v) => Err(format!("oedess {} could not be downloaded", update::name(v))),
     }
 }
 
@@ -221,18 +260,29 @@ fn swap(new: &Path, exe: &Path, pid: u32) -> std::io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn an_answer_survives_the_trip() {
+        let v = update::version("1.2.3").unwrap();
+        for a in [Answer::Latest, Answer::Silent, Answer::Broken(v), Answer::Ready(v, r"C:\Users\A b c\oedess 1.exe".into())] {
+            assert_eq!(Answer::read(&format!("{}\r\n", a.write())), Some(a));
+        }
+        assert_eq!(Answer::read(""), None);
+    }
+
     #[test]
     fn a_digest_is_the_one_others_find() {
         let known = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
-        assert_eq!(super::digest(b"abc").as_deref(), Some(known));
-        assert_eq!(super::digest(b"").unwrap().len(), 64);
+        assert_eq!(digest(b"abc").as_deref(), Some(known));
+        assert_eq!(digest(b"").unwrap().len(), 64);
     }
 
     #[test]
     fn a_program_out_of_the_compiler_does_not_replace_itself() {
         // This one is in `deps` itself.
-        assert!(super::now() >= (0, 4, 0));
-        assert!(super::idle() < std::time::Duration::from_secs(50 * 24 * 3600));
+        assert!(now() >= (0, 4, 0));
+        assert!(idle() < Duration::from_secs(50 * 24 * 3600));
     }
 
     #[test]
@@ -242,11 +292,11 @@ mod tests {
         let (new, exe) = (dir.join("new.exe"), dir.join("oedess.exe"));
         std::fs::write(&new, "new").unwrap();
         std::fs::write(&exe, "old").unwrap();
-        super::swap(&new, &exe, 0).unwrap();
+        swap(&new, &exe, 0).unwrap();
         assert_eq!(std::fs::read_to_string(&exe).unwrap(), "new");
         assert_eq!(std::fs::read_to_string(dir.join("oedess-old1.exe")).unwrap(), "old");
         // Without a new one, the old one is put back.
-        assert!(super::swap(&dir.join("nowhere.exe"), &exe, 0).is_err());
+        assert!(swap(&dir.join("nowhere.exe"), &exe, 0).is_err());
         assert_eq!(std::fs::read_to_string(&exe).unwrap(), "new");
         std::fs::remove_dir_all(dir).unwrap();
     }

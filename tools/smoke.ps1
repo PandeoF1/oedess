@@ -188,15 +188,19 @@ function Measure-Idle($label, $seconds) {
     return $cpu
 }
 # What a gesture costs, from its first moment to the last frame it leads to. Without a graphics card, drawing is counted too.
+function Traces { @(Get-Content "$env:LOCALAPPDATA\oedess\oedess.log" -ErrorAction SilentlyContinue | Select-String '^trace:') }
 function Measure-Work($label, $what) {
     [Win]::Report($false)
+    $n = (Traces).Count
     $c0 = [Win]::Cycles($script:p.Handle)
     & $what
     Start-Sleep -Milliseconds 700
     Write-Host ("work: {0}: {1:N0} ms of one core" -f $label, (([Win]::Cycles($script:p.Handle) - $c0) / ($mhz * 1e3)))
-    # What it was spent on. See `trace.rs`.
+    # What it was spent on. See `trace.rs`: an older version has nothing to say.
     [Win]::Report($true); Start-Sleep -Milliseconds 300
-    Write-Host "        $(Get-Content "$env:LOCALAPPDATA\oedess\oedess.log" -ErrorAction SilentlyContinue | Select-String '^trace:' | Select-Object -Last 1)"
+    $all = Traces
+    $script:trace = if ($all.Count -gt $n) { "$($all[-1])" } else { '' }
+    Write-Host "        $trace"
 }
 function Weigh($after) {
     # What is left once a panel has closed and the memory it used was given back.
@@ -663,6 +667,7 @@ if (Want 'figures') {
     Measure-Work 'a slider of the glass, 20 steps' {
         foreach ($i in 31..50) { (Get-Content $config -Raw) -replace '(?m)^tint = 0\.\d+$', "tint = 0.$i" | Set-Content $config -NoNewline; Start-Sleep -Milliseconds 80 }
     }
+    Check 'every change of the settings is seen' (-not $trace -or $trace -match 'settings x(1[5-9]|2\d)')
     Edit-Config '(?m)^tint = 0\.\d+\r?\n' ''
     $notepad.Refresh(); $h = $notepad.MainWindowHandle
     [void][Win]::ShowWindow($h, 9); [Win]::Aside($h); Start-Sleep 1
@@ -883,6 +888,10 @@ if (Want 'screens') {
     $cpu = Measure-Idle 'two monitors, idle' 5
     Check 'two monitors still cost little' ($cpu -lt 0.8)
 }
+
+# What is asked once a day, by a process of its own. GitHub may well refuse to answer a machine that thousands share.
+$said = (& $Exe --find portable | Out-String).Trim()
+Check "there is an answer about newer versions ($said)" ($said -match '^(latest|silent|ready|broken)')
 
 # Leaving, politely and otherwise ----------------------------------------------------------------------------------------
 Start-Process $Exe -ArgumentList '--quit' -Wait

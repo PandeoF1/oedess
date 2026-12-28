@@ -92,11 +92,11 @@ impl App {
             // What is here is still good.
             Answer::Silent | Answer::Broken(_) if u.ready.is_some() => self.model.update.clone(),
             Answer::Silent => Update::Silent,
-            Answer::Broken(r) => Update::Broken(core::name(r.version)),
-            Answer::Ready(r, file) => {
-                u.ready = Some((r.version, file));
-                let name = core::name(r.version);
-                if u.missed == Some(r.version) { Update::Missed(name) } else { Update::Ready(name) }
+            Answer::Broken(v) => Update::Broken(core::name(v)),
+            Answer::Ready(v, file) => {
+                u.ready = Some((v, file));
+                let name = core::name(v);
+                if u.missed == Some(v) { Update::Missed(name) } else { Update::Ready(name) }
             }
         };
         self.updates.next = (self.cfg.updates.mode != Upgrade::Off).then(|| Instant::now() + wait);

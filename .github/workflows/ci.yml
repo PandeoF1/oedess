@@ -138,7 +138,7 @@ jobs:
       # The figures of two versions only compare on the same machine: [against 123] in the commit message measures the program of run 123
       # and this one, in turns.
       - name: Against another version
-        if: contains(github.event.head_commit.message, '[against ')
+        if: "!cancelled() && contains(github.event.head_commit.message, '[against ')"
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}

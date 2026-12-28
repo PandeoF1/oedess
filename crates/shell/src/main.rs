@@ -118,6 +118,7 @@ mod imp {
                     std::process::exit(1);
                 }
             },
+            Some("--find") => sys::update::errand(&args[1..]),
             // From a copy of this program, to put another in its place.
             Some("--renew") => sys::update::renew(&args[1..]),
             Some("--after") => {
