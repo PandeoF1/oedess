@@ -52,6 +52,7 @@ impl App {
                             wide: self.screens[self.here()].is_wide(),
                             screens: self.screens.len(),
                             on_top: self.model.bar.on_top,
+                            islands: self.theme.bar_shape == BarShape::Islands,
                             twice: self.cfg.power.confirm == Confirm::Click,
                             update: self.updates.ready.as_ref().map(|r| r.0),
                         };

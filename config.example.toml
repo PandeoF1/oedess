@@ -63,6 +63,7 @@ island_sound = true         # bars that follow the sound; without them nothing i
 island_others = true        # the players that are not on display
 island_hover = true         # it opens under the pointer, without a click
 merge_titles = false        # maximised windows lose their title bar, and their buttons move next to the name in the bar
+shape = "auto"              # auto (as the style has it) | line | islands: with any style
 # height = 30               # 22..48
 date = "ddd d MMM"          # Windows date pattern, empty to hide
 time = "HH:mm"

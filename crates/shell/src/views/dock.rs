@@ -653,8 +653,13 @@ pub fn draw_icon(ui: &mut Ui, icon: Option<IconId>, glyph: Glyph, r: Rect) {
 fn pane(ui: &mut Ui, r: Rect, radius: f32) -> Color {
     let t = ui.t;
     let tinted = t.icon_look == IconLook::Tinted;
-    let base = if tinted { t.accent } else { t.text.alpha(1.0) };
-    ui.d.gradient(r, radius, base.alpha(if tinted { 0.34 } else { 0.17 }), base.alpha(if tinted { 0.20 } else { 0.08 }));
+    let (base, top, foot) = match (tinted, t.dark) {
+        (true, _) => (t.accent, 0.34, 0.20),
+        (_, true) => (Color::WHITE, 0.17, 0.08),
+        // Milk: dark on the bare glass would be lost over a dark or a colourful wallpaper.
+        _ => (Color::WHITE, 0.58, 0.44),
+    };
+    ui.d.gradient(r, radius, base.alpha(top), base.alpha(foot));
     if tinted && t.dark { t.accent.mix(Color::WHITE, 0.72) } else { t.text.alpha(1.0) }
 }
 

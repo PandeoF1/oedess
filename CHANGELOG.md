@@ -15,15 +15,19 @@ It asks before it goes, keeps itself up to date, and does the same for less.
 - The launcher has the settings, sleep, restart and shut down at its foot.
 - **Updates**: once a day, oedess asks GitHub whether there is a new version, downloads it, checks it, and puts it in place while nobody is using the PC. Terminals and folders stay open. In the settings, it can only say so instead, or never ask.
 - There is winter somewhere in the settings.
+- **The bar in islands, with any style**: right below the styles in the settings, or with a right click on the bar. The look of the icons can be chosen there too.
 
 ### Better
 
 - **The dock is only drawn when something of it changes.** It was drawn again each time that any window changed its title, and all the time while something moved elsewhere and the pointer rested on it. On the same machine, without a graphics card, moving a window for two seconds took 1.3 to 3.6 seconds of processor, and takes 0.02.
 - Live glass only blurs again what has changed behind it.
+- When something keeps the screen from being copied, the dock, the bar and the panels look at the windows behind them one by one, as our windows do. They were left with the blur of Windows, that no setting changes.
 
 ### Fixed
 
 - A change made by hand to the settings file could go unnoticed while something moved on the screen, or put everything back to default until the next one.
+- Live glass could stop for good after a few locked sessions or changes of display.
+- In the light theme, icons in the look Glass were drawn as negatives.
 - A film that fills another monitor without being in front sends the bar and the dock away there too.
 
 ## 0.4.0 - 2026-12-28

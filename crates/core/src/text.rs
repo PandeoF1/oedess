@@ -393,7 +393,12 @@ strings! {
     FollowsHint: "What is not changed here follows All.", "Ce qui n’est pas changé ici suit Partout.";
     WindowsHint: "Settings, tasks, terminals and folders. What is not changed here follows All.",
         "Réglages, tâches, terminaux et dossiers. Ce qui n’est pas changé ici suit Partout.";
-    BarGlassHint: "The bar is made of glass with the styles Islands and Aurora only.", "La barre n’est en verre qu’avec les styles Îlots et Aurore.";
+    BarGlassHint: "The bar is only made of glass in islands. See Menu bar, Shape.", "La barre n’est en verre qu’en îlots. Voir Barre des menus, Forme.";
+    Shape: "Shape", "Forme";
+    AsStyle: "As the style", "Selon le style";
+    ShapeLine: "Line", "Ligne";
+    ShapeIslands: "Islands", "Îlots";
+    BarIslands: "Menu Bar in Islands", "Barre des menus en îlots";
     Roundness: "Round corners", "Arrondi des coins";
     MergeTitles: "Merge title bars of maximized windows", "Fondre le titre des fenêtres agrandies";
     BarSolid: "Solid above maximized windows", "Pleine au-dessus d’une fenêtre agrandie";

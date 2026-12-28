@@ -15,15 +15,19 @@ Il demande avant de partir, se met à jour tout seul, et fait la même chose pou
 - Le lanceur a, à son pied, les réglages, la veille, le redémarrage et l'arrêt.
 - **Mises à jour** : une fois par jour, oedess demande à GitHub s'il y a une nouvelle version, la télécharge, la vérifie, et la met en place quand personne n'utilise le PC. Les terminaux et les dossiers restent ouverts. Dans les réglages, il peut seulement prévenir, ou ne jamais demander.
 - Il y a l'hiver, quelque part dans les réglages.
+- **La barre en îlots, avec n'importe quel style** : juste sous les styles dans les réglages, ou d'un clic droit sur la barre. L'aspect des icônes s'y choisit aussi.
 
 ### Mieux
 
 - **Le dock n'est redessiné que quand quelque chose y change.** Il l'était à chaque changement de titre de n'importe quelle fenêtre, et en continu quand quelque chose bougeait ailleurs alors que le pointeur était posé dessus. Sur la même machine, sans carte graphique, déplacer une fenêtre pendant deux secondes prenait 1,3 à 3,6 secondes de processeur, et en prend 0,02.
 - Le verre en direct ne refait le flou que de ce qui a changé derrière lui.
+- Quand quelque chose empêche de copier l'écran, le dock, la barre et les panneaux regardent une par une les fenêtres derrière eux, comme le font nos fenêtres. Ils restaient avec le flou de Windows, qu'aucun réglage ne change.
 
 ### Corrigé
 
 - Une modification à la main du fichier de réglages pouvait passer inaperçue pendant que quelque chose bougeait à l'écran, ou tout remettre par défaut jusqu'à la suivante.
+- Le verre en direct pouvait s'arrêter pour de bon après quelques verrouillages ou changements d'écran.
+- En thème clair, les icônes d'aspect Verre étaient dessinées en négatif.
 - Un film qui remplit un autre écran sans être au premier plan y fait partir la barre et le dock, lui aussi.
 
 ## 0.4.0 - 2026-12-28

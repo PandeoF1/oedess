@@ -32,6 +32,8 @@ const BURST: f32 = 1350.0;
 /// A thing in hand goes through a shelf once the hand is this far below it.
 const PULL: f32 = 70.0;
 const FASTEST: f32 = 4200.0;
+/// Thinner than this, it is not worth a click that somebody else is waiting for.
+const ENOUGH: f32 = 3.5;
 const MOST_BALLS: usize = 40;
 const MOST_FLAKES: usize = 4000;
 
@@ -379,7 +381,7 @@ impl World {
     /// The ledge whose snow is under this point, if there is enough of it.
     fn pile(&self, x: f32, y: f32) -> Option<usize> {
         let u = self.weather.unit;
-        let there = |l: &Ledge, c: usize| l.free[c] && l.depth[c] >= 5.0 * u && y >= l.crest(c) - 3.0 * u && y <= l.y;
+        let there = |l: &Ledge, c: usize| l.free[c] && l.depth[c] >= 0.6 * ENOUGH * u && y >= l.crest(c) - 3.0 * u && y <= l.y;
         self.ledges.iter().position(|l| l.at(x).is_some_and(|c| there(l, c)))
     }
 
@@ -430,8 +432,7 @@ impl World {
         const TOGETHER: usize = 12;
         let u = self.weather.unit;
         let mut all = Vec::new();
-        // Too thin to be worth a click, that somebody else is waiting for.
-        self.ledges.iter().for_each(|l| all.extend(l.pieces(TOGETHER, 9.0 * u, 4.0 * u)));
+        self.ledges.iter().for_each(|l| all.extend(l.pieces(TOGETHER, ENOUGH * u, 4.0 * u)));
         let round = |x: f32, y: f32, r: f32| Rect::new(x - r, y - r, 2.0 * r, 2.0 * r).inset(-3.0 * u);
         all.extend(self.balls.iter().map(|b| round(b.x, b.y, b.r)));
         all.extend(self.men.iter().flat_map(Man::circles).map(|(x, y, r)| round(x, y, r)));
@@ -1000,6 +1001,28 @@ mod tests {
         assert!(!w.holding() && w.balls[0].vx > 600.0 && w.balls[0].vy < -300.0, "{:?}", w.balls[0]);
         run(&mut w, 0.4);
         assert!(w.balls.first().is_none_or(|b| b.x > from + 100.0));
+    }
+
+    #[test]
+    fn some_can_be_taken_soon_with_the_settings_as_they_come() {
+        for unit in [1.0, 1.5] {
+            let room = Rect::new(0.0, 0.0, 1920.0 * unit, 1080.0 * unit);
+            let s = crate::config::Snow::default();
+            let mut w = World::new(vec![room], Weather { amount: s.amount, size: s.size, wind: s.wind, depth: s.depth, unit }, 7);
+            let mut all = World::grounds(&[room]);
+            all.push(window(200.0 * unit, 300.0 * unit, 900.0 * unit));
+            w.place(&all, STEP);
+            run(&mut w, 25.0);
+            for (l, y) in [(0, room.h), (1, 300.0 * unit)] {
+                let l = &w.ledges[l];
+                let taken = (0..l.columns()).filter(|c| w.holds(l.x + (*c as f32 + 0.5) * l.step(), y - 3.0 * unit)).count();
+                assert!(taken * 3 > l.columns() * 2, "{unit}: {taken} of {}, {:?}", l.columns(), l.depth);
+            }
+            // And what is taken is a ball.
+            let l = &w.ledges[0];
+            let x = l.x + (0..l.columns()).max_by(|a, b| l.depth[*a].total_cmp(&l.depth[*b])).unwrap() as f32 * l.step() + 1.0;
+            assert!(w.press(x, room.h - 3.0 * unit) && w.holding() && w.balls[0].r >= SMALLEST * unit);
+        }
     }
 
     #[test]
