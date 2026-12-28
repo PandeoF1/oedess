@@ -299,7 +299,7 @@ fn draw(a: &Args) -> Result<()> {
         // The dock stands in front of it all, and holds some too.
         shot.rehearse(at, &Input::default(), |ui| dock.draw(ui, size, room, true))?;
         let glass = dock.rest_area(size).translate(at.x, at.y);
-        let world = demo_snow(a.size, a.scale, glass);
+        let world = demo_snow(a.size, a.scale, glass, a.opening);
         let high = crate::views::snow::Heights::of(&world);
         shot.p.gfx.can_snow(true);
         high.send(&shot.p.gfx)?;
@@ -638,8 +638,9 @@ fn demo_terminal(shot: &mut Shot, a: &Args, cell: (f32, f32)) -> Result<()> {
     })
 }
 
-/// It has snowed for a while, and somebody has had time to play. `dock`: where that is.
-fn demo_snow(size: (f32, f32), scale: f32, dock: Rect) -> World {
+/// It has snowed for a while, and somebody has had time to play. `dock`: where that is. `fall`: how long ago one of the snowmen was
+/// knocked over, in seconds.
+fn demo_snow(size: (f32, f32), scale: f32, dock: Rect, fall: Option<f32>) -> World {
     let (w, h) = (size.0 * scale, size.1 * scale);
     let weather = Sky { amount: 1.0, size: 1.0, wind: 0.25, depth: 0.6, unit: scale };
     let mut world = World::new(vec![Rect::new(0.0, 0.0, w, h)], weather, 9);
@@ -676,6 +677,10 @@ fn demo_snow(size: (f32, f32), scale: f32, dock: Rect) -> World {
     // Somebody has just thrown one at the window.
     world.throw(0.62 * w, y - 130.0 * scale, 24.0 * scale, (-1300.0 * scale, 1500.0 * scale));
     pass(&mut world, 0.20);
+    if let Some(seconds) = fall {
+        world.throw(w - 47.0 * scale, h - 150.0 * scale, 46.0 * scale, (-2600.0 * scale, 0.0));
+        pass(&mut world, seconds);
+    }
     world
 }
 

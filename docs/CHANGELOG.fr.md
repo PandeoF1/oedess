@@ -4,6 +4,16 @@ Ce qui change pour ceux qui utilisent oedess, version par version. [In English](
 
 Les dates sont celles du travail. Ce qui peut être téléchargé se trouve sur la [page des versions](https://github.com/PandeoF1/oedess/releases).
 
+## 0.5.1 - 2026-12-28
+
+Un plantage de moins.
+
+### Corrigé
+
+- Œdess pouvait planter quand la sortie son changeait : au démarrage de Windows, ou en branchant un casque.
+- Le chapeau d'un bonhomme de neige cassé était un carré noir.
+- L'icône du programme était encore l'ancienne.
+
 ## 0.5.0 - 2026-12-28
 
 Il demande avant de partir, se met à jour tout seul, et fait la même chose pour moins cher.

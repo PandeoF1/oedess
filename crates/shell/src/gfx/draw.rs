@@ -479,7 +479,8 @@ impl<'a> Draw<'a> {
             Inst {
                 rect: [x - k, y - k, 2.0 * k, 2.0 * k],
                 c0: [x, y, turn, 0.0],
-                c1: [r, 0.0, 0.0, 0.0],
+                // Only a ball and a head, as in a snowman of two: the shaders divide by the second one.
+                c1: [r, r, 0.0, 0.0],
                 p: [0.0, 0.0, 1.0, unit],
                 q: [0.0, 0.0, 0.0, HAT],
                 ..Default::default()

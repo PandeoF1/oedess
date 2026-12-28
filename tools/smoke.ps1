@@ -235,7 +235,7 @@ if (Want 'pictures') {
         @('cristal', '--style', 'cristal', '--scene', 'control', '--pointer', '0.42'), @('aurore', '--style', 'aurore', '--scene', 'cpu', '--pointer', '0.42'),
         @('ilots', '--style', 'ilots', '--scene', 'memory'), @('settings', '--scene', 'settings'), @('control', '--scene', 'control', '--widgets', 'on'), @('launcher', '--scene', 'launcher', '--size', '3440x1440', '--ultrawide', 'center', '--widgets', 'on'),
         @('side', '--scene', 'network', '--edge', 'left', '--pointer', '0.4'), @('about', '--scene', 'about', '--style', 'ilots', '--widgets', 'on'), @('light', '--theme', 'light', '--scene', 'settings', '--tab', 'dock'), @('tray', '--scene', 'tray'), @('bar', '--scene', 'settings', '--tab', 'bar'),
-        @('snow', '--scene', 'snow', '--style', 'cristal'), @('snow-light', '--scene', 'snow', '--theme', 'light'), @('leaving', '--scene', 'power'))
+        @('snow', '--scene', 'snow', '--style', 'cristal'), @('snow-light', '--scene', 'snow', '--theme', 'light'), @('snow-hat', '--scene', 'snow', '--style', 'cristal', '--size', '1200x800', '--opening', '0.35'), @('leaving', '--scene', 'power'))
 }
 $running = foreach ($a in $pictures) {
     $file = "$Out\preview-$($a[0]).png"
@@ -246,6 +246,13 @@ $running = foreach ($a in $pictures) {
 foreach ($r in $running) {
     $r.Process.WaitForExit()
     Check "preview $($r.Name)" ($r.Process.ExitCode -eq 0 -and (Test-Path $r.File))
+}
+if (Want 'pictures') {
+    # The hat of a snowman that has been knocked over was a black square, corners included.
+    $b = New-Object System.Drawing.Bitmap "$Out\preview-snow-hat.png"
+    $corners = @(@(745, 515), @(845, 515), @(745, 615), @(845, 615)) | ForEach-Object { $c = $b.GetPixel($_[0], $_[1]); $c.R + $c.G + $c.B }
+    $b.Dispose()
+    Check 'the hat of a snowman is no square' (@($corners | Where-Object { $_ -eq 0 }).Count -eq 0)
 }
 [void][Win]::SystemParametersInfo(20, 0, "$Out\preview-wallpaper.png", 3)
 

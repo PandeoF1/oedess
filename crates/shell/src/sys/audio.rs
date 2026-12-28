@@ -88,6 +88,19 @@ pub struct Audio {
     devices: IMMDeviceEnumerator,
     endpoint: Option<IAudioEndpointVolume>,
     volume_events: IAudioEndpointVolumeCallback,
+    /// Windows calls it without holding on to it: it has to live for as long as it is registered.
+    device_events: IMMNotificationClient,
+}
+
+impl Drop for Audio {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = self.devices.UnregisterEndpointNotificationCallback(&self.device_events);
+            if let Some(e) = &self.endpoint {
+                let _ = e.UnregisterControlChangeNotify(&self.volume_events);
+            }
+        }
+    }
 }
 
 impl Audio {
@@ -97,7 +110,7 @@ impl Audio {
             let device_events: IMMNotificationClient = Notify { hwnd: hwnd.0 as isize, message }.into();
             devices.RegisterEndpointNotificationCallback(&device_events)?;
             let volume_events = Notify { hwnd: hwnd.0 as isize, message }.into();
-            let mut me = Self { devices, endpoint: None, volume_events };
+            let mut me = Self { devices, endpoint: None, volume_events, device_events };
             me.reconnect();
             Ok(me)
         }
