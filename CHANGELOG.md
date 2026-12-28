@@ -4,6 +4,28 @@ What changed for the people who use oedess, version by version. [En français](d
 
 The dates are those of the work. What can be downloaded is on the [releases page](https://github.com/PandeoF1/oedess/releases).
 
+## 0.5.0 - 2026-12-28
+
+It asks before it goes, keeps itself up to date, and does the same for less.
+
+### New
+
+- **Shutting down is asked over the whole screen**, as are restarting and signing out, with the applications that are still open. `Enter` confirms, `Esc` or a click elsewhere goes back to work. In the settings, General: a countdown, the second click in the menu as before, or no question at all.
+- **The launcher does things**: type `shut down`, `dark`, `lock` or `screenshot`. It works out sums, `12.5 * 8 + 20%`, and `Enter` copies the result.
+- The launcher has the settings, sleep, restart and shut down at its foot.
+- **Updates**: once a day, oedess asks GitHub whether there is a new version, downloads it, checks it, and puts it in place while nobody is using the PC. Terminals and folders stay open. In the settings, it can only say so instead, or never ask.
+- There is winter somewhere in the settings.
+
+### Better
+
+- **The dock is only drawn when something of it changes.** It was drawn again each time that any window changed its title, and all the time while something moved elsewhere and the pointer rested on it. On the same machine, without a graphics card, moving a window for two seconds took 1.3 to 3.6 seconds of processor, and takes 0.02.
+- Live glass only blurs again what has changed behind it.
+
+### Fixed
+
+- A change made by hand to the settings file could go unnoticed while something moved on the screen, or put everything back to default until the next one.
+- A film that fills another monitor without being in front sends the bar and the dock away there too.
+
 ## 0.4.0 - 2026-12-28
 
 Notifications in glass.

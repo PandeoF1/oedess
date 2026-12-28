@@ -18,8 +18,13 @@ Il demande avant de partir, se met à jour tout seul, et fait la même chose pou
 
 ### Mieux
 
-- Un curseur des réglages, une fenêtre qui bouge derrière le verre, ou une autre qui change sans cesse de titre : @WORK@
+- **Le dock n'est redessiné que quand quelque chose y change.** Il l'était à chaque changement de titre de n'importe quelle fenêtre, et en continu quand quelque chose bougeait ailleurs alors que le pointeur était posé dessus. Sur la même machine, sans carte graphique, déplacer une fenêtre pendant deux secondes prenait 1,3 à 3,6 secondes de processeur, et en prend 0,02.
 - Le verre en direct ne refait le flou que de ce qui a changé derrière lui.
+
+### Corrigé
+
+- Une modification à la main du fichier de réglages pouvait passer inaperçue pendant que quelque chose bougeait à l'écran, ou tout remettre par défaut jusqu'à la suivante.
+- Un film qui remplit un autre écran sans être au premier plan y fait partir la barre et le dock, lui aussi.
 
 ## 0.4.0 - 2026-12-28
 

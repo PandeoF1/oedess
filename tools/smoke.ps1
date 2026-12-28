@@ -187,18 +187,18 @@ function Measure-Idle($label, $seconds) {
     }
     return $cpu
 }
-# What a gesture costs, from its first moment to the last frame it leads to. Without a graphics card, drawing is counted too.
 function Traces { @(Get-Content "$env:LOCALAPPDATA\oedess\oedess.log" -ErrorAction SilentlyContinue | Select-String '^trace:') }
+# What a gesture costs, from its first moment to the last frame it leads to. Without a graphics card, drawing is counted too.
 function Measure-Work($label, $what) {
     [Win]::Report($false)
-    $n = (Traces).Count
+    $n = @(Traces).Count
     $c0 = [Win]::Cycles($script:p.Handle)
     & $what
     Start-Sleep -Milliseconds 700
     Write-Host ("work: {0}: {1:N0} ms of one core" -f $label, (([Win]::Cycles($script:p.Handle) - $c0) / ($mhz * 1e3)))
     # What it was spent on. See `trace.rs`: an older version has nothing to say.
     [Win]::Report($true); Start-Sleep -Milliseconds 300
-    $all = Traces
+    $all = @(Traces)
     $script:trace = if ($all.Count -gt $n) { "$($all[-1])" } else { '' }
     Write-Host "        $trace"
 }
@@ -665,7 +665,7 @@ if (Want 'figures') {
 
     Edit-Config '(?m)^(\[glass\][^\r\n]*)' "`$1`ntint = 0.30"
     Measure-Work 'a slider of the glass, 20 steps' {
-        foreach ($i in 31..50) { (Get-Content $config -Raw) -replace '(?m)^tint = 0\.\d+$', "tint = 0.$i" | Set-Content $config -NoNewline; Start-Sleep -Milliseconds 80 }
+        foreach ($i in 31..50) { (Get-Content $config -Raw) -replace '(?m)^tint = 0\.\d+', "tint = 0.$i" | Set-Content $config -NoNewline; Start-Sleep -Milliseconds 80 }
     }
     Check 'every change of the settings is seen' (-not $trace -or $trace -match 'settings x(1[5-9]|2\d)')
     Edit-Config '(?m)^tint = 0\.\d+\r?\n' ''
@@ -690,7 +690,8 @@ if (Want 'snow') {
     $net = [Win]::Ours('Take it in hand')
     Check 'it settles, and can be taken in hand' (Until 60 { [Win]::At(300, 1077) -eq $net })
     [void](Measure-Idle 'while it snows' 3)
-    Measure-Work 'it snows for three seconds' { Start-Sleep 3 }
+    Measure-Work 'it snows for three seconds' { Edit-Config '(?m)^wind = 0\.2' 'wind = 0.3'; Start-Sleep -Milliseconds 1800 }
+    Check 'while it does, settings are followed' ($trace -match 'settings x1')
     Shot '27-snow'
     Check 'and lets clicks through everywhere else' ([Win]::At(600, 400) -eq $n -and [Win]::Above([Win]::Ours('Snow'), $n))
     # Some of it, up into the air, and thrown.

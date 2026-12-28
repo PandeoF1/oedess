@@ -729,6 +729,7 @@ impl App {
             });
             if more {
                 next_frame();
+                self.look_at_folders(0);
                 continue;
             }
             self.sleep();
@@ -787,10 +788,17 @@ impl App {
     /// Blocks until a message, a file change or the next deadline. This is where the program spends its life.
     fn sleep(&mut self) {
         let ms = self.next().map_or(INFINITE, |(_, t)| (t.saturating_duration_since(Instant::now()).as_millis() as u32).saturating_add(1));
+        self.look_at_folders(ms);
+    }
+
+    /// `ms`: for how long, unless there is something to do before. With 0 it does not wait: while things move on the screen, for as
+    /// long as it snows maybe, nobody sleeps.
+    fn look_at_folders(&mut self, ms: u32) {
         let handles: Vec<HANDLE> =
             std::iter::once(self.folder).chain(self.desktops.iter().copied()).filter(|h| *h != INVALID_HANDLE_VALUE).collect();
         let some = (!handles.is_empty()).then_some(&handles[..]);
-        let r = unsafe { MsgWaitForMultipleObjectsEx(some, ms, QS_ALLINPUT, MWMO_INPUTAVAILABLE) };
+        let input = if ms == 0 { Default::default() } else { QS_ALLINPUT };
+        let r = unsafe { MsgWaitForMultipleObjectsEx(some, ms, input, MWMO_INPUTAVAILABLE) };
         if let Some(h) = handles.get(r.0.wrapping_sub(WAIT_OBJECT_0.0) as usize) {
             let _ = unsafe { FindNextChangeNotification(*h) };
             if *h == self.folder {
