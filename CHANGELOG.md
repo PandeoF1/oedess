@@ -11,6 +11,7 @@ A crash less.
 ### Fixed
 
 - oedess could crash when the sound output changed: as Windows starts, or when headphones are plugged in.
+- The hat of a snowman that falls apart was a black square.
 
 ## 0.5.0 - 2026-12-28
 
