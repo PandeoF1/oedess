@@ -744,7 +744,11 @@ if (Want 'live') {
     $since = [Diagnostics.Stopwatch]::StartNew(); Start-Sleep 1
     $rests = Until 5 { -not [Win]::Hidden($dock) }
     Write-Host ("        the dock was away after {0:N1} s, on screen: {1}" -f $since.Elapsed.TotalSeconds, [Win]::IsWindowVisible($dock))
-    if (-not $rests) { Shot '26-dock-stays' }
+    if (-not $rests) {
+        Shot '26-dock-stays'
+        Write-Host "        the dock catches $([Win]::Catches($dock)) px, pointer at $([System.Windows.Forms.Cursor]::Position)"
+        Surfaces '.' | ForEach-Object { Write-Host "        $($_.Current.Name): $($_.Current.BoundingRectangle), hidden: $([Win]::Hidden([IntPtr]$_.Current.NativeWindowHandle))" }
+    }
     Start-Sleep 1
     Check 'nothing hides from captures while the dock is away' ($rests -and -not [Win]::Hidden($dock))
     [void][Win]::SetCursorPos(960, 1079); Start-Sleep -Milliseconds 300
