@@ -15,6 +15,7 @@ pub mod network;
 pub mod notices;
 pub mod panel;
 pub mod player;
+pub mod power;
 pub mod probe;
 pub mod settings;
 pub mod switcher;

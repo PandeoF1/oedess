@@ -473,6 +473,39 @@ strings! {
     OwnFiles: "Œdess Files", "Œdess Fichiers";
     FoldersInOwn: "Open folders in Œdess Files, and with Win+E", "Ouvrir les dossiers dans Œdess Fichiers, et avec Win+E";
     Running: "running", "ouverte";
+    AskShutDown: "Shut down this PC?", "Éteindre ce PC ?";
+    AskRestart: "Restart this PC?", "Redémarrer ce PC ?";
+    AskSleep: "Put this PC to sleep?", "Mettre ce PC en veille ?";
+    AskSignOut: "Sign out?", "Se déconnecter ?";
+    InShutDown: "Shutting down in {} s", "Extinction dans {} s";
+    InRestart: "Restarting in {} s", "Redémarrage dans {} s";
+    InSleep: "Asleep in {} s", "En veille dans {} s";
+    InSignOut: "Signing out in {} s", "Déconnexion dans {} s";
+    SaveWork: "What is not saved will be lost.", "Ce qui n’est pas enregistré sera perdu.";
+    OneOpen: "{} is still open.", "{} est encore ouvert.";
+    ManyOpen: "{} applications are still open.", "{} applications sont encore ouvertes.";
+    KeepsWork: "Everything stays open, as you left it.", "Tout reste ouvert, comme vous l’avez laissé.";
+    DoShutDown: "Shut Down", "Éteindre";
+    DoRestart: "Restart", "Redémarrer";
+    DoSleep: "Sleep", "Veille";
+    DoLock: "Lock", "Verrouiller";
+    DoSignOut: "Sign Out", "Se déconnecter";
+    OwnSettings: "Œdess Settings", "Réglages Œdess";
+    PlainSettings: "Windows Settings", "Paramètres Windows";
+    SearchAll: "Search applications, actions, or work out a sum", "Rechercher une application, une action, ou faire un calcul";
+    TabLauncher: "Launcher", "Lanceur";
+    PowerButtons: "Settings and power buttons", "Boutons réglages et arrêt";
+    FindActions: "Find actions too: shut down, dark mode…", "Trouver aussi les actions : éteindre, mode sombre…";
+    FindSums: "Work out sums", "Faire les calculs";
+    CopySum: "Enter copies the result", "Entrée copie le résultat";
+    AskBefore: "Before shutting down", "Avant d’éteindre";
+    AskScreen: "Full screen", "Plein écran";
+    AskClick: "Second click", "Second clic";
+    AskNever: "Do not ask", "Sans demander";
+    AskForSleep: "Ask before sleep too", "Demander aussi avant la veille";
+    GoesBy: "Without an answer, goes ahead after", "Sans réponse, continuer après";
+    GoesNever: "Never", "Jamais";
+    AskHint: "Enter confirms, Escape or a click elsewhere cancels.", "Entrée confirme, Échap ou un clic ailleurs annule.";
 }
 
 /// `10.4 GB` / `10,4 Go`; switches to MB below one gigabyte.

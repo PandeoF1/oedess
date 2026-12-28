@@ -35,6 +35,8 @@ pub struct Space {
     pub screens: usize,
     /// The window already stays above the others.
     pub on_top: bool,
+    /// Shutting down wants a second click there, rather than the whole screen.
+    pub twice: bool,
 }
 
 impl Entry {
@@ -94,6 +96,7 @@ pub fn entries(kind: MenuKind, l: Lang, space: Space) -> Vec<Entry> {
     let keys = |s: S, hint, k: &'static [u16]| Entry::new(s.get(l), hint, Action::Keys(k));
     let win = |s: S, op| Entry::new(s.get(l), "", Action::Window(op));
     let sys = |s: S, op| Entry::new(s.get(l), "", Action::System(op));
+    let out = |s: S, op| if space.twice { sys(s, op).confirm() } else { Entry::new(s.get(l), "", Action::Power(op)) };
     match kind {
         MenuKind::System => vec![
             Entry::new(S::ThisPc.get(l), "", Action::Panel(PanelKind::About)),
@@ -105,9 +108,9 @@ pub fn entries(kind: MenuKind, l: Lang, space: Space) -> Vec<Entry> {
             Entry::new(S::ProbeMenu.get(l), "", Action::OpenProbe),
             Entry::rule(),
             sys(S::Lock, SystemOp::Lock),
-            sys(S::Sleep, SystemOp::Sleep),
-            sys(S::Restart, SystemOp::Restart).confirm(),
-            sys(S::ShutDown, SystemOp::ShutDown).confirm(),
+            Entry::new(S::Sleep.get(l), "", Action::Power(SystemOp::Sleep)),
+            out(S::Restart, SystemOp::Restart),
+            out(S::ShutDown, SystemOp::ShutDown),
             Entry::rule(),
             Entry::new(S::Quit.get(l), "", Action::Quit),
         ],

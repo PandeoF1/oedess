@@ -2,8 +2,8 @@ use std::collections::HashMap;
 
 use oedess_core::color::Color;
 use oedess_core::config::{
-    Appearance, City, Config, DeskIcons, Edge, GlassMode, IconLook, Island, Knob, Mirror, Module, Motion, Place, Screens, Spot, Style,
-    Visibility, Wide, Widget,
+    Appearance, City, Config, Confirm, DeskIcons, Edge, GlassMode, IconLook, Island, Knob, Mirror, Module, Motion, Place, Screens, Spot,
+    Style, Visibility, Wide, Widget,
 };
 use oedess_core::field::Field;
 use oedess_core::firefox::State;
@@ -48,13 +48,14 @@ pub fn size() -> (f32, f32) {
     (WIDTH + 2.0 * MARGIN, HEIGHT + 2.0 * MARGIN)
 }
 
-const TABS: [(Tab, Glyph, S); 9] = [
+const TABS: [(Tab, Glyph, S); 10] = [
     (Tab::Appearance, Glyph::Palette, S::Appearance),
     (Tab::Glass, Glyph::Drop, S::Glass),
     (Tab::Dock, Glyph::DockShape, S::Dock),
     (Tab::Bar, Glyph::BarShape, S::MenuBar),
     (Tab::Music, Glyph::Play, S::Music),
     (Tab::Notices, Glyph::Bell, S::Notices),
+    (Tab::Launcher, Glyph::Search, S::TabLauncher),
     (Tab::Widgets, Glyph::Grid, S::WidgetsLabel),
     (Tab::Plugins, Glyph::Plug, S::Plugins),
     (Tab::General, Glyph::Gear, S::General),
@@ -133,6 +134,7 @@ impl SettingsView {
             Tab::Bar => bar(ui, &mut p, c, m),
             Tab::Widgets => widgets(ui, &mut p, c, self.edit.as_ref()),
             Tab::Plugins => plugins(ui, &mut p, c, m, self.edit.as_ref()),
+            Tab::Launcher => launcher(ui, &mut p, c),
             Tab::General => general(ui, &mut p, c, m),
         }
     }
@@ -819,31 +821,58 @@ fn plugins(ui: &mut Ui, p: &mut Page, c: &Config, m: &Model, edit: Option<&(Writ
     p.link(ui, S::OpenAgenda, Action::Open("https://calendar.google.com/calendar/r".into()));
 }
 
+fn launcher(ui: &mut Ui, p: &mut Page, c: &Config) {
+    let l = &c.launcher;
+    let rows = [
+        (S::WindowsKey, l.windows_key, "launcher.windows_key"),
+        (S::RecentApps, l.recent, "launcher.recent"),
+        (S::PowerButtons, l.buttons, "launcher.buttons"),
+        (S::FindActions, l.commands, "launcher.commands"),
+        (S::FindSums, l.sums, "launcher.sums"),
+    ];
+    let g = p.group(ui, rows.len());
+    for (i, (s, on, path)) in rows.into_iter().enumerate() {
+        p.switch(ui, g, i, s, on, Action::Set(path, Setting::Flag(!on)));
+    }
+    // How one leaves, from there or from the menu.
+    let w = &c.power;
+    let asks = w.confirm != Confirm::Never;
+    let g = p.group(ui, if asks { 3 } else { 1 });
+    let o = [(S::AskScreen, Confirm::Screen), (S::AskClick, Confirm::Click), (S::AskNever, Confirm::Never)];
+    let o = o.map(|(s, v)| (s, w.confirm == v, text("power.confirm", v.key()))).to_vec();
+    p.choice(ui, g, 0, S::AskBefore, "confirm", 330.0, o);
+    if asks {
+        let (r, _) = p.row(ui, g, 1, S::GoesBy, 330.0);
+        let never = ui.tr(S::GoesNever);
+        let o = [(0, never), (10, "10 s"), (30, "30 s"), (60, "60 s")];
+        let o = o.map(|(n, s)| (s, w.countdown == n, Action::Set("power.countdown", Setting::Whole(n))));
+        ui.segmented("countdown", r.inset_xy(0.0, 8.0), &o, p.thumbs);
+        p.switch(ui, g, 2, S::AskForSleep, w.sleep, Action::Set("power.sleep", Setting::Flag(!w.sleep)));
+        p.hint(ui, S::AskHint);
+    }
+}
+
 fn general(ui: &mut Ui, p: &mut Page, c: &Config, m: &Model) {
     let switcher = c.apps.switcher;
     // One more row while Alt+Tab is ours.
     let n = usize::from(switcher);
-    let g = p.group(ui, 10 + n);
-    let recent = c.launcher.recent;
-    p.switch(ui, g, 9 + n, S::RecentApps, recent, Action::Set("launcher.recent", Setting::Flag(!recent)));
-    p.switch(ui, g, 8 + n, S::AppMenus, c.bar.app_menus, Action::Set("bar.app_menus", Setting::Flag(!c.bar.app_menus)));
-    p.switch(ui, g, 7 + n, S::MergeTitles, c.bar.merge_titles, Action::Set("bar.merge_titles", Setting::Flag(!c.bar.merge_titles)));
+    let g = p.group(ui, 8 + n);
+    p.switch(ui, g, 7 + n, S::AppMenus, c.bar.app_menus, Action::Set("bar.app_menus", Setting::Flag(!c.bar.app_menus)));
+    p.switch(ui, g, 6 + n, S::MergeTitles, c.bar.merge_titles, Action::Set("bar.merge_titles", Setting::Flag(!c.bar.merge_titles)));
     let folders = c.apps.files;
-    p.switch(ui, g, 6 + n, S::FoldersInOwn, folders, Action::Set("apps.files", Setting::Flag(!folders)));
+    p.switch(ui, g, 5 + n, S::FoldersInOwn, folders, Action::Set("apps.files", Setting::Flag(!folders)));
     let menu = c.apps.title_menu;
-    p.switch(ui, g, 5 + n, S::TitleMenu, menu, Action::Set("apps.title_menu", Setting::Flag(!menu)));
-    p.switch(ui, g, 4, S::OwnSwitcher, switcher, Action::Set("apps.switcher", Setting::Flag(!switcher)));
+    p.switch(ui, g, 4 + n, S::TitleMenu, menu, Action::Set("apps.title_menu", Setting::Flag(!menu)));
+    p.switch(ui, g, 3, S::OwnSwitcher, switcher, Action::Set("apps.switcher", Setting::Flag(!switcher)));
     if switcher {
         let o = [(S::PlacePrimary, Place::Primary), (S::PlacePointer, Place::Pointer)];
         let o = o.map(|(s, v)| (s, c.apps.switcher_screen == v, text("apps.switcher_screen", v.key()))).to_vec();
-        p.choice(ui, g, 5, S::SwitcherScreen, "switcher-screen", 300.0, o);
+        p.choice(ui, g, 4, S::SwitcherScreen, "switcher-screen", 300.0, o);
     }
     let own = c.apps.task_manager;
-    p.switch(ui, g, 3, S::OwnTaskManager, own, Action::Set("apps.task_manager", Setting::Flag(!own)));
+    p.switch(ui, g, 2, S::OwnTaskManager, own, Action::Set("apps.task_manager", Setting::Flag(!own)));
     p.switch(ui, g, 0, S::StartWithWindows, m.autostart, Action::Autostart(!m.autostart));
-    let k = c.launcher.windows_key;
-    p.switch(ui, g, 1, S::WindowsKey, k, Action::Set("launcher.windows_key", Setting::Flag(!k)));
-    let (r, _) = p.row(ui, g, 2, S::Language, 270.0);
+    let (r, _) = p.row(ui, g, 1, S::Language, 270.0);
     let o = [("auto", "Auto"), ("fr", "Français"), ("en", "English")].map(|(k, s)| (s, c.language == k, text("language", k)));
     ui.segmented("language", r.inset_xy(0.0, 8.0), &o, p.thumbs);
     if let Some(e) = &m.config_error {

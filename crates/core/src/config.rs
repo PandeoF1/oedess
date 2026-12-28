@@ -91,6 +91,27 @@ choice!(
     Place { Primary = "primary", Pointer = "pointer" }
 );
 choice!(
+    /// How one is asked before the computer goes out.
+    Confirm {
+        /// Over the whole screen, whatever one came from.
+        Screen = "screen",
+        /// The menu wants a second click.
+        Click = "click",
+        Never = "never",
+    }
+);
+choice!(
+    /// What becomes of a new version.
+    Upgrade {
+        /// It puts itself in place while nobody is using the computer.
+        Auto = "auto",
+        /// It waits to be told.
+        Notify = "notify",
+        /// Nobody is asked whether there is one.
+        Off = "off",
+    }
+);
+choice!(
     /// The glass that reflects the pointer.
     Mirror { Off = "off", Control = "control", All = "all" }
 );
@@ -214,6 +235,9 @@ pub struct Config {
     pub terminal: Terminal,
     pub displays: Displays,
     pub plugins: Plugins,
+    pub power: Power,
+    pub updates: Updates,
+    pub snow: Snow,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -365,6 +389,58 @@ pub struct Launcher {
     pub recent: bool,
     /// Always in sight on its first page. The same names as in `dock.pinned`.
     pub favorites: Vec<String>,
+    /// Settings, lock, sleep, restart and shut down, at its foot.
+    pub buttons: bool,
+    /// The same and a few others among the answers.
+    pub commands: bool,
+    /// It also does sums.
+    pub sums: bool,
+}
+
+/// Before the computer goes out.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Power {
+    pub confirm: Confirm,
+    /// Seconds before the question answers itself. 0: it waits.
+    pub countdown: u32,
+    /// Sleeping asks too.
+    pub sleep: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Updates {
+    pub mode: Upgrade,
+}
+
+/// For the fun of it.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Snow {
+    pub enabled: bool,
+    /// From a few flakes to a storm.
+    pub amount: f32,
+    pub size: f32,
+    /// Below 0, towards the left.
+    pub wind: f32,
+    /// How deep it gets on windows and at the foot of the screen. 0: it does not settle.
+    pub depth: f32,
+    /// One can take it in hand.
+    pub play: bool,
+    pub screens: Screens,
+}
+
+impl Default for Power {
+    fn default() -> Self {
+        Self { confirm: Confirm::Screen, countdown: 0, sleep: false }
+    }
+}
+
+impl Default for Snow {
+    fn default() -> Self {
+        Self { enabled: false, amount: 1.0, size: 1.0, wind: 0.2, depth: 0.5, play: true, screens: Screens::All }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
@@ -525,6 +601,9 @@ impl Default for Config {
             terminal: Terminal::default(),
             displays: Displays::default(),
             plugins: Plugins::default(),
+            power: Power::default(),
+            updates: Updates::default(),
+            snow: Snow::default(),
         }
     }
 }
@@ -608,7 +687,7 @@ impl Default for Notifications {
 
 impl Default for Launcher {
     fn default() -> Self {
-        Self { windows_key: true, recent: true, favorites: Vec::new() }
+        Self { windows_key: true, recent: true, favorites: Vec::new(), buttons: true, commands: true, sums: true }
     }
 }
 
@@ -642,6 +721,10 @@ impl Config {
         c.terminal.size = within(c.terminal.size, 7.0, 40.0, 13.0);
         c.terminal.opacity = within(c.terminal.opacity, 0.0, 1.0, 0.35);
         c.terminal.scrollback = c.terminal.scrollback.min(100_000);
+        c.power.countdown = c.power.countdown.min(120);
+        let s = &mut c.snow;
+        (s.amount, s.size) = (within(s.amount, 0.1, 2.0, 1.0), within(s.size, 0.5, 2.0, 1.0));
+        (s.wind, s.depth) = (within(s.wind, -1.0, 1.0, 0.2), within(s.depth, 0.0, 1.0, 0.5));
         c.motion.speed = if c.motion.speed.is_finite() { c.motion.speed.clamp(0.25, 4.0) } else { 1.0 };
         c.monitor.interval = if c.monitor.interval.is_finite() { c.monitor.interval.clamp(0.5, 60.0) } else { 3.0 };
         Ok(c)
@@ -766,6 +849,13 @@ mod tests {
     fn numbers_are_clamped_and_unknown_keys_ignored() {
         let c = Config::parse("future = 1\n[dock]\nicon_size = 9000\n[glass]\nblur = -4\n[motion]\nspeed = nan").unwrap();
         assert_eq!((c.dock.icon_size, c.glass.all.blur, c.motion.speed), (Some(96.0), Some(0.0), 1.0));
+    }
+
+    #[test]
+    fn a_storm_has_its_limits_and_a_question_does_not_last_forever() {
+        let c = Config::parse("[snow]\namount = 40\nwind = -7\nsize = nan\n[power]\ncountdown = 9999\nconfirm = \"click\"").unwrap();
+        assert_eq!((c.snow.amount, c.snow.wind, c.snow.size), (2.0, -1.0, 1.0));
+        assert_eq!((c.power.countdown, c.power.confirm, c.updates.mode), (120, Confirm::Click, Upgrade::Auto));
     }
 
     #[test]

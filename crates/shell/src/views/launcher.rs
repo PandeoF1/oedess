@@ -1,14 +1,16 @@
-//! Every installed program, one keystroke away.
+//! Every installed program, one keystroke away, and what one would otherwise look for in menus.
 
 use oedess_core::geom::Rect;
-use oedess_core::text::S;
+use oedess_core::text::{Lang, S};
+use oedess_core::{search, sum};
 
 use super::dock::draw_icon;
 use super::panel::{GAP, PAD};
+use super::power;
 use crate::gfx::atlas::{TextStyle, Weight};
 use crate::gfx::draw::Align;
 use crate::gfx::glyphs::Glyph;
-use crate::model::{Action, Launcher, Model, Program};
+use crate::model::{Action, Hit, Launcher, Model, PanelKind, SystemOp, Tool};
 use crate::ui::{BODY, BODY_MEDIUM, CAPTION, Id, Node, Role, Ui, id};
 
 pub const COLS: usize = 7;
@@ -17,12 +19,97 @@ pub const PAGE: usize = COLS * ROWS;
 const CELL: (f32, f32) = (102.0, 100.0);
 const FIELD: f32 = 44.0;
 const FOOT: f32 = 26.0;
+/// The same with buttons in it, and their size.
+const TALL_FOOT: f32 = 40.0;
+const BUTTON: f32 = 34.0;
 const TITLE: f32 = 26.0;
 const ICON: f32 = 52.0;
 const QUERY: TextStyle = TextStyle::new(17.0, Weight::Regular);
+const RESULT: TextStyle = TextStyle::new(56.0, Weight::Semibold);
 
-pub fn size(_: &Model) -> (f32, f32) {
-    (COLS as f32 * CELL.0 + 2.0 * PAD, FIELD + GAP + ROWS as f32 * CELL.1 + FOOT)
+impl Tool {
+    pub const ALL: [Self; 13] = [
+        Self::ShutDown,
+        Self::Restart,
+        Self::Sleep,
+        Self::Lock,
+        Self::SignOut,
+        Self::Settings,
+        Self::WindowsSettings,
+        Self::TaskManager,
+        Self::Screenshot,
+        Self::DarkMode,
+        Self::Mute,
+        Self::Screens,
+        Self::About,
+    ];
+
+    /// Its picture, its name, and what else people call it, ready to be searched.
+    pub fn face(self) -> (Glyph, S, &'static [&'static str]) {
+        match self {
+            Self::ShutDown => {
+                (Glyph::Power, S::DoShutDown, &["shut down", "shutdown", "power off", "turn off", "eteindre", "arreter", "extinction"])
+            }
+            Self::Restart => (Glyph::Restart, S::DoRestart, &["restart", "reboot", "redemarrer", "relancer"]),
+            Self::Sleep => (Glyph::Moon, S::DoSleep, &["sleep", "suspend", "veille", "suspendre", "dormir"]),
+            Self::Lock => (Glyph::Padlock, S::DoLock, &["lock", "verrouiller"]),
+            Self::SignOut => (Glyph::SignOut, S::DoSignOut, &["sign out", "log out", "logout", "deconnecter", "deconnexion"]),
+            Self::Settings => (Glyph::Mark, S::OwnSettings, &["settings", "preferences", "options", "reglages", "oedess"]),
+            Self::WindowsSettings => (Glyph::Gear, S::PlainSettings, &["windows settings", "control panel", "parametres windows"]),
+            Self::TaskManager => (Glyph::Processor, S::TaskManager, &["task manager", "processes", "gestionnaire des taches", "processus"]),
+            Self::Screenshot => (Glyph::Capture, S::Screenshot, &["screenshot", "snip", "capture d ecran"]),
+            Self::DarkMode => (Glyph::Moon, S::DarkMode, &["dark mode", "light mode", "theme", "mode sombre", "mode clair"]),
+            Self::Mute => (Glyph::Muted, S::Mute, &["mute", "unmute", "silence", "couper le son", "muet"]),
+            Self::Screens => (Glyph::ScreenOff, S::TurnScreens, &["turn screens off", "monitors", "eteindre les ecrans", "ecrans"]),
+            Self::About => (Glyph::Mark, S::ThisPc, &["about this pc", "a propos", "system information", "informations systeme"]),
+        }
+    }
+
+    pub fn action(self, m: &Model) -> Action {
+        match self {
+            Self::ShutDown => Action::Power(SystemOp::ShutDown),
+            Self::Restart => Action::Power(SystemOp::Restart),
+            Self::Sleep => Action::Power(SystemOp::Sleep),
+            Self::SignOut => Action::Power(SystemOp::SignOut),
+            Self::Lock => Action::System(SystemOp::Lock),
+            Self::Settings => Action::OpenSettings,
+            Self::WindowsSettings => Action::System(SystemOp::Settings),
+            Self::TaskManager => Action::System(SystemOp::TaskManager),
+            Self::Screenshot => Action::System(SystemOp::Screenshot),
+            Self::DarkMode => Action::DarkMode(!m.dark),
+            Self::Mute => Action::ToggleMute,
+            Self::Screens => Action::Panel(PanelKind::Displays),
+            Self::About => Action::Panel(PanelKind::About),
+        }
+    }
+
+    /// How well it answers `query`, already folded. More is asked of it than of a program, which wins when both do as well.
+    pub fn score(self, query: &str, l: Lang) -> Option<i32> {
+        const ENOUGH: i32 = 540;
+        const BEHIND: i32 = 30;
+        if query.trim().chars().count() < 2 {
+            return None;
+        }
+        let (_, name, words) = self.face();
+        let best = words.iter().filter_map(|w| search::score(w, query)).chain(search::score(&search::fold(name.get(l)), query)).max();
+        best.filter(|s| *s >= ENOUGH).map(|s| s - BEHIND)
+    }
+}
+
+/// What Enter or a click does.
+pub fn action(hit: Hit, m: &Model) -> Option<Action> {
+    match hit {
+        Hit::Program(i) => m.launcher.programs.get(i).map(|p| Action::Open(p.target.clone())),
+        Hit::Tool(t) => Some(t.action(m)),
+    }
+}
+
+fn foot(l: &Launcher) -> f32 {
+    if l.buttons { TALL_FOOT } else { FOOT }
+}
+
+pub fn size(m: &Model) -> (f32, f32) {
+    (COLS as f32 * CELL.0 + 2.0 * PAD, FIELD + GAP + ROWS as f32 * CELL.1 + foot(&m.launcher))
 }
 
 /// The search field: where the focus starts.
@@ -45,11 +132,11 @@ pub fn pages(l: &Launcher) -> usize {
     (l.found.len().div_ceil(PAGE) + home(l) as usize).max(1)
 }
 
-/// The programs of the page on display.
-pub fn shown(l: &Launcher) -> Vec<usize> {
+/// What the page on display holds.
+pub fn shown(l: &Launcher) -> Vec<Hit> {
     let before = home(l) as usize;
     if l.page < before {
-        return l.favorites.iter().chain(&l.recent).copied().collect();
+        return l.favorites.iter().chain(&l.recent).map(|i| Hit::Program(*i)).collect();
     }
     l.found.iter().skip((l.page - before) * PAGE).take(PAGE).copied().collect()
 }
@@ -62,7 +149,7 @@ pub fn draw(ui: &mut Ui, a: Rect, m: &Model) {
     ui.d.stroke(f, FIELD * 0.5, 1.0, t.hairline);
     ui.d.glyph(Glyph::Search, Rect::new(f.x + 15.0, f.y + 12.0, 20.0, 20.0), t.text_dim);
     let line = Rect::new(f.x + 46.0, f.y, f.w - 66.0, f.h);
-    let placeholder = ui.tr(S::SearchApps);
+    let placeholder = ui.tr(if l.commands { S::SearchAll } else { S::SearchApps });
     let mut x = line.x;
     if l.query.is_empty() {
         ui.d.text(placeholder, QUERY, line.translate(6.0, 0.0), Align::Left, t.text_dim);
@@ -88,6 +175,13 @@ pub fn draw(ui: &mut Ui, a: Rect, m: &Model) {
     });
 
     let grid = Rect::new(a.x, f.bottom() + GAP, a.w, ROWS as f32 * CELL.1);
+    let foot = Rect::new(a.x, a.bottom() - foot(l), a.w, foot(l));
+    if l.buttons {
+        buttons(ui, foot);
+    }
+    if let Some(v) = l.sum {
+        return result(ui, grid, v);
+    }
     if l.found.is_empty() {
         let s = ui.tr(if l.loaded { S::NoResult } else { S::Loading });
         let r = Rect::new(grid.x, grid.y + grid.h * 0.5 - 40.0, grid.w, 24.0);
@@ -110,22 +204,22 @@ pub fn draw(ui: &mut Ui, a: Rect, m: &Model) {
         let mut y = grid.y;
         if !l.favorites.is_empty() {
             y = title(ui, grid, y, S::Favorites);
-            cells(ui, l, &l.favorites, Rect { y, ..grid });
+            cells(ui, m, l.favorites.iter().map(|i| Hit::Program(*i)), Rect { y, ..grid });
             y += l.favorites.len().div_ceil(COLS) as f32 * CELL.1 + 8.0;
         }
         if !l.recent.is_empty() {
             y = title(ui, grid, y, S::Recent);
-            cells(ui, l, &l.recent, Rect { y, ..grid });
+            cells(ui, m, l.recent.iter().map(|i| Hit::Program(*i)), Rect { y, ..grid });
         }
     } else {
-        cells(ui, l, &shown(l), grid);
+        cells(ui, m, shown(l).into_iter(), grid);
     }
 
     // One dot per page.
     let n = pages(l);
     if n > 1 {
         let step = 14.0;
-        let y = a.bottom() - 6.0;
+        let y = if l.buttons { foot.bottom() - BUTTON * 0.5 + 4.0 } else { a.bottom() - 6.0 };
         let x = a.x + (a.w - (n - 1) as f32 * step) * 0.5;
         for i in 0..n {
             let on = i == l.page;
@@ -150,25 +244,66 @@ fn title(ui: &mut Ui, grid: Rect, y: f32, s: S) -> f32 {
     y + TITLE
 }
 
-/// Programs, `COLS` in a row from the corner of `grid`.
-fn cells(ui: &mut Ui, l: &Launcher, list: &[usize], grid: Rect) {
-    for (i, p) in list.iter().filter_map(|i| l.programs.get(*i)).enumerate() {
-        let r = Rect::new(grid.x + (i % COLS) as f32 * CELL.0, grid.y + (i / COLS) as f32 * CELL.1, CELL.0, CELL.1);
-        // While typing, the first answer is the one that Enter starts.
-        cell(ui, l, p, r, i == 0 && l.page == 0 && !l.query.is_empty());
+/// On the left ourselves, on the right how to leave.
+fn buttons(ui: &mut Ui, foot: Rect) {
+    let y = foot.bottom() - BUTTON + 4.0;
+    let s = ui.tr(S::OwnSettings);
+    ui.icon_button(id("foot-settings"), Rect::new(foot.x + 4.0, y, BUTTON, BUTTON), Glyph::Gear, 18.0, s, Action::OpenSettings);
+    let all = [SystemOp::Lock, SystemOp::Sleep, SystemOp::Restart, SystemOp::ShutDown];
+    for (i, op) in all.into_iter().enumerate() {
+        let (glyph, s) = power::face(op);
+        let action = if op == SystemOp::Lock { Action::System(op) } else { Action::Power(op) };
+        let x = foot.right() - 4.0 - (all.len() - i) as f32 * (BUTTON + 4.0) + 4.0;
+        let s = ui.tr(s);
+        ui.icon_button(id(("foot", i)), Rect::new(x, y, BUTTON, BUTTON), glyph, 18.0, s, action);
     }
 }
 
-fn cell(ui: &mut Ui, l: &Launcher, p: &Program, r: Rect, first: bool) {
+/// What a sum makes, in the place of the programs.
+fn result(ui: &mut Ui, grid: Rect, v: f64) {
     let t = ui.t;
-    let nid = id(("program", &p.target));
+    let shown = sum::show(v, ui.lang);
+    let r = Rect::new(grid.x + 40.0, grid.y + grid.h * 0.5 - 76.0, grid.w - 80.0, 126.0);
+    let nid = id("sum");
+    let touch = ui.button(nid, r, &format!("= {shown}"), Action::CopySum);
+    ui.d.fill(r, 24.0, t.card);
+    ui.wash(r, 24.0, touch, t.text);
+    ui.d.text(&format!("= {shown}"), RESULT, Rect::new(r.x + 20.0, r.y + 10.0, r.w - 40.0, 78.0), Align::Center, t.text);
+    let s = ui.tr(S::CopySum);
+    ui.d.text(s, BODY, Rect::new(r.x + 20.0, r.y + 90.0, r.w - 40.0, 20.0), Align::Center, t.text_dim);
+    ui.focus_ring(nid, r, 24.0);
+}
+
+/// `COLS` in a row from the corner of `grid`.
+fn cells(ui: &mut Ui, m: &Model, list: impl Iterator<Item = Hit>, grid: Rect) {
+    let l = &m.launcher;
+    for (i, hit) in list.enumerate() {
+        let r = Rect::new(grid.x + (i % COLS) as f32 * CELL.0, grid.y + (i / COLS) as f32 * CELL.1, CELL.0, CELL.1);
+        // While typing, the first answer is the one that Enter starts.
+        cell(ui, m, hit, r, i == 0 && l.page == 0 && !l.query.is_empty());
+    }
+}
+
+fn cell(ui: &mut Ui, m: &Model, hit: Hit, r: Rect, first: bool) {
+    let (l, t) = (&m.launcher, ui.t);
+    let Some(action) = action(hit, m) else { return };
+    let program = if let Hit::Program(i) = hit { l.programs.get(i) } else { None };
+    let (nid, name, icon, glyph) = match (hit, program) {
+        (Hit::Tool(tool), _) => {
+            let (glyph, name, _) = tool.face();
+            (id(("tool", tool)), ui.tr(name), None, glyph)
+        }
+        (_, Some(p)) => (id(("program", &p.target)), &p.name[..], l.icons.get(&p.target).copied(), Glyph::App),
+        _ => return,
+    };
     let touch = ui.node(Node {
         id: nid,
         rect: r,
-        role: Role::Button,
-        label: p.name.clone(),
-        action: Some(Action::Open(p.target.clone())),
-        alt: Some(Action::Pin(p.target.clone(), true)),
+        // The arrows go from one of these to the next. See `launcher_key`.
+        role: if program.is_some() { Role::Button } else { Role::MenuItem },
+        label: name.into(),
+        action: Some(action),
+        alt: program.map(|p| Action::Pin(p.target.clone(), true)),
         checked: None,
         range: None,
     });
@@ -179,9 +314,10 @@ fn cell(ui: &mut Ui, l: &Launcher, p: &Program, r: Rect, first: bool) {
     ui.wash(cell, 14.0, touch, t.text);
     let size = if touch.press { ICON - 3.0 } else { ICON };
     let ic = Rect::new(r.x + (r.w - size) * 0.5, r.y + 12.0 + (ICON - size) * 0.5, size, size);
-    draw_icon(ui, l.icons.get(&p.target).copied(), Glyph::App, ic);
-    ui.d.text(&p.name, CAPTION, Rect::new(r.x + 6.0, r.y + 12.0 + ICON + 7.0, r.w - 12.0, 18.0), Align::Center, t.text);
+    draw_icon(ui, icon, glyph, ic);
+    ui.d.text(name, CAPTION, Rect::new(r.x + 6.0, r.y + 12.0 + ICON + 7.0, r.w - 12.0, 18.0), Align::Center, t.text);
     ui.focus_ring(nid, cell, 14.0);
+    let Some(p) = program else { return };
     // Only where one is about to use it.
     let sid = id(("star", &p.target));
     let focus = ui.input.focus.filter(|_| ui.input.keyboard);

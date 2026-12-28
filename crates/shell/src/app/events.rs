@@ -373,8 +373,10 @@ impl App {
                 }
             }
             None if popup => {
-                // The transparent margin around a menu looks like the desktop: treat it as such.
-                if !Rect::new(0.0, 0.0, size.0, size.1).inset(MARGIN).contains(at.0, at.1) {
+                // The transparent margin around a menu looks like the desktop: treat it as such. Next to the buttons of a whole
+                // screen there is nothing to miss.
+                let whole = self.popup.as_ref().is_some_and(|p| matches!(p.content, Content::Power));
+                if whole || !Rect::new(0.0, 0.0, size.0, size.1).inset(MARGIN).contains(at.0, at.1) {
                     self.close_popup(true);
                 }
             }
@@ -676,7 +678,8 @@ impl App {
     pub(super) fn focus_first(&mut self) {
         if let Some(p) = self.popup.as_mut().filter(|p| !matches!(p.content, Content::Panel(PanelKind::Launcher))) {
             p.surface.input.keyboard = true;
-            p.surface.input.focus = p.surface.nodes.iter().find(|n| n.action.is_some() || n.range.is_some()).map(|n| n.id);
+            let first = p.surface.nodes.iter().find(|n| n.action.is_some() || n.range.is_some()).map(|n| n.id);
+            p.surface.input.focus = if matches!(p.content, Content::Power) { Some(view_power::sure()) } else { first };
             p.surface.dirty = true;
         }
     }

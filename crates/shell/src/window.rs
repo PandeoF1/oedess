@@ -407,8 +407,8 @@ unsafe extern "system" fn surface_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
                 let _ = ReleaseCapture();
             }
             WM_MOUSEWHEEL => push(Event::Wheel(id, (wp.0 >> 16) as i16 as f32 / 120.0)),
-            // Held down, the space bar would press the same button over and over.
-            WM_KEYDOWN if wp.0 == 0x20 && lp.0 >> 30 & 1 != 0 => {}
+            // Held down, they would press the same button over and over, or the one that comes in its place.
+            WM_KEYDOWN if matches!(wp.0, 0x20 | 0x0d) && lp.0 >> 30 & 1 != 0 => {}
             WM_KEYDOWN | WM_SYSKEYDOWN if wp.0 != 0x12 && wp.0 != 0x73 => push(Event::Key(id, wp.0 as u16)),
             WM_CHAR => {
                 if let Some(c) = char::from_u32(wp.0 as u32) {

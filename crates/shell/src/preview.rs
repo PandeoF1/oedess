@@ -39,7 +39,7 @@ use crate::views::settings::SettingsView;
 use crate::views::switcher::{self, Switcher};
 use crate::views::tasks::{self, TasksView};
 use crate::views::terminal::{self, TerminalView};
-use crate::views::{Reveal, menu, panel, settings};
+use crate::views::{Reveal, menu, panel, power, settings};
 
 /// Scenes that open one panel under its place in the menu bar.
 const PANELS: [(&str, PanelKind); 12] = [
@@ -148,6 +148,7 @@ fn parse(args: &[String]) -> std::result::Result<Args, String> {
                     "music" => Tab::Music,
                     "notices" => Tab::Notices,
                     "plugins" => Tab::Plugins,
+                    "launcher" => Tab::Launcher,
                     "general" => Tab::General,
                     _ => Tab::Appearance,
                 }
@@ -210,8 +211,17 @@ fn draw(a: &Args) -> Result<()> {
         solid: a.config.glass.mode == GlassMode::Solid,
     };
 
+    if a.scene == "sum" {
+        let sum = "1920 / 1080 * 27";
+        (model.launcher.query, model.launcher.sum) = (sum.into(), oedess_core::sum::solve(sum));
+    }
+    if a.scene == "actions" {
+        let q = if a.lang == Lang::Fr { "éte" } else { "shut" };
+        let found = Tool::ALL.into_iter().filter(|t| t.score(&oedess_core::search::fold(q), a.lang).is_some());
+        (model.launcher.query, model.launcher.found) = (q.into(), found.map(Hit::Tool).collect());
+    }
     if a.scene == "found" {
-        (model.launcher.query, model.launcher.found) = ("no".into(), vec![1, 2, 9]);
+        (model.launcher.query, model.launcher.found) = ("no".into(), [1, 2, 9].map(Hit::Program).into());
     }
     if a.scene == "locked" {
         model.bar.phones.iter_mut().for_each(|p| (p.room, p.battery) = (None, Some(12)));
@@ -334,7 +344,7 @@ fn draw(a: &Args) -> Result<()> {
                 popup(&mut shot, kind, anchor(&Action::Panel(kind)))?;
             }
         }
-        s @ ("launcher" | "found" | "about") => {
+        s @ ("launcher" | "found" | "sum" | "actions" | "about") => {
             let kind = if s == "about" { PanelKind::About } else { PanelKind::Launcher };
             // Over the first favorite, whose star shows.
             let input = Input { pointer: a.over.or((s == "launcher").then_some((100.0, 150.0))), ..Default::default() };
@@ -344,13 +354,23 @@ fn draw(a: &Args) -> Result<()> {
         }
         "menu" | "window" => {
             let kind = if a.scene == "menu" { MenuKind::Edit } else { MenuKind::Window };
-            let entries = menu::entries(kind, a.lang, Space { wide: a.size.0 > 2.0 * a.size.1, screens: 2, on_top: true });
+            let entries = menu::entries(kind, a.lang, Space { wide: a.size.0 > 2.0 * a.size.1, screens: 2, on_top: true, twice: false });
             let x = anchor(&Action::Menu(kind));
             let mut s = (0.0, 0.0);
             shot.surface(Rect::new(0.0, 0.0, 1.0, 1.0), Input::default(), |ui| s = menu::size(&mut ui.d, &entries, a.lang))?;
             let r = Rect::new(x - crate::views::MARGIN, below - crate::views::MARGIN, s.0, s.1);
             let input = Input { pointer: Some((90.0, 150.0)), ..Default::default() };
             shot.settle(r, input, |ui| menu::draw(ui, &mut Reveal::done(), s, &entries, None))?;
+        }
+        "power" => {
+            if let Some(l) = &mut model.leaving {
+                l.left = a.opening.map(|k| ((k * 30.0).round() as u32, 30));
+            }
+            if let Some(l) = &model.leaving {
+                shot.theme = &night;
+                let r = Rect::new(0.0, 0.0, a.size.0, a.size.1);
+                shot.settle(r, Input::default(), |ui| power::draw(ui, &mut Reveal::done(), a.size, l))?;
+            }
         }
         "switcher" => {
             let card = |(i, d): (usize, &DockItem)| switcher::Card {
@@ -837,6 +857,7 @@ fn demo(p: &mut Painter, lang: Lang) -> Result<Model> {
     (launcher.key, launcher.name, launcher.icon) = ("launcher".into(), say("Launcher").into(), None);
     (launcher.kind, launcher.pinned, launcher.running, launcher.active) = (ItemKind::Launcher, true, false, false);
     let faces: Vec<_> = dock.iter().map(|d| d.icon).collect();
+    let dock_names: Vec<_> = dock.iter().map(|d| d.name.clone()).collect();
     dock.insert(0, launcher);
     dock.push(DockItem {
         key: "trash".into(),
@@ -934,7 +955,9 @@ fn demo(p: &mut Painter, lang: Lang) -> Result<Model> {
             ),
         },
         launcher: Launcher {
-            found: (0..programs.len()).collect(),
+            found: (0..programs.len()).map(Hit::Program).collect(),
+            buttons: true,
+            commands: true,
             favorites: vec![2, 5, 9, 12],
             recent: vec![1, 14, 4, 17, 8, 0, 11, 3, 15],
             programs,
@@ -984,6 +1007,11 @@ fn demo(p: &mut Painter, lang: Lang) -> Result<Model> {
         naming: None,
         agenda: Agenda { linked: true, failed: false },
         outlook: Outlook { offered: true, ..Default::default() },
+        leaving: Some(Leaving {
+            op: SystemOp::ShutDown,
+            left: None,
+            open: [1, 2, 3, 6].map(|i: usize| (dock_names[i].clone(), faces[i])).into(),
+        }),
         weather: Some(Weather {
             city: "Paris".into(),
             now: 7.6,

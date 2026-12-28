@@ -44,6 +44,12 @@ pub enum Action {
     Keys(&'static [u16]),
     Window(WindowOp),
     System(SystemOp),
+    /// Shuts down, restarts and the like, once one has said yes. See `Power` in the settings.
+    Power(SystemOp),
+    /// Closes what asks, and does nothing.
+    Cancel,
+    /// What the launcher has worked out goes to the clipboard.
+    CopySum,
     Volume(f32),
     ToggleMute,
     Brightness(f32),
@@ -155,6 +161,7 @@ pub enum FileOp {
 pub enum Setting {
     Text(String),
     Number(f32),
+    Whole(u32),
     Flag(bool),
 }
 
@@ -283,6 +290,7 @@ pub enum SystemOp {
     About,
     Lock,
     Sleep,
+    SignOut,
     Restart,
     ShutDown,
 }
@@ -298,7 +306,18 @@ pub enum Tab {
     Notices,
     Widgets,
     Plugins,
+    Launcher,
     General,
+}
+
+/// What the full screen asks before the computer goes out.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Leaving {
+    pub op: SystemOp,
+    /// Seconds before it goes ahead by itself, and how many there were.
+    pub left: Option<(u32, u32)>,
+    /// The programs that are still open.
+    pub open: Vec<(String, Option<IconId>)>,
 }
 
 /// What can be done in a terminal or a file window.
@@ -656,6 +675,32 @@ pub struct Program {
     pub folded: String,
 }
 
+/// What the launcher can do besides starting programs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Tool {
+    ShutDown,
+    Restart,
+    Sleep,
+    Lock,
+    SignOut,
+    Settings,
+    WindowsSettings,
+    TaskManager,
+    Screenshot,
+    DarkMode,
+    Mute,
+    Screens,
+    About,
+}
+
+/// One answer of the launcher.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Hit {
+    /// By its place in `programs`.
+    Program(usize),
+    Tool(Tool),
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Launcher {
     pub query: String,
@@ -663,9 +708,14 @@ pub struct Launcher {
     pub selected: bool,
     pub page: usize,
     pub programs: Vec<Program>,
-    /// Indices into `programs` that answer the query, best first.
-    pub found: Vec<usize>,
-    /// The first page, while nothing is written: also indices.
+    /// What answers the query, best first.
+    pub found: Vec<Hit>,
+    /// The query is a sum: this is what it makes.
+    pub sum: Option<f64>,
+    /// Settings, lock, shut down and the like at its foot, and actions among the answers.
+    pub buttons: bool,
+    pub commands: bool,
+    /// The first page, while nothing is written: indices into `programs`.
     pub favorites: Vec<usize>,
     pub recent: Vec<usize>,
     pub loaded: bool,
@@ -841,6 +891,7 @@ pub struct Model {
     pub naming: Option<(String, Field)>,
     pub agenda: Agenda,
     pub outlook: Outlook,
+    pub leaving: Option<Leaving>,
     pub pulled: Option<Pulled>,
     /// How loud the player has just been, the latest first. `None` while nothing can be heard of it.
     pub pulse: Option<[f32; 3]>,

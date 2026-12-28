@@ -7,6 +7,7 @@ mod events;
 mod notices;
 mod panes;
 mod popups;
+mod power;
 mod probe;
 mod switch;
 
@@ -18,7 +19,8 @@ use std::time::{Duration, Instant};
 
 use oedess_core::calendar::Date;
 use oedess_core::config::{
-    self, Appearance, City, Config, DeskIcons, Edge, Glass, GlassMode, Island, Knob, Module, Motion, Screens, Spot, Visibility, Widget,
+    self, Appearance, City, Config, Confirm, DeskIcons, Edge, Glass, GlassMode, Island, Knob, Module, Motion, Screens, Spot, Visibility,
+    Widget,
 };
 use oedess_core::field::{Field, Go};
 use oedess_core::geom::Rect;
@@ -27,6 +29,7 @@ use oedess_core::outlook::Trouble;
 use oedess_core::recent;
 use oedess_core::search;
 use oedess_core::style::{BarShape, System, Theme};
+use oedess_core::sum;
 use oedess_core::text::{Lang, S};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmFlush, DwmGetWindowAttribute};
@@ -74,7 +77,7 @@ use crate::views::probe::ProbeView;
 use crate::views::settings::{self, SettingsView, Written};
 use crate::views::switcher::Switcher;
 use crate::views::tasks::{self, TasksView};
-use crate::views::{MARGIN, Reveal, launcher, notices as view_notices, panel};
+use crate::views::{MARGIN, Reveal, launcher, notices as view_notices, panel, power as view_power};
 use crate::window::*;
 
 /// Marks the pictures of the desktop among those the shell is asked for.
@@ -90,9 +93,14 @@ const HOTKEY_LIGHTS: usize = 8;
 const HOTKEY_TITLE: usize = 9;
 
 enum Content {
-    Menu { entries: Vec<Entry>, armed: Option<usize> },
+    Menu {
+        entries: Vec<Entry>,
+        armed: Option<usize>,
+    },
     Panel(PanelKind),
     Switch(Switcher, Vec<Thumb>),
+    /// See `Model::leaving`.
+    Power,
 }
 
 struct Popup {
@@ -318,6 +326,8 @@ pub struct App {
     /// The programs used last, the latest first, and when to write that down.
     recents: Vec<recent::Recent>,
     recents_at: Option<Instant>,
+    /// When what the full screen asks goes ahead by itself.
+    leave_at: Option<Instant>,
     /// When Explorer, started again, can be told about the icons it has missed.
     icons_at: Option<Instant>,
     /// See `pass`.
@@ -533,6 +543,7 @@ impl App {
             recent: Vec::new(),
             recents: std::fs::read_to_string(popups::recents_file()).map(|t| recent::read(&t)).unwrap_or_default(),
             recents_at: None,
+            leave_at: None,
             icons_at: None,
             pass_at: None,
             passing: false,
@@ -693,6 +704,7 @@ impl App {
             self.shot_until,
             self.save_at,
             self.recents_at,
+            self.leave_next(),
             self.icons_at,
             self.pass_at,
             self.trim_at,
@@ -818,6 +830,7 @@ impl App {
         }
         self.pane_timers();
         self.notice_timers()?;
+        self.leave_timer()?;
         // One question at a time.
         if due(self.phone_at) {
             self.phone_at = None;
@@ -1079,11 +1092,17 @@ impl App {
             let picture = on.live_picture.as_ref().filter(|_| p.surface.live).or(on.desktop());
             // Black, or the cover: white is written on both.
             let dark = matches!(content, Content::Panel(PanelKind::Media)) && model.bar.island.is_some_and(|i| i.open != Island::Glass);
-            let theme = if dark { &self.night } else { theme };
+            // The full screen is dark whatever the theme: it is the computer going out.
+            let theme = if dark || matches!(content, Content::Power) { &self.night } else { theme };
             p.surface.paint(&mut self.p, on.at.rect, env(theme, lang, pace, picture), |ui| match content {
                 Content::Menu { entries, armed } => menu::draw(ui, reveal, size, entries, *armed),
                 Content::Panel(kind) => panel::draw(ui, reveal, size, *kind, model),
                 Content::Switch(list, _) => list.draw(ui, reveal),
+                Content::Power => {
+                    if let Some(l) = &model.leaving {
+                        view_power::draw(ui, reveal, size, l);
+                    }
+                }
             })?;
             moving |= p.surface.moving;
         }
@@ -1208,6 +1227,7 @@ impl App {
         suite::reload();
         self.refresh_at = Some(Instant::now());
         self.model.dark = self.theme.dark;
+        (self.model.launcher.buttons, self.model.launcher.commands) = (self.cfg.launcher.buttons, self.cfg.launcher.commands);
         self.read_calendar();
         if self.widget(Widget::System) {
             self.model.about.disk = about::disk();
@@ -1503,6 +1523,7 @@ impl App {
             Setting::Text(s) => toml_edit::Value::from(s),
             // Two decimals are plenty, and keep the file readable.
             Setting::Number(n) => ((n as f64 * 100.0).round() / 100.0).into(),
+            Setting::Whole(n) => i64::from(n).into(),
             Setting::Flag(b) => b.into(),
         };
         self.edit(|src| config::edit(src, path, Some(v.clone())));
@@ -2625,6 +2646,8 @@ enum Anchor {
     /// Sits next to the dock: the icon, and the whole of the glass.
     Dock(Rect, Rect),
     Middle,
+    /// All of the monitor, edge to edge.
+    Whole,
     /// The top left corner of what it replaces.
     Same(f32, f32),
 }

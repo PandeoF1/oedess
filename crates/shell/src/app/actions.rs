@@ -48,8 +48,12 @@ impl App {
                         }
                         // Next to its own menus, the application's name gives access to the window commands.
                         let k = if *k == MenuKind::Front { &MenuKind::Window } else { k };
-                        let space =
-                            Space { wide: self.screens[self.here()].is_wide(), screens: self.screens.len(), on_top: self.model.bar.on_top };
+                        let space = Space {
+                            wide: self.screens[self.here()].is_wide(),
+                            screens: self.screens.len(),
+                            on_top: self.model.bar.on_top,
+                            twice: self.cfg.power.confirm == Confirm::Click,
+                        };
                         Content::Menu { entries: menu::entries(*k, self.lang, space), armed: None }
                     }
                     Action::DockMenu(key) => {
@@ -120,6 +124,11 @@ impl App {
                 let (source, anchor) = (p.source.clone(), self.same_place(p));
                 let entries = menus::entries(self.front, &path, S::BackMenu.get(self.lang));
                 return if entries.is_empty() { Ok(()) } else { self.open(source, Content::Menu { entries, armed: None }, anchor) };
+            }
+            Action::Power(op) => return self.power(op),
+            Action::Cancel => {
+                self.close_popup(true);
+                return Ok(());
             }
             // These keep the popup open.
             Action::Volume(v) => {
@@ -421,7 +430,8 @@ impl App {
         }
 
         // Everything else ends the interaction with the popup.
-        let refocus = matches!(a, Action::Keys(_) | Action::Window(_) | Action::Command(_) | Action::Layout(_) | Action::Files(_));
+        let refocus =
+            matches!(a, Action::CopySum | Action::Keys(_) | Action::Window(_) | Action::Command(_) | Action::Layout(_) | Action::Files(_));
         let query = if a == Action::SearchFiles { self.model.launcher.query.clone() } else { String::new() };
         self.close_popup(refocus);
         match a {
@@ -465,6 +475,11 @@ impl App {
             Action::SearchFiles => {
                 let encoded: String = query.trim().bytes().map(|b| format!("%{b:02X}")).collect();
                 apps::open(&format!("search-ms:query={encoded}"));
+            }
+            Action::CopySum => {
+                if let Some(v) = self.model.launcher.sum {
+                    clipboard::set_text(self.ctl, &sum::plain(v, self.lang));
+                }
             }
             Action::Command(c) => menus::run(c),
             Action::Layout(h) => look::set_layout(self.front, h),
