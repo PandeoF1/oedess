@@ -6,7 +6,7 @@ set -euo pipefail
 wanted=",$1,"
 
 shares=(
-    "looks:pictures figures icons"
+    "looks:pictures figures snow icons"
     "panels:panels tray launcher menus edges"
     "windows:windows settings live taskbar screens"
 )

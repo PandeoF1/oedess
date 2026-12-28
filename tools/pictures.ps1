@@ -16,6 +16,8 @@ $pictures = [ordered]@{
 }
 foreach ($s in 'cristal', 'aurore', 'onde', 'cupertino', 'ilots') { $pictures[$s] = $desktop + ('--style', $s) }
 foreach ($s in 'launcher', 'terminal', 'files', 'music', 'control', 'calendar', 'cpu', 'bubbles') { $pictures[$s] = $close + ('--scene', $s) }
+$pictures['snow'] = '--size', '1600x900', '--style', 'cristal', '--scene', 'snow'
+$pictures['leaving'] = '--size', '1600x900', '--style', 'cristal', '--scene', 'power'
 $pictures['settings'] = '--size', '1600x900', '--style', 'cristal', '--scene', 'settings', '--tab', 'glass'
 
 $png = Join-Path ([IO.Path]::GetTempPath()) "oedess-picture-$PID.png"

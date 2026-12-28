@@ -299,9 +299,12 @@ fn draw(a: &Args) -> Result<()> {
         shot.rehearse(at, &Input::default(), |ui| dock.draw(ui, size, room, true))?;
         let glass = dock.rest_area(size).translate(at.x, at.y);
         let world = demo_snow(a.size, a.scale, glass);
+        let high = crate::views::snow::Heights::of(&world);
+        shot.p.gfx.can_snow(true);
+        high.send(&shot.p.gfx)?;
         let px = (a.size.0 * a.scale, a.size.1 * a.scale);
         let sky = Rect::new(0.0, 0.0, a.size.0, a.size.1);
-        shot.surface(sky, Input::default(), |ui| crate::views::snow::draw(&mut ui.d, &world, (0.0, 0.0), px, theme.accent))?;
+        shot.surface(sky, Input::default(), |ui| crate::views::snow::draw(&mut ui.d, &world, &high, (0.0, 0.0), px))?;
     }
     shot.settle(at, Input { pointer, ..Default::default() }, |ui| dock.draw(ui, size, room, true))?;
 
@@ -669,6 +672,9 @@ fn demo_snow(size: (f32, f32), scale: f32, dock: Rect) -> World {
     }
     world.point(0.55 * w, 0.62 * h);
     pass(&mut world, 3.0);
+    // Somebody has just thrown one at the window.
+    world.throw(0.62 * w, y - 130.0 * scale, 24.0 * scale, (-1300.0 * scale, 1500.0 * scale));
+    pass(&mut world, 0.20);
     world
 }
 

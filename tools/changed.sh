@@ -40,6 +40,7 @@ while read -r f; do
         */views/launcher.rs) want pictures launcher ;;
         */views/menu.rs) want pictures menus ;;
         */views/power.rs) want pictures launcher ;;
+        */views/snow.rs | */gfx/snow*.hlsl) want pictures snow ;;
         */views/dock.rs) want pictures windows edges screens ;;
         */views/settings.rs) want pictures settings ;;
         */views/widgets.rs) want pictures edges ;;
@@ -55,6 +56,7 @@ while read -r f; do
         */sys/taskbar.rs) want taskbar edges ;;
         */sys/update.rs | */app/update.rs) want installer ;;
         */app/power.rs) want launcher ;;
+        */app/snow.rs | crates/core/src/snow/*) want snow ;;
         */sys/about.rs | */sys/audio.rs | */sys/net.rs | */sys/stats.rs) want panels ;;
 
         */app/popups.rs | */app/actions.rs) want panels menus launcher tray ;;

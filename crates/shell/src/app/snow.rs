@@ -99,7 +99,8 @@ impl App {
             }
             let Some(sheet) = &mut s.sheet else { continue };
             if play != sheet.net.is_some() {
-                sheet.net = if play { Some(Surface::new(&self.p.gfx, &self.comp, name, Level::Net, at, k)?) } else { None };
+                sheet.net =
+                    if play { Some(Surface::new(&self.p.gfx, &self.comp, S::SnowPlay.get(self.lang), Level::Net, at, k)?) } else { None };
                 if let Some(n) = &mut sheet.net {
                     n.clip_all(&[]);
                 }
@@ -180,7 +181,13 @@ impl App {
         let Some(mut snow) = self.snow.take() else { return Ok(false) };
         if snow.world.gone() {
             self.screens.iter_mut().for_each(|s| s.sheet = None);
+            self.p.gfx.no_more_snow();
             self.trim_at = Some(now + Duration::from_secs(5));
+            return Ok(false);
+        }
+        if !self.p.gfx.can_snow(false) {
+            snow.look_at = now + Duration::from_millis(200);
+            self.snow = Some(snow);
             return Ok(false);
         }
         if snow.look_at <= now {
@@ -220,6 +227,8 @@ impl App {
         snow.world.place(&shelves, dt);
         snow.world.step(dt);
         let reach = if snow.world.holding() { None } else { Some(snow.world.reach()) };
+        let high = snow::Heights::of(&snow.world);
+        high.send(&self.p.gfx)?;
         let (world, theme, lang) = (&snow.world, &self.theme, self.lang);
         for s in &mut self.screens {
             let (r, Some(sheet)) = (s.at.rect, &mut s.sheet) else { continue };
@@ -228,7 +237,7 @@ impl App {
             }
             let (at, size) = ((r.left as f32, r.top as f32), ((r.right - r.left) as f32, (r.bottom - r.top) as f32));
             let env = SurfaceEnv { backdrop: None, theme, lang, dt, still: true };
-            sheet.veil.paint(&mut self.p, r, env, |ui| snow::draw(&mut ui.d, world, at, size, theme.accent))?;
+            sheet.veil.paint(&mut self.p, r, env, |ui| snow::draw(&mut ui.d, world, &high, at, size))?;
             if let (Some(net), Some(reach)) = (&mut sheet.net, &reach) {
                 let mine = reach
                     .iter()

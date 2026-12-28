@@ -1,6 +1,7 @@
 # Runs oedess on a real desktop, uses it like a person would, and measures what it costs.
 # Needs an interactive session (GitHub's Windows runners have one).
-# -Parts: 'all', or some of pictures, panels, tray, launcher, menus, edges, windows, settings, live, taskbar, screens, figures. Starting,
+# -Parts: 'all', or some of pictures, panels, tray, launcher, menus, edges, windows, settings, snow, live, taskbar, screens,
+# figures. Starting,
 # showing up and leaving are always checked. `tools/changed.sh` says which parts a change calls for.
 param([string]$Exe = 'target/release/oedess.exe', [string]$Out = 'shots', [string]$Parts = 'all')
 
@@ -53,6 +54,10 @@ public static class Win {
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
     [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint c);
+    [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(System.Drawing.Point p);
+    [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint f);
+    // Who gets a click there.
+    public static IntPtr At(int x, int y) { return GetAncestor(WindowFromPoint(new System.Drawing.Point(x, y)), 2); }
     // Notepad opens a little lower every time, and ends up over the dock, which then leaves as it should.
     public static void Aside(IntPtr h) { SetWindowPos(h, IntPtr.Zero, 200, 120, 900, 600, 0x0014); }
     public static void Topmost(IntPtr h) { SetWindowPos(h, new IntPtr(-1), 0, 0, 0, 0, 3); }
@@ -212,7 +217,8 @@ if (Want 'pictures') {
         @('onde', '--style', 'onde', '--pointer', '0.45'), @('cupertino', '--style', 'cupertino', '--scene', 'menu'),
         @('cristal', '--style', 'cristal', '--scene', 'control', '--pointer', '0.42'), @('aurore', '--style', 'aurore', '--scene', 'cpu', '--pointer', '0.42'),
         @('ilots', '--style', 'ilots', '--scene', 'memory'), @('settings', '--scene', 'settings'), @('control', '--scene', 'control', '--widgets', 'on'), @('launcher', '--scene', 'launcher', '--size', '3440x1440', '--ultrawide', 'center', '--widgets', 'on'),
-        @('side', '--scene', 'network', '--edge', 'left', '--pointer', '0.4'), @('about', '--scene', 'about', '--style', 'ilots', '--widgets', 'on'), @('light', '--theme', 'light', '--scene', 'settings', '--tab', 'dock'), @('tray', '--scene', 'tray'), @('bar', '--scene', 'settings', '--tab', 'bar'))
+        @('side', '--scene', 'network', '--edge', 'left', '--pointer', '0.4'), @('about', '--scene', 'about', '--style', 'ilots', '--widgets', 'on'), @('light', '--theme', 'light', '--scene', 'settings', '--tab', 'dock'), @('tray', '--scene', 'tray'), @('bar', '--scene', 'settings', '--tab', 'bar'),
+        @('snow', '--scene', 'snow', '--style', 'cristal'), @('snow-light', '--scene', 'snow', '--theme', 'light'), @('leaving', '--scene', 'power'))
 }
 $running = foreach ($a in $pictures) {
     $file = "$Out\preview-$($a[0]).png"
@@ -230,7 +236,7 @@ foreach ($r in $running) {
 $before = [Win]::WorkArea()
 Start-Oedess
 # Server editions turn animations off, and oedess follows. Here we want to see them.
-(Get-Content $config -Raw) -replace '(?m)^mode = "auto"', 'mode = "full"' | Set-Content $config -NoNewline
+(Get-Content $config -Raw) -replace '(\[motion\]\s*mode = )"auto"', '${1}"full"' | Set-Content $config -NoNewline
 [void][Win]::SetCursorPos(960, 400)
 Start-Sleep 1
 Shot '1-desktop'
@@ -641,6 +647,53 @@ if (Want 'figures') {
     Check 'still idle after use' ($cpu -lt 0.5)
 }
 Check 'still answering' ([Win]::Answers())
+
+if (Want 'snow') {
+    # Large flakes, and many: there is not all day.
+    $notepad.Refresh()
+    $n = $notepad.MainWindowHandle
+    [void][Win]::ShowWindow($n, 9); [Win]::Aside($n); [void][Win]::SetForegroundWindow($n)
+    [void][Win]::SetCursorPos(1500, 500)
+    Edit-Config '(\[snow\][^\r\n]*\s+enabled = )false' '${1}true'
+    Edit-Config '(?m)^amount = 1\.0' 'amount = 2.0'
+    Edit-Config '(?m)^size = 1\.0' 'size = 2.0'
+    Edit-Config '(?m)^depth = 0\.5' 'depth = 1.0'
+    Check 'it snows' (Until 30 { [Win]::IsWindowVisible([Win]::Ours('Snow')) })
+    $net = [Win]::Ours('Take it in hand')
+    Check 'it settles, and can be taken in hand' (Until 60 { [Win]::At(300, 1077) -eq $net })
+    $cpu = Measure-Idle 'while it snows' 5
+    Shot '27-snow'
+    Check 'and lets clicks through everywhere else' ([Win]::At(600, 400) -eq $n -and [Win]::Above([Win]::Ours('Snow'), $n))
+    # Some of it, up into the air, and thrown.
+    [void][Win]::SetCursorPos(300, 1076); Start-Sleep -Milliseconds 300
+    [Win]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
+    foreach ($i in 1..12) { [void][Win]::SetCursorPos(300 + 14 * $i, 1076 - 26 * $i); Start-Sleep -Milliseconds 40 }
+    Start-Sleep -Milliseconds 600; Shot '27-snowball'
+    Check 'a ball follows the hand' ([Win]::At(468, 764) -eq $net)
+    foreach ($i in 1..6) { [void][Win]::SetCursorPos(468 + 40 * $i, 764 - 30 * $i); Start-Sleep -Milliseconds 16 }
+    [Win]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 250; Shot '27-snowball-thrown'
+    Check 'and leaves it' (Until 5 { [Win]::At(708, 584) -ne $net })
+    Click 300 1077 -Right
+    Shot '27-snow-menu'
+    $e = Find '^Menu$' '^(Clear It Away|D.neiger)$'
+    if ($e) { $x, $y = Middle $e; Click $x $y }
+    Check 'it can be cleared away' ($e -and (Until 3 { [Win]::At(300, 1077) -ne $net }))
+    # Nobody wants it on a film.
+    $film = "Add-Type -AssemblyName System.Windows.Forms; `$f = New-Object Windows.Forms.Form -Property @{ Text = 'Film'; Width = 800; Height = 500; BackColor = 'Black' }; `$f.Add_Shown({ `$f.Activate() }); [void]`$f.ShowDialog()"
+    $f = Start-Process powershell.exe -PassThru -WindowStyle Minimized -ArgumentList '-NoProfile', '-EncodedCommand', ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($film)))
+    [void](Until 20 { [Win]::Named('Film') -ne [IntPtr]::Zero })
+    $h = [Win]::Named('Film'); [void][Win]::ShowWindow($h, 9); Start-Sleep 1; [void][Win]::SetForegroundWindow($h)
+    $ms = [Win]::Cover($h, [Win]::Ours('Snow'), 1920, 1080)
+    Check ("it never falls on what fills the screen ({0:N0} ms)" -f $ms) ($ms -lt 1000)
+    $f | Stop-Process -Force -ErrorAction SilentlyContinue
+    Check 'but goes on afterwards' (Until 5 { [Win]::IsWindowVisible([Win]::Ours('Snow')) })
+    Edit-Config '(\[snow\][^\r\n]*\s+enabled = )true' '${1}false'
+    Check 'and melts when it has been enough' (Until 20 { [Win]::Ours('Snow') -eq [IntPtr]::Zero })
+    Check 'still answering after the snow' ([Win]::Answers())
+    Start-Sleep 6 # what it needed is given back
+    [void](Measure-Idle 'after the snow' 5)
+}
 
 if (Want 'live') {
     # Real refraction of windows. Without a graphics card it has to be asked for.
