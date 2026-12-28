@@ -739,8 +739,14 @@ if (Want 'live') {
     $env:OEDESS_LIVE = $null
     $dock = [Win]::Ours('Dock')
     $notepad.Refresh()
-    [void][Win]::ShowWindow($notepad.MainWindowHandle, 3); Start-Sleep 2
-    Check 'nothing hides from captures while the dock is away' (-not [Win]::Hidden($dock))
+    [void][Win]::ShowWindow($notepad.MainWindowHandle, 3)
+    # It leaves by itself, which takes longer right after a start: how long is worth knowing.
+    $since = [Diagnostics.Stopwatch]::StartNew(); Start-Sleep 1
+    $rests = Until 5 { -not [Win]::Hidden($dock) }
+    Write-Host ("        the dock was away after {0:N1} s, on screen: {1}" -f $since.Elapsed.TotalSeconds, [Win]::IsWindowVisible($dock))
+    if (-not $rests) { Shot '26-dock-stays' }
+    Start-Sleep 1
+    Check 'nothing hides from captures while the dock is away' ($rests -and -not [Win]::Hidden($dock))
     [void][Win]::SetCursorPos(960, 1079); Start-Sleep -Milliseconds 300
     [void][Win]::SetCursorPos(962, 1079)
     Check 'the glass turns to the window behind it' (Until 5 { [Win]::Hidden($dock) })
