@@ -120,3 +120,7 @@ Once a day, the list of versions is read on GitHub, which learns what any visito
 ## Accessibility
 
 Everything has a name, a role and an action for Narrator and NVDA. The keyboard goes everywhere. Reduced motion, transparency off and high contrast are followed from Windows.
+
+## License
+
+[MIT](LICENSE). One part comes from somebody else: the module that reads the temperature of Intel processors, from [PawnIO.Modules](https://github.com/namazso/PawnIO.Modules), is under [LGPL-2.1-or-later](crates/shell/pawnio/README.md).
