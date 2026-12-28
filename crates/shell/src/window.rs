@@ -18,7 +18,10 @@ use windows::Win32::Graphics::Direct3D11::{ID3D11RenderTargetView, ID3D11Texture
 use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Graphics::Dxgi::*;
-use windows::Win32::Graphics::Gdi::{ClientToScreen, CombineRgn, CreateRectRgn, DeleteObject, RGN_OR, SetWindowRgn, ValidateRect};
+use windows::Win32::Graphics::Gdi::{
+    BeginPaint, ClientToScreen, CombineRgn, CreateRectRgn, DeleteObject, EndPaint, PAINTSTRUCT, RDW_NOINTERNALPAINT, RDW_VALIDATE, RGN_OR,
+    RedrawWindow, SetWindowRgn,
+};
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::WinRT::Composition::{ICompositorDesktopInterop, ICompositorInterop};
@@ -201,6 +204,18 @@ pub fn controller() -> Result<HWND> {
             let _ = ChangeWindowMessageFilterEx(h, m, MSGFLT_ALLOW, None);
         }
         Ok(h)
+    }
+}
+
+/// Nothing is drawn when Windows asks: the compositor has the picture. But it has to hear that it was done, in full. One that only
+/// says that everything is valid, `ValidateRect`, is asked again and again when the window is a transparent one.
+fn painted(h: HWND) {
+    unsafe {
+        let mut p = PAINTSTRUCT::default();
+        if !BeginPaint(h, &mut p).is_invalid() {
+            let _ = EndPaint(h, &p);
+        }
+        let _ = RedrawWindow(Some(h), None, None, RDW_VALIDATE | RDW_NOINTERNALPAINT);
     }
 }
 
@@ -486,9 +501,7 @@ unsafe extern "system" fn surface_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             WM_ACCESS => push(Event::Access(id, *Box::from_raw(lp.0 as *mut access::Request))),
             WM_DPICHANGED => push(Event::Dpi),
             WM_CLOSE => push(Event::Key(id, 0x1b)),
-            WM_PAINT => {
-                let _ = ValidateRect(Some(h), None);
-            }
+            WM_PAINT => painted(h),
             WM_ERASEBKGND => return LRESULT(1),
             // Appbar notifications.
             WM_APP..=0xBFFF => push(Event::Message(m, wp.0, lp.0)),

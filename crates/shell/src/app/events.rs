@@ -834,7 +834,9 @@ impl App {
                     .iter()
                     .map(|r| RECT { left: r.left + at.left, top: r.top + at.top, right: r.right + at.left, bottom: r.bottom + at.top })
                     .collect();
-                let touched = |a: &RECT| new.iter().any(|n| overlap(n, a));
+                // A picture that has just begun has never been blurred.
+                let whole = s.live_waiting.is_some();
+                let touched = |a: &RECT| whole || new.iter().any(|n| overlap(n, a));
                 // Sent before it was told to rest.
                 if s.live_areas.is_empty() || self.shot_until.is_some() {
                     return Ok(());

@@ -689,7 +689,11 @@ impl App {
         let (mut heard, mut rounds) = (Restless::new(), Restless::new());
         loop {
             let mut m = MSG::default();
-            while unsafe { PeekMessageW(&mut m, None, 0, 0, PM_REMOVE) }.as_bool() {
+            // Not all of them, should they never end: the rest of us has to go on. What is left does not let it sleep.
+            for _ in 0..256 {
+                if !unsafe { PeekMessageW(&mut m, None, 0, 0, PM_REMOVE) }.as_bool() {
+                    break;
+                }
                 heard.again(|| format!("message {:#x} for a window of class {:?}", m.message, class_of(m.hwnd)));
                 unsafe {
                     let _ = TranslateMessage(&m);
