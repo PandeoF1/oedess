@@ -14,6 +14,7 @@ use oedess_core::tiling::Tile;
 use crate::gfx::icons::IconId;
 use crate::sys::gpu::Card;
 use crate::sys::player::Track;
+use crate::views::music::Tune;
 
 pub const SAMPLES: usize = 48;
 
@@ -391,6 +392,8 @@ pub enum Do {
     More,
     /// Hidden files too.
     Hidden(bool),
+
+    Music(Tune),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

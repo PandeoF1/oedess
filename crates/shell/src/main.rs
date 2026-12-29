@@ -62,6 +62,7 @@ mod imp {
   oedess --quit              stop, and put the Windows taskbar back
   oedess --open terminal     a terminal made of glass; a folder may follow
   oedess --open files        a file window; a folder may follow
+  oedess --open music        Spotify in a window of glass
   oedess --update            look for a newer version on GitHub, and put it in place
   oedess --restore           put the Windows taskbar back, nothing else
   oedess --preview FILE.png  draw the interface into a picture

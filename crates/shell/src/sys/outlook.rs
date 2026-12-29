@@ -163,7 +163,7 @@ fn meetings(access: &str, today: Date) -> Answer {
 }
 
 /// The code the browser comes back with.
-fn wait(door: &TcpListener, state: &str, lang: Lang, stop: &AtomicBool) -> Result<String, Trouble> {
+pub(super) fn wait(door: &TcpListener, state: &str, lang: Lang, stop: &AtomicBool) -> Result<String, Trouble> {
     door.set_nonblocking(true).map_err(|_| Trouble::Failed)?;
     let end = Instant::now() + PATIENCE;
     while !stop.load(Ordering::Acquire) && Instant::now() < end {
@@ -206,12 +206,12 @@ fn greet(mut s: TcpStream, state: &str, lang: Lang) -> Option<Result<String, (Tr
 }
 
 /// Something nobody can guess.
-fn secret() -> Option<String> {
+pub(super) fn secret() -> Option<String> {
     let mut b = [0u8; 32];
     unsafe { BCryptGenRandom(None, &mut b, BCRYPT_USE_SYSTEM_PREFERRED_RNG) }.is_ok().then(|| outlook::base64(&b))
 }
 
-fn sha256(v: &[u8]) -> Option<[u8; 32]> {
+pub(super) fn sha256(v: &[u8]) -> Option<[u8; 32]> {
     let mut out = [0u8; 32];
     unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, None, v, &mut out) }.is_ok().then_some(out)
 }
@@ -230,13 +230,13 @@ fn take(b: CRYPT_INTEGER_BLOB) -> Vec<u8> {
 }
 
 /// Only this user, on this computer, can read it back.
-fn seal(v: &[u8]) -> Option<Vec<u8>> {
+pub(super) fn seal(v: &[u8]) -> Option<Vec<u8>> {
     let mut out = CRYPT_INTEGER_BLOB::default();
     unsafe { CryptProtectData(&blob(v), PCWSTR::null(), None, None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut out) }.ok()?;
     Some(take(out))
 }
 
-fn unseal(v: &[u8]) -> Option<Vec<u8>> {
+pub(super) fn unseal(v: &[u8]) -> Option<Vec<u8>> {
     let mut out = CRYPT_INTEGER_BLOB::default();
     unsafe { CryptUnprotectData(&blob(v), None, None, None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut out) }.ok()?;
     Some(take(out))

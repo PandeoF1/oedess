@@ -12,6 +12,7 @@ use crate::gfx::atlas::{TextStyle, Weight};
 use crate::gfx::draw::{Align, IconDraw};
 use crate::gfx::glyphs::Glyph;
 use crate::model::{Action, Isle, MediaOp, Model, Playing, Swap};
+use crate::sys::suite;
 use crate::ui::{BODY, CAPTION, Node, OnSlide, Range, Role, STRONG, Ui, id};
 
 /// The room it takes in its panel.
@@ -126,7 +127,7 @@ pub fn draw(ui: &mut Ui, a: Rect, m: &Model) {
     // The cover brings its player to the front.
     let nid = id("cover");
     let label = ui.tr(S::OpenPlayer);
-    let touch = ui.button(nid, cover, label, Action::Open(format!("shell:AppsFolder\\{}", p.track.source)));
+    let touch = ui.button(nid, cover, label, to_front(&p.track.source));
     let k = swapped(ui, m);
     let (whole, below) = (ui.d.opacity, Rect::new(a.x, a.y + lines(p).1, a.w, 0.0));
     ui.d.opacity = whole * k;
@@ -193,7 +194,7 @@ pub fn card(ui: &mut Ui, r: Rect, radius: f32, m: &Model) {
     let playing = m.playing.as_ref();
     let nid = id("cover");
     let label = ui.tr(S::OpenPlayer);
-    let touch = playing.map(|p| ui.button(nid, cover, label, Action::Open(format!("shell:AppsFolder\\{}", p.track.source))));
+    let touch = playing.map(|p| ui.button(nid, cover, label, to_front(&p.track.source)));
     let k = swapped(ui, m);
     let corner = Rect::new(c.right() - 34.0, c.y + 6.0, 34.0, 34.0);
     let from = m.swap.as_ref().and_then(|s| s.from).map_or(cover, |_| corner);
@@ -362,7 +363,7 @@ pub fn island(ui: &mut Ui, reveal: &mut Reveal, a: Rect, isle: Isle, p: &Playing
     let shown = swapped(ui, m);
     let nid = id("cover");
     let label = ui.tr(S::OpenPlayer);
-    let touch = ui.button(nid, big, label, Action::Open(format!("shell:AppsFolder\\{}", p.track.source)));
+    let touch = ui.button(nid, big, label, to_front(&p.track.source));
     let x = face.right() + 14.0;
     // Always as long, or it would be laid out again at every step.
     let w = a.w - 2.0 * EDGE - FACE - 58.0;
@@ -437,8 +438,23 @@ pub(super) fn line(ui: &mut Ui, line: Rect, label: S, share: f32, on: OnSlide) {
     ui.d.fill(Rect { w: (track.w * share).max(h), ..track }, h * 0.5, t.text.alpha(0.92));
 }
 
+/// Brings a player to the front. Ours is a window of this very program: starting that again would open its settings.
+fn to_front(source: &str) -> Action {
+    Action::Open(match source.to_lowercase().contains("oedess") {
+        true => suite::Kind::Music.target(),
+        false => format!("shell:AppsFolder\\{source}"),
+    })
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn our_own_music_opens_its_window() {
+        use super::{Action, suite, to_front};
+        assert!(matches!(to_front("oedess.exe"), Action::Open(t) if suite::of(&t) == Some(suite::Kind::Music)));
+        assert!(matches!(to_front("Spotify.exe"), Action::Open(t) if t == "shell:AppsFolder\\Spotify.exe"));
+    }
+
     #[test]
     fn times_read_like_on_a_player() {
         assert_eq!([7.9, 127.0, 3727.0].map(super::clock), ["0:07", "2:07", "1:02:07"]);

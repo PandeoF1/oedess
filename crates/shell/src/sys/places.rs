@@ -28,6 +28,10 @@ fn known(id: &GUID) -> Option<String> {
     }
 }
 
+pub fn downloads() -> Option<String> {
+    known(&FOLDERID_Downloads)
+}
+
 /// A disk may be asleep, or at the other end of a network: not for the interface to wait for.
 pub fn places(l: Lang) -> Vec<Place> {
     let folders = [

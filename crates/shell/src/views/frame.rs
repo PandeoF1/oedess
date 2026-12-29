@@ -139,9 +139,17 @@ pub fn strip(ui: &mut Ui, f: &Frame, width: f32) {
         ui.icon_button(id("shells"), r, Glyph::Down, 11.0, label, act(Do::Shells));
     }
 
+    buttons(ui, width, f.zoomed, ink);
+}
+
+/// What every window has at its upper right corner. Returns where that begins.
+pub fn buttons(ui: &mut Ui, width: f32, zoomed: bool, ink: oedess_core::color::Color) -> f32 {
+    let t = ui.t;
+    let y = (STRIP - BUTTON) * 0.5 + 1.0;
+    let right = width - 8.0 - 3.0 * BUTTON;
     let buttons = [
         (Glyph::Minus, S::Minimize, Do::Minimize),
-        (if f.zoomed { Glyph::Squares } else { Glyph::Square }, S::Maximize, Do::Maximize),
+        (if zoomed { Glyph::Squares } else { Glyph::Square }, S::Maximize, Do::Maximize),
         (Glyph::Close, S::Close, Do::Close),
     ];
     for (i, (g, s, d)) in buttons.into_iter().enumerate() {
@@ -157,6 +165,7 @@ pub fn strip(ui: &mut Ui, f: &Frame, width: f32) {
         ui.d.glyph(g, r.inset(8.0), ink);
         ui.focus_ring(nid, r, 15.0);
     }
+    right
 }
 
 /// A plain pane over the content. Glass would show what lies behind the window there, not what lies under the pane.

@@ -24,6 +24,8 @@ pub mod recent;
 pub mod search;
 pub mod smbios;
 pub mod snow;
+pub mod socket;
+pub mod spotify;
 pub mod style;
 pub mod sum;
 pub mod text;

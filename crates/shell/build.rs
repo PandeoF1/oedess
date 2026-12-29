@@ -1,8 +1,8 @@
 use embed_manifest::manifest::{ActiveCodePage, DpiAwareness, SupportedOS};
 use embed_manifest::{embed_manifest, new_manifest};
 
-/// The program itself, then its two applications. See `Kind::icon`.
-const ICONS: [&str; 3] = ["../../assets/oedess.ico", "../../assets/terminal.ico", "../../assets/files.ico"];
+/// The program itself, then its three applications. See `Kind::icon`.
+const ICONS: [&str; 4] = ["../../assets/oedess.ico", "../../assets/terminal.ico", "../../assets/files.ico", "../../assets/music.ico"];
 
 fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
@@ -29,12 +29,13 @@ fn resources() {
     let var = |n: &str| std::env::var(n).unwrap();
     let version = var("CARGO_PKG_VERSION");
     let numbers = format!("{},{},{},0", var("CARGO_PKG_VERSION_MAJOR"), var("CARGO_PKG_VERSION_MINOR"), var("CARGO_PKG_VERSION_PATCH"));
-    let [icon, terminal, files] =
+    let [icon, terminal, files, music] =
         ICONS.map(|i| std::path::Path::new(&var("CARGO_MANIFEST_DIR")).join(i).display().to_string().replace('\\', "/"));
     let rc = format!(
         r#"1 ICON "{icon}"
 2 ICON "{terminal}"
 3 ICON "{files}"
+4 ICON "{music}"
 1 VERSIONINFO
 FILEVERSION {numbers}
 PRODUCTVERSION {numbers}

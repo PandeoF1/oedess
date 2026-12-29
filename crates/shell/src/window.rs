@@ -101,6 +101,10 @@ pub enum Event {
     Message(u32, usize, isize),
 }
 
+// The last frame of any window, for the tests to look at.
+#[cfg(test)]
+thread_local!(pub static SEEN: RefCell<Option<crate::gfx::image::Image>> = const { RefCell::new(None) });
+
 thread_local!(static QUEUE: RefCell<VecDeque<Event>> = RefCell::default());
 
 pub fn next_event() -> Option<Event> {
@@ -1061,6 +1065,8 @@ impl Surface {
             picture,
         };
         let f = p.paint(&target, e, view)?;
+        #[cfg(test)]
+        SEEN.with_borrow_mut(|s| *s = crate::gfx::image::read_back(&p.gfx, &back).ok());
         self.ground = Some(tex);
         self.moving = f.moving || !self.picture.settled();
         unsafe {

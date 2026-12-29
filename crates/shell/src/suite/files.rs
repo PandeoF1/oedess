@@ -139,7 +139,7 @@ impl Suite {
     fn pane(&self, i: usize) -> Option<&Pane> {
         match &self.wins[i].tabs {
             Tabs::Files(v) => v.get(self.wins[i].at),
-            Tabs::Terminal(_) => None,
+            Tabs::Terminal(_) | Tabs::Music(_) => None,
         }
     }
 
@@ -147,7 +147,7 @@ impl Suite {
         let w = &mut self.wins[i];
         match &mut w.tabs {
             Tabs::Files(v) => v.get_mut(w.at),
-            Tabs::Terminal(_) => None,
+            Tabs::Terminal(_) | Tabs::Music(_) => None,
         }
     }
 
@@ -223,7 +223,7 @@ impl Suite {
                     let watch = watch.map(|h| HANDLE(h as _));
                     let found = self.wins.iter_mut().find_map(|w| match &mut w.tabs {
                         Tabs::Files(v) => v.iter_mut().find(|p| p.id == pane && p.turn == turn).map(|p| (p, &mut w.s)),
-                        Tabs::Terminal(_) => None,
+                        Tabs::Terminal(_) | Tabs::Music(_) => None,
                     });
                     let Some((p, s)) = found else {
                         if let Some(h) = watch {

@@ -92,6 +92,47 @@ pub fn tone(bgra: &[u8]) -> Option<Color> {
     (w > 0.0).then(|| Color { r: r / w, g: g / w, b: b / w, a: 1.0 })
 }
 
+/// The two colours one remembers of a picture: that which strikes most, and the next that is really another. An average of a
+/// sunset is mud.
+pub fn palette(bgra: &[u8]) -> Option<[Color; 2]> {
+    const HUES: usize = 24;
+    let mut all = [[0.0f32; 4]; HUES];
+    for p in bgra.chunks_exact(4).step_by(5).filter(|p| p[3] > 128) {
+        let [b, g, r] = [p[0], p[1], p[2]].map(|v| v as f32 / 255.0);
+        let (most, least) = (r.max(g).max(b), r.min(g).min(b));
+        let vivid = most - least;
+        if vivid < 0.08 {
+            continue;
+        }
+        let hue = if most == r {
+            ((g - b) / vivid).rem_euclid(6.0)
+        } else if most == g {
+            (b - r) / vivid + 2.0
+        } else {
+            (r - g) / vivid + 4.0
+        };
+        let w = vivid * vivid;
+        let at = (hue / 6.0 * HUES as f32) as usize % HUES;
+        for (s, v) in all[at].iter_mut().zip([r * w, g * w, b * w, w]) {
+            *s += v;
+        }
+    }
+    // A hue is worth what its neighbours are too: few colours stop right at the edge of a slice.
+    let near = |i: usize| [i + HUES - 1, i, i + 1].map(|n| all[n % HUES]);
+    let worth = |i: usize| near(i).iter().map(|s| s[3]).sum::<f32>();
+    let color = |i: usize| {
+        let [r, g, b, w] = near(i).iter().fold([0.0; 4], |a, s| std::array::from_fn(|k| a[k] + s[k]));
+        Color::rgba(r / w, g / w, b / w, 1.0)
+    };
+    let best = |ok: &dyn Fn(usize) -> bool| (0..HUES).filter(|i| ok(*i)).max_by(|a, b| worth(*a).total_cmp(&worth(*b)));
+    let first = best(&|i| worth(i) > 0.5)?;
+    let apart = |i: usize| (i + HUES - first) % HUES;
+    let second = best(&|i| (4..=HUES - 4).contains(&apart(i)) && worth(i) > worth(first) * 0.06);
+    let a = color(first);
+    // Only one colour: two shades of it.
+    Some([a, second.map_or(a.mix(Color::BLACK, 0.45), color)])
+}
+
 /// `px` is premultiplied BGRA, `size` x `size`.
 pub fn analyze(px: &[u8], size: usize) -> IconShape {
     let alpha = |x: usize, y: usize| px[(y * size + x) * 4 + 3];
@@ -430,5 +471,18 @@ mod tests {
     #[test]
     fn an_empty_picture_is_fine() {
         assert!(!analyze(&[0; 16 * 16 * 4], 16).full_bleed);
+    }
+
+    #[test]
+    fn a_sunset_is_remembered_for_its_colours_not_for_their_average() {
+        let of = |all: &[(u32, usize)]| -> Vec<u8> {
+            all.iter().flat_map(|(c, n)| [*c as u8, (c >> 8) as u8, (c >> 16) as u8, 255].repeat(*n)).collect()
+        };
+        let [a, b] = palette(&of(&[(0x2b2a9e, 5000), (0xf08a3d, 4000), (0x808080, 9000)])).unwrap();
+        assert!((a.b > a.r + 0.2) != (b.b > b.r + 0.2), "{a:?} {b:?}");
+        // One colour gives two shades of it, and grey gives none.
+        let [a, b] = palette(&of(&[(0x20c060, 5000), (0x101010, 5000)])).unwrap();
+        assert!(a.g > a.r + 0.3 && b.g < a.g && b.g > b.r);
+        assert_eq!(palette(&of(&[(0x777777, 5000), (0xffffff, 100)])), None);
     }
 }

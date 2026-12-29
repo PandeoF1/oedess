@@ -257,8 +257,9 @@ impl Gfx {
         target: &super::draw::Target,
         light: [f32; 8],
         insts: &[Inst],
-        runs: &[(Pass, u32)],
+        runs: &[super::draw::Run],
         views: [Option<ID3D11ShaderResourceView>; 5],
+        covers: [Option<ID3D11ShaderResourceView>; 2],
     ) -> Result<()> {
         unsafe {
             let c = &self.ctx;
@@ -276,6 +277,10 @@ impl Gfx {
             let (x, y) = target.origin;
             c.RSSetViewports(Some(&[D3D11_VIEWPORT { TopLeftX: x, TopLeftY: y, Width: w, Height: h, MinDepth: 0.0, MaxDepth: 1.0 }]));
             c.RSSetState(&self.raster);
+            let cut = runs.iter().any(|r| r.2.is_some());
+            if cut {
+                c.RSSetState(&self.raster_scissor);
+            }
             c.OMSetBlendState(&self.blend, None, u32::MAX);
             c.IASetInputLayout(&self.layout);
             c.IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
@@ -284,10 +289,23 @@ impl Gfx {
             c.PSSetConstantBuffers(0, Some(&[Some(self.frame_cb.clone())]));
             c.PSSetSamplers(0, Some(&[Some(self.sampler.clone())]));
             c.PSSetShaderResources(0, Some(&views));
+            if covers[0].is_some() || covers[1].is_some() {
+                c.PSSetShaderResources(7, Some(&covers));
+            }
 
             let kit = self.kit();
             let (mut start, mut snowing) = (0usize, false);
-            for &(pass, count) in runs {
+            for &(pass, count, clip) in runs {
+                if cut {
+                    let [l, t, r, b] = clip.unwrap_or([0, 0, w.ceil() as i32, h.ceil() as i32]);
+                    let (dx, dy) = (x as i32, y as i32);
+                    c.RSSetScissorRects(Some(&[windows::Win32::Foundation::RECT {
+                        left: l + dx,
+                        top: t + dy,
+                        right: r + dx,
+                        bottom: b + dy,
+                    }]));
+                }
                 let snows = matches!(pass, Pass::Snow | Pass::Man);
                 if snows != snowing {
                     snowing = snows;

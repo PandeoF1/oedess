@@ -42,7 +42,7 @@ pub fn base64(bytes: &[u8]) -> String {
     out
 }
 
-fn form(fields: &[(&str, &str)]) -> String {
+pub(crate) fn form(fields: &[(&str, &str)]) -> String {
     let escape = |v: &str| -> String {
         let plain = |b: u8| b.is_ascii_alphanumeric() || b"-._~".contains(&b);
         v.bytes().map(|b| if plain(b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()

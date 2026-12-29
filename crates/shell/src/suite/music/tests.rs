@@ -1,0 +1,399 @@
+//! The real window, with everything around it made up: an account, a player, and a desktop nobody sees.
+
+use std::io::{Read, Write};
+use std::net::TcpListener;
+use std::sync::{Arc, Mutex};
+
+use windows::Win32::System::StationsAndDesktops::*;
+
+use super::*;
+use crate::sys::spotify::FAKE;
+use crate::window::SEEN;
+
+type Asked = Arc<Mutex<Vec<String>>>;
+
+fn song(at: &str, n: usize) -> String {
+    let covers: Vec<String> = [64, 300, 640].map(|s| format!(r#"{{"url":"{at}img/{}/{s}","width":{s}}}"#, n % 9)).into();
+    format!(
+        r#"{{"uri":"spotify:track:t{n}","name":"Song {n}","duration_ms":200000,"artists":[{{"name":"Ada","uri":"spotify:artist:ada"}}],
+        "album":{{"name":"Record","uri":"spotify:album:r{}","images":[{}]}}}}"#,
+        n % 9,
+        covers.join(",")
+    )
+}
+
+fn list(at: &str, kind: &str, n: usize) -> String {
+    let pictures = format!(r#"[{{"url":"{at}img/{}/300","width":300}}]"#, n % 9);
+    format!(r#"{{"uri":"spotify:{kind}:{kind}{n}","name":"{kind} {n}","owner":{{"id":"me","display_name":"Me"}},"images":{pictures}}}"#)
+}
+
+/// What Spotify would answer.
+fn answer(at: &str, line: &str) -> (u16, Vec<u8>) {
+    let path = line.split(' ').nth(1).unwrap_or_default().trim_start_matches('/');
+    let (path, query) = path.split_once('?').unwrap_or((path, ""));
+    let from = query.split('&').find_map(|q| q.strip_prefix("offset=")?.parse::<usize>().ok()).unwrap_or(0);
+    let many = |all: usize, each: &dyn Fn(usize) -> String| {
+        let items: Vec<String> = (from..(from + 50).min(all)).map(each).collect();
+        format!(r#"{{"items":[{}],"total":{all}}}"#, items.join(","))
+    };
+    // One in seven is gone, and still counts.
+    let boxed = |n: usize| if n % 7 == 6 { r#"{"track":null}"#.into() } else { format!(r#"{{"track":{}}}"#, song(at, n)) };
+    let text = match path {
+        "token" => r#"{"access_token":"k"}"#.into(),
+        "me" => r#"{"id":"me","display_name":"Ada Lovelace"}"#.into(),
+        "me/playlists" => many(60, &|n| list(at, "playlist", n)),
+        "me/albums" => many(12, &|n| format!(r#"{{"album":{}}}"#, list(at, "album", n))),
+        "me/following" => format!(r#"{{"artists":{}}}"#, many(3, &|n| list(at, "artist", n))),
+        "me/top/artists" => many(5, &|n| list(at, "artist", n)),
+        "me/top/tracks" => many(20, &|n| song(at, n)),
+        "me/tracks" => many(230, &boxed),
+        "me/player/recently-played" => many(30, &boxed),
+        "me/player/devices" => {
+            r#"{"devices":[{"id":"pc","name":"Oedess","type":"Computer"},{"id":"ph","name":"Phone","type":"Smartphone"}]}"#.into()
+        }
+        "me/library/contains" => "[true,false]".into(),
+        "search" => format!(r#"{{"tracks":{},"artists":{{"items":[]}}}}"#, many(10, &|n| song(at, n + 100))),
+        p if p.starts_with("playlists/") && p.ends_with("/items") => many(120, &boxed),
+        p if p.starts_with("playlists/") => list(at, "playlist", 1),
+        p if p.starts_with("img/") => {
+            let mut p = p.split('/').skip(1).map(|v| v.parse::<usize>().unwrap());
+            let (n, side) = (p.next().unwrap(), p.next().unwrap());
+            let px = crate::preview::cover(n, side);
+            let mut b = b"BM".to_vec();
+            b.extend(
+                [px.len() as u32 + 54, 0, 54, 40, side as u32, (side as i32).wrapping_neg() as u32, 1 | 32 << 16]
+                    .iter()
+                    .flat_map(|v| v.to_le_bytes()),
+            );
+            b.extend([0; 24]);
+            b.extend(px);
+            return (200, b);
+        }
+        _ => return (204, vec![]),
+    };
+    (200, text.into_bytes())
+}
+
+fn spotify_of_our_own() -> Asked {
+    let door = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let at = format!("http://127.0.0.1:{}/", door.local_addr().unwrap().port());
+    FAKE.set(at.clone()).unwrap();
+    let asked = Asked::default();
+    let log = asked.clone();
+    std::thread::spawn(move || {
+        for s in door.incoming() {
+            let (mut s, at, log) = (s.unwrap(), at.clone(), log.clone());
+            std::thread::spawn(move || {
+                let (mut all, mut part) = (Vec::new(), [0u8; 8192]);
+                loop {
+                    let text = String::from_utf8_lossy(&all).into_owned();
+                    if let Some((head, body)) = text.split_once("\r\n\r\n") {
+                        let n = head
+                            .lines()
+                            .find_map(|l| l.to_lowercase().strip_prefix("content-length: ").map(|n| n.parse::<usize>().unwrap()));
+                        if body.len() >= n.unwrap_or(0) {
+                            let line = head.lines().next().unwrap_or_default();
+                            if !line.contains("/img/") {
+                                log.lock().unwrap().push(format!("{line} {body}"));
+                            }
+                            let (status, b) = answer(&at, line);
+                            let _ = write!(s, "HTTP/1.1 {status} x\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", b.len());
+                            let _ = s.write_all(&b);
+                            return;
+                        }
+                    }
+                    match s.read(&mut part) {
+                        Ok(n) if n > 0 => all.extend_from_slice(&part[..n]),
+                        _ => return,
+                    }
+                }
+            });
+        }
+    });
+    asked
+}
+
+/// The player: says what it is told to, and keeps what it hears.
+fn soloist_of_our_own() -> (std::net::SocketAddr, std::sync::mpsc::Sender<String>, Asked) {
+    let door = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let at = door.local_addr().unwrap();
+    let (tx, rx) = channel::<String>();
+    let heard = Asked::default();
+    let log = heard.clone();
+    std::thread::spawn(move || {
+        let (mut s, _) = door.accept().unwrap();
+        let mut part = [0u8; 4096];
+        let _ = s.read(&mut part).unwrap();
+        s.write_all(b"HTTP/1.1 101 Switching Protocols\r\n\r\n").unwrap();
+        let mut ear = s.try_clone().unwrap();
+        std::thread::spawn(move || {
+            let mut one = |n: usize| {
+                let mut b = vec![0u8; n];
+                ear.read_exact(&mut b).ok().map(|()| b)
+            };
+            while let Some(h) = one(2) {
+                let (Some(mask), n) = (one(4), (h[1] & 0x7f) as usize) else { break };
+                let Some(b) = one(n) else { break };
+                log.lock().unwrap().push(b.iter().enumerate().map(|(i, b)| (b ^ mask[i % 4]) as char).collect());
+            }
+        });
+        for t in rx {
+            let mut f = vec![0x81, 126];
+            f.extend((t.len() as u16).to_be_bytes());
+            f.extend(t.as_bytes());
+            if s.write_all(&f).is_err() {
+                break;
+            }
+        }
+    });
+    (at, tx, heard)
+}
+
+struct Hand {
+    s: Suite,
+    h: isize,
+}
+
+impl Hand {
+    fn beat(&mut self) {
+        let mut m = MSG::default();
+        while unsafe { PeekMessageW(&mut m, None, 0, 0, PM_REMOVE) }.as_bool() {
+            unsafe { DispatchMessageW(&m) };
+        }
+        self.s.events();
+        self.s.timers();
+        self.s.paint();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+
+    #[track_caller]
+    fn until(&mut self, what: &str, mut ok: impl FnMut(&mut Player) -> bool) {
+        let end = Instant::now() + Duration::from_secs(15);
+        while !ok(self.s.player(0).unwrap()) {
+            if Instant::now() > end {
+                let m = &self.s.player(0).unwrap().m;
+                let (account, kept, seen) = (&m.account, m.library.len(), &m.toast);
+                panic!("never: {what} ({account:?}, {kept} kept, {seen:?}, {:?})", m.now);
+            }
+            self.beat();
+        }
+        // And one sees it.
+        (0..3).for_each(|_| self.beat());
+    }
+
+    /// Lets everything that moves come to rest.
+    fn rest(&mut self) {
+        for _ in 0..400 {
+            self.beat();
+            let w = &self.s.wins[0];
+            let mut seen = std::collections::HashSet::new();
+            let twin = w.s.nodes.iter().find(|n| !seen.insert(n.id));
+            assert!(twin.is_none(), "two of the same: {twin:?}");
+            if !w.s.dirty && !w.s.moving {
+                break;
+            }
+        }
+    }
+
+    #[track_caller]
+    fn spot(&self, label: &str) -> (f32, f32) {
+        let n =
+            self.s.wins[0].s.nodes.iter().rev().find(|n| n.label == label && (n.action.is_some() || n.range.is_some()) && n.rect.w > 4.0);
+        let names = || self.s.wins[0].s.nodes.iter().map(|n| n.label.clone()).collect::<Vec<_>>();
+        n.unwrap_or_else(|| panic!("no {label} in {:?}", names())).rect.center()
+    }
+
+    fn put(&mut self, at: (f32, f32)) {
+        let k = self.s.wins[0].s.scale;
+        self.s.event(Event::Move(self.h, (at.0 * k) as i32, (at.1 * k) as i32));
+    }
+
+    fn click_at(&mut self, at: (f32, f32), right: bool) {
+        self.put(at);
+        self.beat();
+        self.s.event(Event::Down(self.h, right));
+        self.s.event(Event::Up(self.h, right));
+        self.rest();
+    }
+
+    #[track_caller]
+    fn click(&mut self, label: &str) {
+        let at = self.spot(label);
+        self.click_at(at, false);
+    }
+
+    fn write(&mut self, t: &str) {
+        for c in t.chars() {
+            self.s.event(Event::Key(self.h, c.to_ascii_uppercase() as u16));
+            self.s.event(Event::Char(self.h, c));
+        }
+        self.beat();
+    }
+
+    fn keep(&mut self, name: &str) {
+        self.rest();
+        if let (Some(to), Some(i)) = (std::env::var_os("OEDESS_SEEN"), SEEN.take()) {
+            crate::gfx::image::save_png(&i, &PathBuf::from(to).join(name).with_extension("png")).unwrap();
+        }
+        self.s.wins[0].s.dirty = true;
+    }
+}
+
+#[track_caller]
+fn hears(log: &Asked, what: &str) {
+    let end = Instant::now() + Duration::from_secs(10);
+    while !log.lock().unwrap().iter().any(|l| l.contains(what)) {
+        assert!(Instant::now() < end, "{what} not in {:#?}", log.lock().unwrap());
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn one_can_listen_to_music() {
+    // Whoever runs the tests may be playing: nothing of this may show, nor take the keyboard.
+    let desk = unsafe { CreateDesktopW(w!("oedess-test"), None, None, DESKTOP_CONTROL_FLAGS(0), GENERIC_ALL.0, None) }.unwrap();
+    unsafe { SetThreadDesktop(desk) }.unwrap();
+    std::fs::create_dir_all(config_dir()).unwrap();
+    let file = config_dir().join("config.toml");
+    std::fs::write(&file, format!("# mine\nlanguage = \"en\"\n[music]\nclient_id = \"{}\"\n", "a".repeat(32))).unwrap();
+    let asked = spotify_of_our_own();
+    spotify::sign_in_for_a_test();
+
+    let mut s = Suite::new().unwrap();
+    s.open(Kind::Music, "").unwrap();
+    let h = s.wins[0].id();
+    let mut hand = Hand { s, h };
+    hand.until("the library", |p| p.m.library.len() == 75 && p.m.artists.len() == 5);
+    hand.until("covers", |p| p.covers.all[1].values().filter(|s| s.id.is_some()).count() >= 4);
+    assert!(hand.s.player(0).unwrap().m.account == Account::In("Ada Lovelace".into()));
+    hand.keep("home");
+
+    // The sound, chosen from afar for the first time.
+    let (at, says, heard) = soloist_of_our_own();
+    let tell = hand.s.player(0).unwrap().tell.clone();
+    hand.s.player(0).unwrap().soloist = Some(Soloist::meet(at, tell));
+    says.send(r#"{"type":"auth_state","logged_in":true,"is_active":false,"device_name":"Oedess"}"#.into()).unwrap();
+    hand.until("the player", |p| p.m.engine == Engine::Ready);
+    hand.until("its name among the devices", |p| p.device() == Some("pc"));
+
+    // A list, then a song of it.
+    hand.click("playlist 1, Me");
+    hand.until("its songs", |p| p.m.songs(From::Page).len() >= 40);
+    hand.keep("list");
+    hand.click("Song 2, Ada");
+    hears(
+        &asked,
+        r#"PUT /me/player/play?device_id=pc HTTP/1.1 {"context_uri":"spotify:playlist:playlist1","offset":{"uri":"spotify:track:t2"}}"#,
+    );
+    assert_eq!(hand.s.player(0).unwrap().m.now.song.as_ref().unwrap().name, "Song 2");
+
+    // The player says so itself, and the window takes on the colours of the cover.
+    let at = FAKE.get().unwrap();
+    let state = |uri: &str, name: &str, cover: usize| {
+        format!(
+            r#"{{"type":"playback_state","status":"playing","item":{{"uri":"{uri}","decorations":{{"identity":{{"name":"{name}"}},
+            "visual_identity":{{"cover":[{{"url":"{at}img/{cover}/300","size":"default"}},{{"url":"{at}img/{cover}/640","size":"xlarge"}}]}},
+            "creators":[{{"entity":{{"uri":"spotify:artist:ada","decorations":{{"identity":{{"name":"Ada"}}}}}}}}],"playback":{{"duration_ms":200000}}}}}},
+            "context":{{"uri":"spotify:playlist:playlist1"}},"position":{{"position_ms":1000,"timestamp_ms":{},"speed":1.0}},"volume":60,"is_active":true,
+            "options":{{"shuffle":false,"repeat":"off"}}}}"#,
+            spotify::now()
+        )
+    };
+    let before = hand.s.player(0).unwrap().m.tones;
+    says.send(state("spotify:track:t2", "Song 2", 2)).unwrap();
+    hand.until("the colours", |p| p.m.now.here && p.m.tones != before);
+    assert_ne!(hand.s.music.as_ref().unwrap().accent, hand.s.theme.accent);
+
+    // The buttons go to it, and to nobody else.
+    hand.click("Play or pause");
+    hears(&heard, r#""command":"pause""#);
+    hand.click("Shuffle");
+    hears(&heard, r#""command":"set_shuffle","enabled":true"#);
+    hand.click("Next");
+    hears(&heard, r#""command":"skip_next""#);
+    let (x, y) = hand.spot("Volume");
+    hand.put((x, y));
+    hand.s.event(Event::Down(h, false));
+    hand.put((x + 400.0, y + 90.0));
+    hand.s.event(Event::Up(h, false));
+    hears(&heard, r#""command":"set_volume","volume":100"#);
+    let (x, y) = hand.spot("Position in the song");
+    hand.click_at((x, y), false);
+    hears(&heard, r#""command":"seek","position_ms":"#);
+    // The keyboard too.
+    hand.s.event(Event::Key(h, VK_SPACE.0));
+    hears(&heard, r#""command":"play""#);
+
+    // A long list is read as one goes down.
+    hand.click("Liked Songs");
+    hand.until("what one likes", |p| p.m.songs(From::Page).len() == 43);
+    for _ in 0..60 {
+        hand.put((700.0, 400.0));
+        hand.s.event(Event::Wheel(h, -3.0));
+        hand.beat();
+    }
+    hand.until("the rest of it", |p| p.m.songs(From::Page).len() == 230 - 32);
+    hand.keep("liked");
+    let first = hand.s.wins[0].s.nodes.iter().filter(|n| n.label.starts_with("Song ")).count();
+    assert!((5..40).contains(&first), "only what is in sight: {first}");
+
+    // Any letter looks for something.
+    hand.write("moon");
+    assert_eq!(hand.s.player(0).unwrap().m.place, Place::Search);
+    hand.until("something", |p| p.m.found.is_some());
+    hears(&asked, "GET /search?q=moon&");
+    assert_eq!(asked.lock().unwrap().iter().filter(|l| l.contains("GET /search")).count(), 1);
+    hand.keep("search");
+    hand.click("Song 101, Ada");
+    hears(&asked, r#"{"uris":["spotify:track:t100","spotify:track:t101""#);
+
+    // The menu of a song.
+    let at = hand.spot("Song 103, Ada");
+    hand.click_at(at, true);
+    hand.keep("menu");
+    hand.click("Like");
+    hears(&asked, "PUT /me/library?uris=spotify%3Atrack%3At103 ");
+    let at = hand.spot("Song 103, Ada");
+    hand.click_at(at, true);
+    hand.click("Add to a playlist…");
+    hand.click("playlist 4");
+    hears(&asked, r#"POST /playlists/playlist4/items HTTP/1.1 {"uris":["spotify:track:t103"]}"#);
+
+    // A theme, a slider: in the file, next to what was there.
+    hand.click("Make it yours");
+    hand.click("Midnight");
+    hand.keep("midnight");
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(text.starts_with("# mine") && text.contains("#7c9cff") && text.contains("tint_color"), "{text}");
+    hand.click("Strength");
+    assert!(std::fs::read_to_string(&file).unwrap().contains("strength = 0.5"));
+
+    // The full view, then closed: the music goes on, and gives back what it no longer needs.
+    says.send(state("spotify:track:t0", "Song 0", 0)).unwrap();
+    hand.until("another song", |p| p.m.now.song.as_ref().is_some_and(|s| s.name == "Song 0"));
+    hand.click("Full view");
+    hand.until("the large cover", |p| p.covers.all[2].values().any(|s| s.id.is_some()));
+    hand.keep("stage");
+    hand.s.event(Event::Close(h));
+    hand.beat();
+    assert!(hand.s.wins.len() == 1 && hand.s.wins[0].hidden && !unsafe { IsWindowVisible(hand.s.wins[0].s.hwnd) }.as_bool());
+    assert!(hand.s.player(0).unwrap().covers.all.iter().all(|a| a.is_empty()));
+    // Nothing is left to do until somebody speaks.
+    let end = Instant::now() + Duration::from_secs(8);
+    while hand.s.sleep().0 < 60_000 {
+        assert!(Instant::now() < end, "still busy: {}", hand.s.sleep().0);
+        hand.beat();
+    }
+    hand.s.open(Kind::Music, "").unwrap();
+    hand.beat();
+    assert!(hand.s.wins.len() == 1 && !hand.s.wins[0].hidden);
+    hand.until("its covers again", |p| p.covers.all.iter().flat_map(|a| a.values()).any(|s| s.id.is_some()));
+
+    // Paused, it has no reason to stay.
+    says.send(r#"{"type":"playback_changed","status":"paused"}"#.into()).unwrap();
+    hand.until("silence", |p| !p.m.now.status.on());
+    hand.s.event(Event::Close(h));
+    hand.s.events();
+    assert!(hand.s.wins.is_empty());
+    std::mem::forget(hand);
+}

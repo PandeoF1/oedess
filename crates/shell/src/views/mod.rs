@@ -11,6 +11,7 @@ pub mod files;
 pub mod frame;
 pub mod launcher;
 pub mod menu;
+pub mod music;
 pub mod network;
 pub mod notices;
 pub mod panel;

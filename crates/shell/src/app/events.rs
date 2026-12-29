@@ -756,7 +756,10 @@ impl App {
             t.get_or_insert(Instant::now() + Duration::from_millis(ms));
         };
         match m {
-            WM_CLOSE => self.quit = true,
+            WM_CLOSE => {
+                self.quit = true;
+                crate::sys::suite::hush();
+            }
             WM_LOADED => {
                 while let Ok(d) = self.loader.rx.try_recv() {
                     match d {

@@ -4,6 +4,21 @@ What changed for the people who use oedess, version by version. [En français](d
 
 The dates are those of the work. What can be downloaded is on the [releases page](https://github.com/PandeoF1/oedess/releases).
 
+## Next
+
+Your Spotify, in glass.
+
+### New
+
+- **Œdess Music**: your Spotify account in a window of glass, for Spotify Premium. Home page, search, liked songs, playlists, albums and artists, queue, devices, a full view, likes, playlists to fill and to create, a sleep timer. Type `music` in the launcher.
+- **The light of the window comes from the cover** that plays. Eight themes, or your own: light, accent, refraction, blur, tint, layout, size of the covers, order of the home page.
+- **It goes on when its window is closed**, and gives back the memory that the window needed. The keys of the keyboard, the lock screen and the bar drive it.
+- The sound comes from Soloist, the player that Spotify makes for apps like this one. You get it from Spotify, with a key of your own: the window tells how. Without it, oedess drives your other devices.
+
+### Fixed
+
+- The process of the terminal and of the files could crash when its last window was closed. Nothing showed, but Windows kept a report each time.
+
 ## 0.5.1 - 2026-12-28
 
 A crash less.

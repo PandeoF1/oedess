@@ -20,15 +20,17 @@ pub const SCHEME: &str = "oedess:";
 pub enum Kind {
     Terminal,
     Files,
+    Music,
 }
 
 impl Kind {
-    pub const ALL: [Self; 2] = [Self::Terminal, Self::Files];
+    pub const ALL: [Self; 3] = [Self::Terminal, Self::Files, Self::Music];
 
     pub fn key(self) -> &'static str {
         match self {
             Self::Terminal => "terminal",
             Self::Files => "files",
+            Self::Music => "music",
         }
     }
 
@@ -45,6 +47,7 @@ impl Kind {
         match self {
             Self::Terminal => S::OwnTerminal,
             Self::Files => S::OwnFiles,
+            Self::Music => S::OwnMusic,
         }
         .get(l)
     }
@@ -116,6 +119,17 @@ pub fn reload() {
     if let Some(h) = host() {
         let _ = unsafe { PostMessageW(Some(h), WM_RELOAD, WPARAM(0), LPARAM(0)) };
     }
+}
+
+/// Oedess goes: the music that goes on behind a closed window would have nobody left to stop it.
+pub fn hush() {
+    unsafe extern "system" fn each(h: HWND, _: LPARAM) -> windows::core::BOOL {
+        if kind_of(h) == Some(Kind::Music) && !unsafe { IsWindowVisible(h) }.as_bool() {
+            let _ = unsafe { PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+        }
+        true.into()
+    }
+    let _ = unsafe { EnumWindows(Some(each), LPARAM(0)) };
 }
 
 /// Marks a window, for the dock to know what it is.

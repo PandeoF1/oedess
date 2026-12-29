@@ -4,6 +4,21 @@ Ce qui change pour ceux qui utilisent oedess, version par version. [In English](
 
 Les dates sont celles du travail. Ce qui peut être téléchargé se trouve sur la [page des versions](https://github.com/PandeoF1/oedess/releases).
 
+## Prochaine version
+
+Votre Spotify, en verre.
+
+### Nouveau
+
+- **Œdess Musique** : votre compte Spotify dans une fenêtre de verre, pour Spotify Premium. Accueil, recherche, titres likés, playlists, albums et artistes, file d'attente, appareils, vue plein cadre, j'aime, playlists à remplir et à créer, minuterie. Tapez `musique` dans le lanceur.
+- **La lumière de la fenêtre vient de la pochette** en cours. Huit thèmes, ou le vôtre : lumière, accent, réfraction, flou, teinte, disposition, taille des pochettes, ordre de l'accueil.
+- **La musique continue fenêtre fermée**, et rend la mémoire dont la fenêtre avait besoin. Les touches du clavier, l'écran verrouillé et la barre la commandent.
+- Le son vient de Soloist, le lecteur que Spotify fournit aux applis comme celle-ci. Vous le prenez chez Spotify, avec votre propre clé : la fenêtre explique comment. Sans lui, Œdess pilote vos autres appareils.
+
+### Corrigé
+
+- Le processus du terminal et des fichiers pouvait planter à la fermeture de sa dernière fenêtre. Rien ne se voyait, mais Windows gardait un rapport à chaque fois.
+
 ## 0.5.1 - 2026-12-28
 
 Un plantage de moins.
