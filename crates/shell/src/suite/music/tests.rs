@@ -24,7 +24,10 @@ fn song(at: &str, n: usize) -> String {
 
 fn list(at: &str, kind: &str, n: usize) -> String {
     let pictures = format!(r#"[{{"url":"{at}img/{}/300","width":300}}]"#, n % 9);
-    format!(r#"{{"uri":"spotify:{kind}:{kind}{n}","name":"{kind} {n}","owner":{{"id":"me","display_name":"Me"}},"images":{pictures}}}"#)
+    let face = if n == 3 { " 😎👨‍👩‍👧" } else { "" };
+    format!(
+        r#"{{"uri":"spotify:{kind}:{kind}{n}","name":"{kind} {n}{face}","owner":{{"id":"me","display_name":"Me"}},"images":{pictures}}}"#
+    )
 }
 
 /// What Spotify would answer.
@@ -255,7 +258,11 @@ fn one_can_listen_to_music() {
     unsafe { SetThreadDesktop(desk) }.unwrap();
     std::fs::create_dir_all(config_dir()).unwrap();
     let file = config_dir().join("config.toml");
-    std::fs::write(&file, format!("# mine\nlanguage = \"en\"\n[music]\nclient_id = \"{}\"\n", "a".repeat(32))).unwrap();
+    std::fs::write(
+        &file,
+        format!("# mine\nlanguage = \"en\"\n[motion]\nmode = \"reduced\"\n[music]\nclient_id = \"{}\"\n", "a".repeat(32)),
+    )
+    .unwrap();
     let asked = spotify_of_our_own();
     spotify::sign_in_for_a_test();
 
@@ -271,6 +278,26 @@ fn one_can_listen_to_music() {
     hand.until("covers", |p| p.covers.all[1].values().filter(|s| s.id.is_some()).count() >= 4);
     assert!(hand.s.player(0).unwrap().m.account == Account::In("Ada Lovelace".into()));
     hand.keep("home");
+
+    // The third playlist goes first, by hand, and stays there. It has not been opened for that.
+    let (from, to) = (hand.spot("playlist 2"), hand.spot("playlist 0"));
+    hand.put(from);
+    hand.s.event(Event::Down(h, false));
+    hand.put((from.0, from.1 - 30.0));
+    hand.beat();
+    hand.keep("carried");
+    hand.put(to);
+    hand.beat();
+    hand.s.event(Event::Up(h, false));
+    hand.rest();
+    let names = |p: &Player| p.m.library.iter().take(3).map(|c| c.name.clone()).collect::<Vec<_>>();
+    assert_eq!(names(hand.s.player(0).unwrap()), ["playlist 2", "playlist 0", "playlist 1"]);
+    assert!(hand.s.player(0).unwrap().m.place == Place::Home && hand.s.player(0).unwrap().m.carry.is_none());
+    hand.s.player(0).unwrap().ask(Ask::Library);
+    let p = hand.s.player(0).unwrap();
+    p.m.library.clear();
+    hand.until("the library again", |p| p.m.library.len() == 75);
+    assert_eq!(names(hand.s.player(0).unwrap()), ["playlist 2", "playlist 0", "playlist 1"]);
 
     // The web player: there is only one once there is something to play, and then the whole order reaches it.
     let p = hand.s.player(0).unwrap();
@@ -420,8 +447,17 @@ fn one_can_listen_to_music() {
     assert!(std::fs::read_to_string(&file).unwrap().contains("strength = 0.5"));
 
     // The full view, then closed: the music goes on, and gives back what it no longer needs.
+    hand.s.still = false;
     says.send(state("spotify:track:t0", "Song 0", 0)).unwrap();
     hand.until("another song", |p| p.m.now.song.as_ref().is_some_and(|s| s.name == "Song 0"));
+    // One gives way to the other, and does not take its place at once.
+    let m = &hand.s.player(0).unwrap().m;
+    assert!(m.last.as_ref().is_some_and(|s| s.name != "Song 0") && m.turn.value < 1.0);
+    if let (Some(to), Some(i)) = (std::env::var_os("OEDESS_SEEN"), SEEN.take()) {
+        crate::gfx::image::save_png(&i, &PathBuf::from(to).join("between.png")).unwrap();
+    }
+    hand.rest();
+    hand.s.still = true;
     hand.click("Full view");
     hand.until("the large cover", |p| p.covers.all[2].values().any(|s| s.id.is_some()));
     hand.keep("stage");

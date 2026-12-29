@@ -62,7 +62,7 @@ pub enum Keep {
 impl Keep {
     pub const ALL: [Self; 3] = [Self::Playlists, Self::Albums, Self::Artists];
 
-    fn holds(self, c: &Card) -> bool {
+    pub fn holds(self, c: &Card) -> bool {
         says::kind(&c.uri) == ["playlist", "album", "artist"][self as usize]
     }
 
@@ -215,6 +215,25 @@ pub struct Music {
     pub tones: [Color; 2],
     pub last_tones: [Color; 2],
     pub dawn: Spring,
+    /// The song on display, the one before it, and how far one has given way to the other.
+    pub shown: Option<Song>,
+    pub last: Option<Song>,
+    pub turn: Spring,
+    /// Something of the library that is on its way to another place.
+    pub carry: Option<Carry>,
+    /// Where the first of them is, and how far it is to the next.
+    pub rows: Cell<(f32, f32)>,
+}
+
+pub struct Carry {
+    pub uri: String,
+    /// Where it was taken.
+    pub from: (f32, f32),
+    /// The hand, and how far below the top of the row it holds it.
+    pub y: f32,
+    pub grab: f32,
+    /// It has left its place: this is no click.
+    pub on: bool,
 }
 
 impl Default for Music {
@@ -250,7 +269,12 @@ impl Default for Music {
             thumbs: RefCell::new(HashMap::new()),
             tones: plain,
             last_tones: plain,
-            dawn: Spring::new(1.0, 0.9, 1.0),
+            dawn: Spring::new(1.0, 1.3, 1.0),
+            shown: None,
+            last: None,
+            turn: Spring::new(1.0, 0.55, 1.0),
+            carry: None,
+            rows: Cell::new((0.0, 50.0)),
         }
     }
 }
@@ -445,6 +469,27 @@ impl MusicView<'_> {
                 ui.d.glyph(Glyph::Music, Rect::new(x - side * 0.5, y - side * 0.5, side, side), c.alpha(0.25));
             }
         }
+    }
+
+    /// The cover of what plays, over the one of what played before.
+    fn sleeve(&self, ui: &mut Ui, s: &Song, r: Rect) {
+        let k = self.m.turn.value.clamp(0.0, 1.0);
+        if let Some(last) = self.m.last.as_ref().filter(|_| k < 1.0) {
+            self.cover(ui, &last.cover, r);
+        }
+        let was = ui.d.opacity;
+        ui.d.opacity = was * if self.m.last.is_some() { k } else { 1.0 };
+        self.cover(ui, &s.cover, r);
+        ui.d.opacity = was;
+    }
+
+    /// Words of a song that has just come: they rise into their place.
+    fn rising<R>(&self, ui: &mut Ui, by: f32, f: impl FnOnce(&mut Ui) -> R) -> R {
+        let (opacity, offset, k) = (ui.d.opacity, ui.d.offset, self.m.turn.value.clamp(0.0, 1.0));
+        (ui.d.opacity, ui.d.offset.1) = (opacity * k * k, offset.1 + by * (1.0 - k));
+        let r = f(ui);
+        (ui.d.opacity, ui.d.offset) = (opacity, offset);
+        r
     }
 
     /// Words that lead somewhere: those of Spotify always do. Returns where they end.
@@ -921,11 +966,13 @@ impl MusicView<'_> {
         let y = page.y + ((body.h - 12.0 - side - if beside { 0.0 } else { 90.0 }) * 0.5).max(4.0);
         let r = Rect::new(if beside { page.x } else { page.x + (page.w - side) * 0.5 }, y, side, side);
         ui.d.shadow(r, None, CORNER, 34.0, 14.0, 0.0, Color::BLACK.alpha(0.38));
-        self.cover(ui, &s.cover, r);
+        self.sleeve(ui, s, r);
         let to = |u: &str| (says::kind(u) == "album").then(|| Tune::Go(Place::Open(u.into())));
         if !beside {
-            ui.d.text(&s.name, TITLE, Rect::new(page.x, r.bottom() + 16.0, page.w, 30.0), Align::Center, t.text);
-            ui.d.text(&s.by(), BODY, Rect::new(page.x, r.bottom() + 46.0, page.w, 20.0), Align::Center, t.text_dim);
+            self.rising(ui, 14.0, |ui| {
+                ui.d.text(&s.name, TITLE, Rect::new(page.x, r.bottom() + 16.0, page.w, 30.0), Align::Center, t.text);
+                ui.d.text(&s.by(), BODY, Rect::new(page.x, r.bottom() + 46.0, page.w, 20.0), Align::Center, t.text_dim);
+            });
             return r.bottom() + 80.0;
         }
         let (x, w) = (r.right() + 40.0, page.right() - r.right() - 40.0);
@@ -935,9 +982,11 @@ impl MusicView<'_> {
         let rows = (((side - 190.0) / self.row_height()).floor().max(0.0) as usize).min(self.m.now.next.len()).min(5);
         let mut y = r.y + ((side - 130.0 - if rows > 0 { 44.0 + rows as f32 * self.row_height() } else { 0.0 }) * 0.5).max(0.0);
         ui.label(id("stage"), Rect::new(x, y, w, 80.0), format!("{}, {}", s.name, s.by()));
-        y += ui.d.paragraph(&s.name, style, x, y, w, t.text) + 8.0;
-        self.names(ui, id("stage-by"), &s.artists, HEAD, Rect::new(x, y, w, 24.0), t.text_dim.mix(t.text, 0.4));
-        self.link(ui, id("stage-album"), &s.album.name, BODY, Rect::new(x, y + 28.0, w, 20.0), t.text_dim, to(&s.album.uri));
+        self.rising(ui, 18.0, |ui| {
+            y += ui.d.paragraph(&s.name, style, x, y, w, t.text) + 8.0;
+            self.names(ui, id("stage-by"), &s.artists, HEAD, Rect::new(x, y, w, 24.0), t.text_dim.mix(t.text, 0.4));
+            self.link(ui, id("stage-album"), &s.album.name, BODY, Rect::new(x, y + 28.0, w, 20.0), t.text_dim, to(&s.album.uri));
+        });
         y += 62.0;
         if rows > 0 {
             y = self.shelf(ui, Rect::new(x, 0.0, w, 0.0), y + 8.0, S::MusicQueue, Some(Place::Queue));
@@ -1087,9 +1136,32 @@ impl MusicView<'_> {
             ui.focus_ring(nid, b, 11.0);
             at += h - 4.0;
         }
-        for c in self.m.library.iter().filter(|c| self.m.keep.holds(c)) {
-            let b = Rect::new(inner.x, at, inner.w, h - 4.0);
-            at += h - 2.0;
+        self.m.rows.set((at, h - 2.0));
+        let carry = self.m.carry.as_ref().filter(|c| c.on);
+        // What is in the hand lies above the others: it comes last.
+        let mut held = None;
+        let mut kept = self.m.library.iter().filter(|c| self.m.keep.holds(c));
+        loop {
+            let (c, b) = match kept.next() {
+                Some(c) => {
+                    let b = Rect::new(inner.x, at, inner.w, h - 4.0);
+                    at += h - 2.0;
+                    match carry.filter(|k| k.uri == c.uri) {
+                        Some(k) => {
+                            held = Some((c, Rect { y: k.y - k.grab, ..b }));
+                            continue;
+                        }
+                        None => (c, b),
+                    }
+                }
+                None => match held.take() {
+                    Some((c, b)) => {
+                        ui.d.fill(b, 11.0, t.accent.alpha(0.35));
+                        (c, b)
+                    }
+                    None => break,
+                },
+            };
             if b.bottom() < list.y || b.y > list.bottom() {
                 continue;
             }
@@ -1159,7 +1231,7 @@ impl MusicView<'_> {
         let x = cover.right() + 13.0;
         match &n.song {
             Some(s) => {
-                self.cover(ui, &s.cover, cover);
+                self.sleeve(ui, s, cover);
                 let (nid, name) = (id("to-stage"), ui.tr(S::MusicStage));
                 ui.button(nid, cover, name, act(Tune::Go(Place::Stage)));
                 ui.focus_ring(nid, cover, SMALL_CORNER);
@@ -1168,8 +1240,19 @@ impl MusicView<'_> {
                 let to = (says::kind(&s.album.uri) == "album").then(|| Tune::Go(Place::Open(s.album.uri.clone())));
                 let far = !n.here && !n.device.is_empty() && !small;
                 let top = r.y + r.h * 0.5 - if far { 27.0 } else { 19.0 };
-                self.link(ui, id("deck-song"), &s.name, STRONG, Rect::new(x, top, room, 19.0), t.text, to);
-                let end = self.names(ui, id("deck-by"), &s.artists, CAPTION_12, Rect::new(x, top + 19.0, room, 18.0), t.text_dim);
+                let k = self.m.turn.value.clamp(0.0, 1.0);
+                if let Some(last) = self.m.last.as_ref().filter(|_| k < 1.0) {
+                    // The old name leaves upwards as the new one comes from below.
+                    let (opacity, offset) = (ui.d.opacity, ui.d.offset);
+                    (ui.d.opacity, ui.d.offset.1) = (opacity * (1.0 - k) * (1.0 - k), offset.1 - 10.0 * k);
+                    ui.d.text(&last.name, STRONG, Rect::new(x, top, room, 19.0), Align::Left, t.text);
+                    ui.d.text(&last.by(), CAPTION_12, Rect::new(x, top + 19.0, room, 18.0), Align::Left, t.text_dim);
+                    (ui.d.opacity, ui.d.offset) = (opacity, offset);
+                }
+                let end = self.rising(ui, 10.0, |ui| {
+                    self.link(ui, id("deck-song"), &s.name, STRONG, Rect::new(x, top, room, 19.0), t.text, to);
+                    self.names(ui, id("deck-by"), &s.artists, CAPTION_12, Rect::new(x, top + 19.0, room, 18.0), t.text_dim)
+                });
                 if far {
                     let on = ui.tr(S::MusicOn).replace("{}", &n.device);
                     ui.d.text(&on, CAPTION, Rect::new(x, top + 37.0, room, 17.0), Align::Left, t.accent);

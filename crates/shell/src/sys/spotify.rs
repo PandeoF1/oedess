@@ -6,6 +6,9 @@
 pub mod hidden;
 pub mod soloist;
 
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::net::TcpListener;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -165,6 +168,10 @@ impl Keys {
         Self { client: client.into(), api, token, file, hour: Mutex::new(None) }
     }
 
+    fn shelf(&self) -> Shelf {
+        Shelf(self.file.with_file_name("spotify"))
+    }
+
     fn keep(&self, refresh: &str) -> Option<()> {
         let sealed = seal(refresh.as_bytes())?;
         std::fs::create_dir_all(self.file.parent()?).ok()?;
@@ -234,8 +241,33 @@ pub fn known() -> bool {
     local_dir().join("spotify.key").is_file()
 }
 
+fn order_file() -> PathBuf {
+    local_dir().join("library.txt")
+}
+
+/// The library in the order it was put in by hand, which Spotify knows nothing about. What is new comes first.
+pub fn arrange(all: &mut [Card]) {
+    let order = std::fs::read_to_string(order_file()).unwrap_or_default();
+    let at: HashMap<&str, usize> = order.lines().enumerate().map(|(n, u)| (u, n + 1)).collect();
+    all.sort_by_key(|c| at.get(c.uri.as_str()).copied().unwrap_or(0));
+}
+
+/// Writes that order down, with what is not there today.
+pub fn arranged(all: &[Card]) {
+    let old = std::fs::read_to_string(order_file()).unwrap_or_default();
+    let mut lines: Vec<&str> = all.iter().map(|c| c.uri.as_str()).collect();
+    let gone: Vec<&str> = old.lines().filter(|u| !lines.contains(u)).collect();
+    lines.extend(gone);
+    let _ = std::fs::create_dir_all(local_dir());
+    if let Err(e) = std::fs::write(order_file(), lines.join("\n")) {
+        crate::log(&format!("keeping the order of the library: {e}"));
+    }
+}
+
 pub fn forget() {
     let _ = std::fs::remove_file(local_dir().join("spotify.key"));
+    let _ = std::fs::remove_file(order_file());
+    let _ = std::fs::remove_dir_all(local_dir().join("spotify"));
 }
 
 /// Opens the page of Spotify, and waits for the user to come back from it. Dropped, it is given up.
@@ -297,8 +329,8 @@ impl Web {
         // Two are enough: they are small, and one line each does for all of them.
         let wanted = Arc::new(Mutex::new(wanted));
         for _ in 0..2 {
-            let (wanted, tell) = (wanted.clone(), tell.clone());
-            std::thread::spawn(move || fetch(&wanted, &tell));
+            let (wanted, shelf, tell) = (wanted.clone(), keys.shelf(), tell.clone());
+            std::thread::spawn(move || fetch(&wanted, &shelf, &tell));
         }
         Self { keys, eyes, hands, covers }
     }
@@ -333,14 +365,57 @@ impl Web {
     }
 }
 
-fn fetch(wanted: &Mutex<Receiver<(String, usize)>>, tell: &Tell) {
+/// What was read before, in a folder: pages of the Web API, and covers.
+#[derive(Clone)]
+struct Shelf(PathBuf);
+
+/// About two thousand covers.
+const ROOM: u64 = 48 << 20;
+
+impl Shelf {
+    fn at(&self, what: &str) -> PathBuf {
+        let mut h = DefaultHasher::new();
+        what.hash(&mut h);
+        self.0.join(format!("{:016x}", h.finish()))
+    }
+
+    /// Should it fail, it is read again next time.
+    fn keep(&self, what: &str, bytes: &[u8]) {
+        let _ = std::fs::create_dir_all(&self.0).and_then(|()| std::fs::write(self.at(what), bytes));
+    }
+
+    fn drop(&self, what: &str) {
+        let _ = std::fs::remove_file(self.at(what));
+    }
+
+    /// The oldest make room.
+    fn tidy(&self) {
+        let Ok(all) = std::fs::read_dir(&self.0) else { return };
+        let mut all: Vec<_> = all.flatten().filter_map(|f| Some((f.metadata().ok()?, f.path()))).collect();
+        all.sort_by_key(|(m, _)| std::cmp::Reverse(m.modified().ok()));
+        let mut sum = 0;
+        for (m, path) in all {
+            sum += m.len();
+            if sum > ROOM {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+    }
+}
+
+fn fetch(wanted: &Mutex<Receiver<(String, usize)>>, shelf: &Shelf, tell: &Tell) {
     let com = unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED) }.is_ok();
     let line = http::Client::new();
     loop {
         let next = wanted.lock().ok().and_then(|w| w.recv().ok());
         let Some((url, side)) = next else { break };
-        let px = line.as_ref().and_then(|l| l.send("GET", &url, "", None, MOST)).filter(|a| a.status == 200);
-        let px = px.and_then(|a| Some(image::decode(&a.body, side as u32).ok()?.px));
+        let picture = |b: &[u8]| Some(image::decode(b, side as u32).ok()?.px);
+        let px = std::fs::read(shelf.at(&url)).ok().and_then(|b| picture(&b)).or_else(|| {
+            let a = line.as_ref()?.send("GET", &url, "", None, MOST).filter(|a| a.status == 200)?;
+            let px = picture(&a.body)?;
+            shelf.keep(&url, &a.body);
+            Some(px)
+        });
         if !tell.say(Told::Cover(url, side, px)) {
             break;
         }
@@ -354,6 +429,8 @@ fn look(keys: &Keys, asked: &Receiver<Ask>, tell: &Tell) {
     let Some(line) = http::Client::new() else { return };
     let mut me = String::new();
     let mut late: Vec<Ask> = Vec::new();
+    let shelf = keys.shelf();
+    shelf.tidy();
     loop {
         if late.is_empty() {
             let Ok(a) = asked.recv() else { return };
@@ -369,23 +446,55 @@ fn look(keys: &Keys, asked: &Receiver<Ask>, tell: &Tell) {
             });
         }
         let a = late.remove(0);
-        if let Err(t) = answer(keys, &line, &a, &mut me, tell)
-            && !tell.say(Told::Missing(a, t))
-        {
+        // What was there last time is there at once, and only what has changed since comes after it.
+        let keeps = matches!(a, Ask::Library | Ask::TopArtists | Ask::Songs(_, 0) | Ask::Open(_, 0));
+        let late = RefCell::new(Vec::new());
+        let old = |path: &str| std::fs::read_to_string(shelf.at(path)).map_err(|_| Trouble::Failed);
+        let known = keeps && answer(&a, &mut me, &old, &|t| late.borrow_mut().push(t)).is_ok();
+        let all = late.take();
+        if known {
+            for t in all {
+                tell.say(t);
+            }
+        }
+        let same = Cell::new(true);
+        let new = |path: &str| {
+            let t = keys.ask(&line, "GET", path, None)?;
+            if keeps && old(path).ok().as_ref() != Some(&t) {
+                same.set(false);
+                shelf.keep(path, t.as_bytes());
+            }
+            Ok(t)
+        };
+        let done = answer(&a, &mut me, &new, &|t| {
+            if known {
+                late.borrow_mut().push(t);
+            } else {
+                tell.say(t);
+            }
+        });
+        let there = match done {
+            Ok(()) if known && !same.get() => late.take().into_iter().all(|t| tell.say(t)),
+            Ok(()) => true,
+            Err(t) => tell.say(Told::Missing(a, t)),
+        };
+        if !there {
             return;
         }
     }
 }
 
-fn answer(keys: &Keys, line: &http::Client, a: &Ask, me: &mut String, tell: &Tell) -> Result<(), Trouble> {
-    let get = |path: &str| keys.ask(line, "GET", path, None);
+/// How a page of the Web API is read: from there, or from what is left of the last time.
+type Get<'a> = &'a dyn Fn(&str) -> Result<String, Trouble>;
+
+fn answer(a: &Ask, me: &mut String, get: Get, tell: &dyn Fn(Told)) -> Result<(), Trouble> {
     let odd = Trouble::Failed;
     let page = says::PAGE;
     match a {
         Ask::Library => {
             let (id, name) = says::person(&get("me")?).ok_or(odd)?;
             *me = id;
-            tell.say(Told::Account(Ok(name)));
+            tell(Told::Account(Ok(name)));
             let mut all = Vec::new();
             for path in ["me/playlists", "me/albums"] {
                 let mut from = 0;
@@ -395,7 +504,7 @@ fn answer(keys: &Keys, line: &http::Client, a: &Ask, me: &mut String, tell: &Tel
                     all.extend(p.all);
                     // What one has first is there to be seen at once.
                     if from == page {
-                        tell.say(Told::Library(all.clone()));
+                        tell(Told::Library(all.clone()));
                     }
                     if from >= p.total {
                         break;
@@ -403,11 +512,11 @@ fn answer(keys: &Keys, line: &http::Client, a: &Ask, me: &mut String, tell: &Tel
                 }
             }
             all.extend(says::cards(&get(&format!("me/following?type=artist&limit={page}"))?, me).ok_or(odd)?.all);
-            tell.say(Told::Library(all));
+            tell(Told::Library(all));
         }
         Ask::TopArtists => {
             let p = says::cards(&get("me/top/artists?limit=20&time_range=short_term")?, me).ok_or(odd)?;
-            tell.say(Told::TopArtists(p.all));
+            tell(Told::TopArtists(p.all));
         }
         Ask::Songs(own, from) => {
             let path = match own {
@@ -422,32 +531,32 @@ fn answer(keys: &Keys, line: &http::Client, a: &Ask, me: &mut String, tell: &Tel
                 p.all.retain(|s| seen.insert(s.uri.clone()));
                 (p.total, p.read) = (p.all.len(), p.all.len());
             }
-            tell.say(Told::Songs(*own, *from, p));
+            tell(Told::Songs(*own, *from, p));
         }
-        Ask::Open(uri, from) => open(uri, *from, me, &get, tell)?,
+        Ask::Open(uri, from) => open(uri, *from, me, get, tell)?,
         Ask::Search(words) => {
             let f = says::found(&get(&says::search(words))?, me).ok_or(odd)?;
-            tell.say(Told::Found(words.clone(), f));
+            tell(Told::Found(words.clone(), f));
         }
         Ask::Liked(uris) => {
             for some in uris.chunks(40) {
                 let j = Json::parse(&get(&says::with("me/library/contains", "uris", &some.join(",")))?).ok_or(odd)?;
                 let yes = j.list().iter().map(|b| *b == Json::Bool(true));
-                tell.say(Told::Liked(some.iter().cloned().zip(yes).collect()));
+                tell(Told::Liked(some.iter().cloned().zip(yes).collect()));
             }
         }
         Ask::Devices => {
-            tell.say(Told::Devices(says::devices(&get("me/player/devices")?).ok_or(odd)?));
+            tell(Told::Devices(says::devices(&get("me/player/devices")?).ok_or(odd)?));
         }
         Ask::Playing => {
             // Nothing at all is said when nothing plays.
-            tell.say(Told::Playing(says::elsewhere(&get("me/player")?, now())));
+            tell(Told::Playing(says::elsewhere(&get("me/player")?, now())));
         }
     }
     Ok(())
 }
 
-fn open(uri: &str, from: usize, me: &str, get: &dyn Fn(&str) -> Result<String, Trouble>, tell: &Tell) -> Result<(), Trouble> {
+fn open(uri: &str, from: usize, me: &str, get: Get, tell: &dyn Fn(Told)) -> Result<(), Trouble> {
     let (id, odd, page) = (says::code(uri), Trouble::Failed, says::PAGE);
     if id.is_empty() {
         return Err(odd);
@@ -460,9 +569,9 @@ fn open(uri: &str, from: usize, me: &str, get: &dyn Fn(&str) -> Result<String, T
             let f = says::found(&get(&says::search(&format!("artist:\"{name}\"")))?, me).ok_or(odd)?;
             let all: Vec<Song> = f.songs.into_iter().filter(|s| s.artists.iter().any(|a| a.uri == uri)).collect();
             let total = all.len();
-            tell.say(Told::Opened(uri.into(), 0, Some(c), Part { all, total, read: total }));
+            tell(Told::Opened(uri.into(), 0, Some(c), Part { all, total, read: total }));
             let albums = says::cards(&get(&format!("artists/{id}/albums?include_groups=album,single"))?, me).ok_or(odd)?;
-            tell.say(Told::Albums(uri.into(), albums.all));
+            tell(Told::Albums(uri.into(), albums.all));
         }
         k @ ("playlist" | "album") => {
             let many = if k == "playlist" { "items" } else { "tracks" };
@@ -473,7 +582,7 @@ fn open(uri: &str, from: usize, me: &str, get: &dyn Fn(&str) -> Result<String, T
                 Some(s) => s,
                 None => says::songs(&get(&format!("{k}s/{id}/{many}?limit={page}&offset={from}"))?).ok_or(odd)?,
             };
-            tell.say(Told::Opened(uri.into(), from, card, songs));
+            tell(Told::Opened(uri.into(), from, card, songs));
         }
         _ => return Err(odd),
     }
@@ -533,11 +642,13 @@ fn obey(keys: &Keys, line: &http::Client, o: &Order, tell: &Tell) -> Result<(), 
         Order::AddTo(list, song) => {
             let song = Json::Text(song.clone());
             send("POST", &format!("playlists/{}/items", says::code(list)), Some(&format!("{{\"uris\":[{song}]}}")))?;
+            keys.shelf().drop(&format!("playlists/{}", says::code(list)));
             tell.say(Told::Changed(list.clone()));
         }
         Order::RemoveFrom(list, song) => {
             let song = Json::Text(song.clone());
             send("DELETE", &format!("playlists/{}/items", says::code(list)), Some(&format!("{{\"items\":[{{\"uri\":{song}}}]}}")))?;
+            keys.shelf().drop(&format!("playlists/{}", says::code(list)));
             tell.say(Told::Changed(list.clone()));
         }
         Order::NewList(name, song) => {
@@ -663,6 +774,13 @@ mod tests {
         assert_eq!(last.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["Matin", "Suite", "Debussy"]);
         assert!(last[0].mine);
         assert!(h.join().unwrap()[4].starts_with("GET /me/following?type=artist"));
+        // Next time it is there before anybody has answered, and even if nobody does.
+        let (tell, rx) = Tell::new(HWND::default(), 0);
+        let web = Web::with(k.clone(), &tell);
+        web.ask(Ask::Library);
+        assert!(matches!(heard(&rx), Told::Account(Ok(n)) if n == "Ada"));
+        let end = std::iter::from_fn(|| Some(heard(&rx))).find(|t| !matches!(t, Told::Library(l) if l.len() < 3));
+        assert!(matches!(end, Some(Told::Library(l)) if l == last));
         let _ = std::fs::remove_dir_all(k.file.parent().unwrap());
     }
 }

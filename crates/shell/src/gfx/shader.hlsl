@@ -184,7 +184,9 @@ float4 ps_ui(Varying i) : SV_Target
     {
         float2 uv = i.aux.xy + (i.px - i.rect.xy) / i.rect.zw * i.aux.zw;
         // The quad is one pixel larger than the glyphs; the atlas keeps a gutter of the same size.
-        return premul(i.c0, t_atlas.SampleLevel(s_linear, uv, 0).a);
+        float4 s = t_atlas.SampleLevel(s_linear, uv, 0);
+        // An emoji keeps its colours.
+        return i.q.x > 0 ? s * i.c0.a : premul(i.c0, s.a);
     }
     if (kind == KIND_SHADOW && i.q.x > 0)
     {

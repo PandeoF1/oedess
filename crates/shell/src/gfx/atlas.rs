@@ -54,6 +54,28 @@ pub struct Entry {
     /// Layout size in device-independent pixels.
     pub advance: f32,
     pub height: f32,
+    /// Some of it has colours of its own, and is in another entry. See `Atlas::emoji`.
+    pub emoji: bool,
+}
+
+/// Where the pictures are in a text, in UTF-16 as Windows counts. Signs that are letters unless they are told otherwise stay letters.
+fn emoji(text: &str) -> Vec<DWRITE_TEXT_RANGE> {
+    let mut all: Vec<DWRITE_TEXT_RANGE> = Vec::new();
+    let (mut at, mut joined) = (0, false);
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        let n = c.len_utf16() as u32;
+        let (picture, more) = (matches!(c as u32, 0x1f000..=0x1faff), matches!(c as u32, 0xfe0f | 0x200d | 0x20e3 | 0xe0020..=0xe007f));
+        let last = all.last_mut().filter(|r| r.startPosition + r.length == at);
+        match last {
+            Some(r) if picture || more || joined => r.length += n,
+            _ if picture || chars.peek() == Some(&'\u{fe0f}') => all.push(DWRITE_TEXT_RANGE { startPosition: at, length: n }),
+            _ => {}
+        }
+        joined = c == '\u{200d}';
+        at += n;
+    }
+    all
 }
 
 /// A font in which every character has the same width.
@@ -70,6 +92,8 @@ pub struct Atlas {
     tex: Texture,
     target: ID2D1Bitmap1,
     brush: ID2D1SolidColorBrush,
+    /// For what is in the other entry.
+    nothing: ID2D1SolidColorBrush,
     entries: HashMap<u64, Entry>,
     formats: HashMap<TextStyle, IDWriteTextFormat>,
     tabular: IDWriteTypography,
@@ -101,12 +125,14 @@ impl Atlas {
             let target = gfx.d2d.CreateBitmapFromDxgiSurface(&surface, Some(&props))?;
             let white = D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: 1.0 };
             let brush = gfx.d2d.CreateSolidColorBrush(&white, None)?;
+            let nothing = gfx.d2d.CreateSolidColorBrush(&D2D1_COLOR_F::default(), None)?;
             let tabular = gfx.dwrite.CreateTypography()?;
             tabular.AddFontFeature(DWRITE_FONT_FEATURE { nameTag: DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES, parameter: 1 })?;
             let mut me = Self {
                 tex,
                 target,
                 brush,
+                nothing,
                 entries: HashMap::new(),
                 formats: HashMap::new(),
                 tabular,
@@ -182,16 +208,21 @@ impl Atlas {
     }
 
     pub fn text(&mut self, gfx: &Gfx, text: &str, style: TextStyle, scale: f32, max: f32) -> Option<Entry> {
-        self.run(gfx, text, style, scale, max, false)
+        self.run(gfx, text, style, scale, max, false, false)
+    }
+
+    /// The pictures of a text that has some, each at its place among letters that do not show.
+    pub fn emoji(&mut self, gfx: &Gfx, text: &str, style: TextStyle, scale: f32, max: f32, wrap: bool) -> Option<Entry> {
+        self.run(gfx, text, style, scale, max, wrap, true)
     }
 
     pub fn paragraph(&mut self, gfx: &Gfx, text: &str, style: TextStyle, scale: f32, width: f32) -> Option<Entry> {
-        self.run(gfx, text, style, scale, width, true)
+        self.run(gfx, text, style, scale, width, true, false)
     }
 
-    fn run(&mut self, gfx: &Gfx, text: &str, style: TextStyle, scale: f32, max: f32, wrap: bool) -> Option<Entry> {
+    fn run(&mut self, gfx: &Gfx, text: &str, style: TextStyle, scale: f32, max: f32, wrap: bool, pictures: bool) -> Option<Entry> {
         // Cached without the width first: most text fits, and its look does not depend on the space it was offered.
-        let key = |w: u32| hash(&(text, style, scale.to_bits(), wrap, w));
+        let key = |w: u32| hash(&(text, style, scale.to_bits(), wrap, pictures, w));
         if !wrap
             && let Some(e) = self.entries.get(&key(0))
             && e.advance <= max + 0.5
@@ -216,15 +247,32 @@ impl Atlas {
                 layout.SetMaxWidth(max.max(1.0)).ok()?;
                 layout.GetMetrics(&mut m).ok()?;
             }
+            let found = emoji(text);
+            let mut from = 0;
+            for r in &found {
+                if !pictures {
+                    layout.SetDrawingEffect(&self.nothing, *r).ok()?;
+                } else if r.startPosition > from {
+                    layout
+                        .SetDrawingEffect(&self.nothing, DWRITE_TEXT_RANGE { startPosition: from, length: r.startPosition - from })
+                        .ok()?;
+                }
+                from = r.startPosition + r.length;
+            }
+            if pictures && (from as usize) < wide.len() {
+                let rest = DWRITE_TEXT_RANGE { startPosition: from, length: wide.len() as u32 - from };
+                layout.SetDrawingEffect(&self.nothing, rest).ok()?;
+            }
+            let how = if pictures { D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT } else { D2D1_DRAW_TEXT_OPTIONS_NONE };
             let advance = m.widthIncludingTrailingWhitespace;
             let (w, h) = ((advance * scale).ceil() + 2.0 * PAD, (m.height * scale).ceil() + 2.0 * PAD);
             let (x, y) = self.reserve(gfx, w, h)?;
             self.paint(gfx, x, y, w, h, |d, brush| {
                 d.SetTransform(&Matrix3x2 { M11: scale, M12: 0.0, M21: 0.0, M22: scale, M31: x + PAD, M32: y + PAD });
-                d.DrawTextLayout(Vector2 { X: 0.0, Y: 0.0 }, &layout, brush, D2D1_DRAW_TEXT_OPTIONS_NONE);
+                d.DrawTextLayout(Vector2 { X: 0.0, Y: 0.0 }, &layout, brush, how);
             })
             .ok()?;
-            let e = entry(x, y, w, h, advance, m.height);
+            let e = Entry { emoji: !found.is_empty(), ..entry(x, y, w, h, advance, m.height) };
             self.entries.insert(key(if cut || wrap { max.to_bits() } else { 0 }), e);
             Some(e)
         }
@@ -354,7 +402,7 @@ impl Atlas {
 
 fn entry(x: f32, y: f32, w: f32, h: f32, advance: f32, height: f32) -> Entry {
     let (aw, ah) = (WIDTH as f32, HEIGHT as f32);
-    Entry { uv: [x / aw, y / ah, w / aw, h / ah], px_w: w, px_h: h, pad: PAD, advance, height }
+    Entry { uv: [x / aw, y / ah, w / aw, h / ah], px_w: w, px_h: h, pad: PAD, advance, height, emoji: false }
 }
 
 fn hash(v: &impl Hash) -> u64 {
@@ -453,5 +501,20 @@ fn geometry(factory: &ID2D1Factory1, d: &str, grid: Option<f32>) -> Option<ID2D1
         }
         sink.Close().ok()?;
         Some(geo)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pictures_are_told_from_letters() {
+        let at = |t: &str| emoji(t).iter().map(|r| (r.startPosition, r.length)).collect::<Vec<_>>();
+        assert!(at("Ma playlist n° 2 ♥ — été").is_empty());
+        assert_eq!(at("a 😎 b"), [(2, 2)]);
+        // A family is one picture, a heart that asks for its colour too, and so is a flag.
+        assert_eq!(at("👨\u{200d}👩\u{200d}👧!"), [(0, 8)]);
+        assert_eq!(at("x❤\u{fe0f}🇫🇷"), [(1, 6)]);
     }
 }

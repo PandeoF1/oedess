@@ -10,6 +10,9 @@ const wrong = (message) => say("error", { message: String(message) });
 
 let device = "", player = null, volume = 50, song = "", again = { all: false, one: false }, repeating = 0, tries = 0;
 
+// Ears count in steps of loudness, not in volts: this way the bottom of the slider is as fine as its top.
+const loud = (v) => Math.pow(v / 100, 3);
+
 // The key of the hour. Only oedess has it, and gives it when it is asked.
 let waiting = [];
 const key = () => new Promise((done) => { waiting.push(done); if (waiting.length === 1) say("key_wanted"); });
@@ -25,7 +28,11 @@ async function api(verb, path, body) {
 }
 const here = (path) => path + (path.includes("?") ? "&" : "?") + "device_id=" + device;
 
+// What comes next is a luxury: when Spotify is asked too often, it can wait for the next song.
+let asked = 0;
 async function queue() {
+  if (Date.now() - asked < 1500) return;
+  asked = Date.now();
   const q = await api("GET", "me/player/queue");
   say("queue_changed", { upcoming: ((q && q.queue) || []).map((item) => ({ item })) });
 }
@@ -42,7 +49,7 @@ function changed(s) {
     options: { shuffle: s.shuffle, repeat: ["off", "context", "track"][s.repeat_mode] || "off" },
     is_active: true,
   });
-  if (item && item.uri !== song) { song = item.uri; queue().catch(wrong); }
+  if (item && item.uri !== song) { song = item.uri; queue().catch(() => {}); }
 }
 
 const orders = {
@@ -53,14 +60,14 @@ const orders = {
   skip_next: () => player.nextTrack(),
   skip_prev: () => player.previousTrack(),
   seek: (m) => player.seek(m.position_ms),
-  set_volume: (m) => { volume = m.volume; return player.setVolume(volume / 100); },
+  set_volume: (m) => { volume = m.volume; return player.setVolume(loud(volume)); },
   set_shuffle: (m) => api("PUT", here("me/player/shuffle?state=" + !!m.enabled)),
   // Two orders for one thing: the second is waited for.
   set_repeat_context: (m) => { again.all = !!m.enabled; repeat(); },
   set_repeat_track: (m) => { again.one = !!m.enabled; repeat(); },
   activate: () => api("PUT", "me/player", { device_ids: [device], play: true }),
   add_to_queue: (m) => api("POST", here("me/player/queue?uri=" + encodeURIComponent(m.uri))).then(queue),
-  get_queue: () => song && queue(),
+  get_queue: () => song && queue().catch(() => {}),
 };
 function repeat() {
   clearTimeout(repeating);
@@ -78,7 +85,7 @@ out.addEventListener("message", async ({ data: m }) => {
 
 function load(name) {
   window.onSpotifyWebPlaybackSDKReady = () => {
-    player = new Spotify.Player({ name, volume: volume / 100, getOAuthToken: (done) => { key().then(done); } });
+    player = new Spotify.Player({ name, volume: loud(volume), getOAuthToken: (done) => { key().then(done); } });
     player.addListener("ready", (d) => { device = d.device_id; tries = 0; say("ready", { device }); });
     player.addListener("not_ready", () => changed(null));
     player.addListener("player_state_changed", changed);

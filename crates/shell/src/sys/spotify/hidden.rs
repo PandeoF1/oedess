@@ -57,8 +57,12 @@ pub struct Hidden(Rc<RefCell<Inside>>);
 
 impl Hidden {
     pub fn start(volume: u32, tell: Tell) -> Self {
+        Self::open(include_str!("player.html"), HOW, volume, tell)
+    }
+
+    fn open(page: &str, how: &str, volume: u32, tell: Tell) -> Self {
         let me = Self(Rc::default());
-        if let Err(e) = begin(&me.0, volume, &tell) {
+        if let Err(e) = begin(&me.0, page, how, volume, &tell) {
             broken(&tell, &e);
         }
         me
@@ -108,12 +112,12 @@ fn broken(tell: &Tell, e: &Error) {
     tell.say(Told::Engine(Engine::Broken));
 }
 
-fn begin(inside: &Rc<RefCell<Inside>>, volume: u32, tell: &Tell) -> Result<()> {
+fn begin(inside: &Rc<RefCell<Inside>>, html: &str, how: &str, volume: u32, tell: &Tell) -> Result<()> {
     let page = dir().join("page");
     std::fs::create_dir_all(&page)?;
-    std::fs::write(page.join("player.html"), include_str!("player.html"))?;
+    std::fs::write(page.join("player.html"), html)?;
     let options = CoreWebView2EnvironmentOptions::default();
-    unsafe { options.set_additional_browser_arguments(HOW.into()) };
+    unsafe { options.set_additional_browser_arguments(how.into()) };
     let options: ICoreWebView2EnvironmentOptions = options.into();
     let (inside, tell) = (inside.clone(), tell.clone());
     let made = CreateCoreWebView2EnvironmentCompletedHandler::create(Box::new(move |done, env| {
@@ -145,7 +149,9 @@ fn open(inside: &Rc<RefCell<Inside>>, control: ICoreWebView2Controller, volume: 
         if inside.borrow().gone {
             return control.Close();
         }
-        control.SetIsVisible(false)?;
+        // A page that has never been in sight loads no music: it waits to be looked at. This one is, as far as it knows, in a window
+        // that has no place on any screen.
+        control.SetIsVisible(true)?;
         let view = control.CoreWebView2()?;
         let s = view.Settings()?;
         s.SetAreDevToolsEnabled(false)?;
@@ -237,6 +243,31 @@ mod tests {
             &all[..],
             [Told::KeyWanted, Told::Device(d), Told::Engine(Engine::Ready), Told::SignAgain, Told::Said(says::Said::Active(false))] if d == "d1"
         ));
+    }
+
+    /// Nearly silent, and without Spotify: whether a page that nobody sees may play at all.
+    #[test]
+    #[ignore]
+    fn sound_runs_where_nobody_looks() {
+        let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        let (tell, rx) = Tell::new(HWND::default(), 0);
+        let _me = Hidden::open(include_str!("tone.html"), HOW, 30, tell);
+        let end = Instant::now() + Duration::from_secs(10);
+        let mut last = std::collections::BTreeMap::new();
+        while Instant::now() < end {
+            let mut m = MSG::default();
+            while unsafe { PeekMessageW(&mut m, None, 0, 0, PM_REMOVE) }.as_bool() {
+                unsafe { DispatchMessageW(&m) };
+            }
+            match rx.try_recv() {
+                Ok(Told::Said(says::Said::Refused(t))) => drop(last.insert(t.split(' ').next().unwrap_or_default().to_owned(), t)),
+                Ok(Told::Engine(e)) => panic!("{e:?}"),
+                _ => std::thread::sleep(Duration::from_millis(10)),
+            }
+        }
+        println!("{last:?}");
+        let at = |k: &str| last.get(k).and_then(|t| t.rsplit(' ').next()?.parse::<f32>().ok()).unwrap_or(0.0);
+        assert!(at("context") > 2.0 && at("audio") > 2.0);
     }
 
     /// Needs the network and the browser of Windows, but no account: Spotify is shown a key that opens nothing.

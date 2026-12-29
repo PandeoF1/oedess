@@ -25,7 +25,7 @@ use crate::sys::spotify::{self, Ask, Order, Own, SignIn, Tell, Told, Web};
 use crate::sys::transport::{Button, Transport};
 use crate::sys::{apps, local_dir, places};
 use crate::ui::{Node, OnSlide, Range};
-use crate::views::music::{Account, From, Keep, Music, Place, Put, Tune, Writing, accent_of, layout};
+use crate::views::music::{Account, Carry, From, Keep, Music, Place, Put, Tune, Writing, accent_of, layout};
 
 /// A bar of a few hundred pixels does not go further than one of them in less.
 const TICK: Duration = Duration::from_millis(500);
@@ -546,7 +546,7 @@ impl Suite {
         let on = self.cfg.music.background;
         let hidden = self.wins[i].hidden;
         let Some(p) = self.player(i).filter(|p| on && !hidden && p.m.now.here && p.m.now.status.on()) else { return false };
-        (p.m.writing, p.hold, p.m.seek, p.m.toast) = (None, None, None, None);
+        (p.m.writing, p.hold, p.m.seek, p.m.toast, p.m.carry) = (None, None, None, None, None);
         let w = &mut self.wins[i];
         if !w.zoomed {
             remember(Kind::Music, w.s.size());
@@ -590,7 +590,7 @@ impl Suite {
             "auto" => {}
             "cover" => {
                 if let Some(p) = self.player(i) {
-                    let [r, g, b, _] = accent_of(p.m.tones[0], dark).array().map(|v| (v * 255.0).round() as u8);
+                    let [r, g, b, _] = accent_of(p.m.light()[0], dark).array().map(|v| (v * 255.0).round() as u8);
                     c.accent = format!("#{r:02x}{g:02x}{b:02x}");
                 }
             }
@@ -638,6 +638,7 @@ impl Suite {
                 // One can keep the same thing twice, but there is only one of it.
                 let mut seen = std::collections::HashSet::new();
                 l.retain(|c| seen.insert(c.uri.clone()));
+                spotify::arrange(&mut l);
                 p.m.library = l;
             }
             Told::TopArtists(l) => p.m.artists = l,
@@ -923,6 +924,11 @@ impl Suite {
         let wishes = self.cfg.music.clone();
         let cover = wishes.ambience == Ambience::Cover;
         let Some(p) = self.player(i) else { return };
+        if p.m.shown.as_ref().map(|s| &s.uri) != p.m.now.song.as_ref().map(|s| &s.uri) {
+            p.m.last = std::mem::replace(&mut p.m.shown, p.m.now.song.clone());
+            p.m.turn.jump(0.0);
+            p.m.turn.target = 1.0;
+        }
         let l = layout(size, &wishes, p.m.open());
         let (page, side) = p.m.depth.get();
         // The page may have become shorter.
@@ -933,17 +939,23 @@ impl Suite {
             p.m.scroll.jump(p.m.scroll.target);
             p.m.side_scroll.jump(p.m.side_scroll.target);
             p.m.dawn.jump(1.0);
+            p.m.turn.jump(1.0);
         }
         p.m.scroll.step(dt);
         p.m.side_scroll.step(dt);
-        if p.m.dawn.step(dt) && cover {
-            self.wins[i].s.stale = true;
+        p.m.turn.step(dt);
+        // The light and the controls change together.
+        if p.m.dawn.step(dt) {
+            if wishes.accent == "cover" {
+                self.restyle();
+            }
+            self.wins[i].s.stale |= cover;
         }
     }
 
     pub(super) fn music_moves(&self, i: usize) -> bool {
         let Tabs::Music(p) = &self.wins[i].tabs else { return false };
-        !p.m.scroll.settled() || !p.m.side_scroll.settled() || !p.m.dawn.settled()
+        !p.m.scroll.settled() || !p.m.side_scroll.settled() || !p.m.dawn.settled() || !p.m.turn.settled()
     }
 
     /// After a frame: what it lacked, and what one will want to see next.
@@ -985,11 +997,54 @@ impl Suite {
             if let Some(p) = self.player(i) {
                 p.hold = Some(Hold(rect, range, on));
             }
-            self.music_moved(i, at);
+            return self.music_moved(i, at);
+        }
+        let Some(Node { rect, action: Some(Action::Suite(Do::Music(Tune::Go(Place::Open(uri))))), .. }) = node else { return };
+        let Some(p) = self.player(i) else { return };
+        // Only in the library itself: a card of a page stays where it is.
+        let (first, step) = p.m.rows.get();
+        let n = p.m.library.iter().filter(|c| p.m.keep.holds(c)).position(|c| c.uri == uri);
+        if n.is_some_and(|n| (rect.y - first - n as f32 * step).abs() < 1.0 && rect.h < step) {
+            p.m.carry = Some(Carry { uri, from: at, y: at.1, grab: at.1 - rect.y, on: false });
         }
     }
 
+    /// What is carried takes the place it is over, and the others make room.
+    fn music_carries(&mut self, i: usize, at: (f32, f32)) {
+        let (size, wishes) = (self.wins[i].s.size(), self.cfg.music.clone());
+        let Some(p) = self.player(i) else { return };
+        let Some(c) = &mut p.m.carry else { return };
+        c.y = at.1;
+        c.on |= (at.0 - c.from.0).hypot(at.1 - c.from.1) > 6.0;
+        if !c.on {
+            return;
+        }
+        let (first, step) = p.m.rows.get();
+        let keep = p.m.keep;
+        let kept: Vec<usize> = (0..p.m.library.len()).filter(|n| keep.holds(&p.m.library[*n])).collect();
+        let to = (((at.1 - first) / step).max(0.0) as usize).min(kept.len().saturating_sub(1));
+        if let Some(from) = kept.iter().position(|n| p.m.library[*n].uri == c.uri)
+            && from != to
+        {
+            let card = p.m.library.remove(kept[from]);
+            p.m.library.insert(kept[to], card);
+        }
+        // Near an end of the list, what is beyond comes into sight.
+        if let Some(r) = layout(size, &wishes, p.m.open()).side {
+            let foot = r.bottom() - 60.0;
+            if at.1 > foot {
+                p.m.side_scroll.target += 14.0;
+            } else if at.1 < first + p.m.side_scroll.value + step * 0.5 {
+                p.m.side_scroll.target -= 14.0;
+            }
+        }
+        // No click any more.
+        self.wins[i].s.input.pressed = None;
+        self.wins[i].touch();
+    }
+
     pub(super) fn music_moved(&mut self, i: usize, at: (f32, f32)) {
+        self.music_carries(i, at);
         let Some(Hold(r, v, on)) = self.player(i).and_then(|p| p.hold.as_ref()) else { return };
         let k = ((at.0 - r.x) / r.w).clamp(0.0, 1.0);
         if let Action::Suite(d) = on(v.min + (v.max - v.min) * k) {
@@ -998,6 +1053,11 @@ impl Suite {
     }
 
     pub(super) fn music_released(&mut self, i: usize) {
+        if let Some(p) = self.player(i)
+            && p.m.carry.take().is_some_and(|c| c.on)
+        {
+            spotify::arranged(&p.m.library);
+        }
         if self.player(i).is_some_and(|p| p.hold.take().is_some()) {
             self.music_let_go(i);
         }

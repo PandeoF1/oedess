@@ -17,6 +17,10 @@ Your Spotify, in glass.
 - **The style Œdess follows the settings**: accent color, glass, light or dark, as the terminal and the folders do, and at once.
 - **It goes on when its window is closed**, and gives back the memory that the window needed. The keys of the keyboard, the lock screen and the bar drive it.
 - **Sign in, and it plays**: the sound comes from the web player of Spotify, that nobody sees and that is only there while there is something to play. Soloist, a much lighter player, is there for those who are willing to get a key for it.
+- Playlists, albums and artists are put in order by hand, in the list on the side. The library, the lists and the covers are there at once the next time.
+- The volume is as fine at the bottom as at the top, for music in the background.
+- One song gives way to the next: cover, name, light and controls change together.
+- Emojis have their colors, everywhere in oedess.
 
 ### Better
 

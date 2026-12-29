@@ -17,6 +17,10 @@ Votre Spotify, en verre.
 - **Le style Œdess suit les réglages** : couleur d'accent, verre, clair ou sombre, comme le terminal et les dossiers, et tout de suite.
 - **La musique continue fenêtre fermée**, et rend la mémoire dont la fenêtre avait besoin. Les touches du clavier, l'écran verrouillé et la barre la commandent.
 - **Connectez-vous, et ça joue** : le son vient du lecteur web de Spotify, qui reste caché et n'est là que quand il y a quelque chose à jouer. Soloist, un lecteur bien plus léger, reste proposé à qui veut bien lui chercher une clé.
+- Playlists, albums et artistes se rangent à la main, dans la liste de côté. La bibliothèque, les listes et les pochettes sont là tout de suite la fois suivante.
+- Le volume est aussi précis en bas qu'en haut, pour la musique de fond.
+- Un titre laisse la place au suivant : pochette, nom, lumière et boutons changent ensemble.
+- Les emojis ont leurs couleurs, partout dans Œdess.
 
 ### Mieux
 

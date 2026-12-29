@@ -348,7 +348,11 @@ impl<'a> Draw<'a> {
             Align::Center => r.x + (r.w - e.advance) * 0.5,
             Align::Right => r.right() - e.advance,
         };
-        self.sprite(e, x, r.y + (r.h - e.height) * 0.5, c);
+        let y = r.y + (r.h - e.height) * 0.5;
+        self.sprite(e, x, y, c);
+        if e.emoji {
+            self.pictures(text, style, (x, y), r.w, false, c);
+        }
         e.advance
     }
 
@@ -375,7 +379,19 @@ impl<'a> Draw<'a> {
     pub fn paragraph(&mut self, text: &str, style: TextStyle, x: f32, y: f32, width: f32, c: Color) -> f32 {
         let Some(e) = self.atlas.paragraph(self.gfx, text, style, self.scale, width) else { return 0.0 };
         self.sprite(e, x, y, c);
+        if e.emoji {
+            self.pictures(text, style, (x, y), width, true, c);
+        }
         e.height
+    }
+
+    /// What has colours of its own only takes how faint the letters are.
+    fn pictures(&mut self, text: &str, style: TextStyle, (x, y): (f32, f32), max: f32, wrap: bool, c: Color) {
+        let Some(e) = self.atlas.emoji(self.gfx, text, style, self.scale, max, wrap) else { return };
+        self.sprite(e, x, y, c);
+        if let Some(i) = self.insts.last_mut() {
+            i.q[0] = 1.0;
+        }
     }
 
     /// Of a paragraph, without drawing it.
