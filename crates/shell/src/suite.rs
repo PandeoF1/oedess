@@ -874,12 +874,24 @@ impl Suite {
         (area, (m.right - m.left).min(m.bottom - m.top) as u32)
     }
 
+    /// Where to look for windows. One that is being carried looks at the whole monitor: it takes a window a moment to show itself, and
+    /// then it would already be behind the glass.
+    fn sight(&self, i: usize) -> RECT {
+        let area = self.seen(i).0;
+        if !modal() {
+            return area;
+        }
+        let m = monitor_info(unsafe { MonitorFromWindow(self.wins[i].s.hwnd, MONITOR_DEFAULTTONEAREST) }).rcMonitor;
+        RECT { left: area.left.min(m.left), top: area.top.min(m.top), right: area.right.max(m.right), bottom: area.bottom.max(m.bottom) }
+    }
+
     /// Lists the windows behind this one.
     fn look(&mut self, i: usize) {
-        let area = self.seen(i).0;
+        let area = self.sight(i);
         let own = self.wins[i].s.screen_rect();
         let w = &mut self.wins[i];
         let Some(b) = &mut w.behind else { return };
+        b.wide = modal();
         if let Err(e) = b.look(w.s.hwnd, own, area) {
             crate::log(&format!("the windows behind cannot be seen, Windows blurs instead: {e}"));
             self.blind = true;
@@ -1342,6 +1354,10 @@ impl Suite {
         let wall = (self.wins[i].s.picture.target > 0.0).then(|| self.wall(i));
         self.want_icons(i);
         let (area, short) = self.seen(i);
+        // Before it is drawn there, not after: another window may have come into view.
+        if self.wins[i].behind.as_ref().is_some_and(|b| !b.resting && !crate::behind::holds(&b.looked, &area)) {
+            self.look(i);
+        }
         let now = Instant::now();
         let dt = now.duration_since(self.wins[i].last).as_secs_f32().min(1.0 / 50.0);
         self.music_steps(i, dt);
