@@ -4,6 +4,14 @@ Ce qui change pour ceux qui utilisent oedess, version par version. [In English](
 
 Les dates sont celles du travail. Ce qui peut être téléchargé se trouve sur la [page des versions](https://github.com/PandeoF1/oedess/releases).
 
+## 0.6.1 - 2026-12-29
+
+### Corrigé
+
+- Dans la liste d'Alt+Tab, la vitre de nos fenêtres montrait ce qu'il y avait derrière elles. Elle y montre le fond d'écran.
+- Les températures étaient trop loin de leur niveau dans la barre.
+- Le téléphone de la barre ressemble à un téléphone.
+
 ## 0.6.0 - 2026-12-29
 
 Votre Spotify, en verre.

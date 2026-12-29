@@ -292,6 +292,8 @@ pub struct App {
     voice: Option<Voice>,
     voice_of: String,
     switching: Option<Switching>,
+    /// Our windows pose for the list of Alt+Tab.
+    posing: bool,
     voice_at: Instant,
     /// When to listen to it again, and how loud it has been lately.
     pulse_at: Instant,
@@ -556,6 +558,7 @@ impl App {
             voice: None,
             voice_of: String::new(),
             switching: None,
+            posing: false,
             voice_at: now,
             pulse_at: now,
             loud: 0.0,
@@ -1168,23 +1171,24 @@ impl App {
             }
         }
 
+        let posing = self.posing;
         if let Some((s, view)) = self.settings.as_mut().filter(|(s, _)| s.dirty || s.moving) {
             let on = &self.screens[home(&self.screens, &s.screen_rect())];
-            let (part, picture) = panes::Pane::picture(&mut self.panes, s, s.screen_rect(), Ground::of(on), &self.p.gfx, theme.frost)?;
+            let (part, picture) = panes::Pane::posed(&mut self.panes, posing, s, Ground::of(on), &self.p.gfx, theme.frost)?;
             s.paint(&mut self.p, part, env(theme, lang, pace, picture), |ui| view.draw(ui, cfg, model))?;
             moving |= s.moving;
         }
 
         if let Some((s, view)) = self.tasks.as_mut().filter(|(s, _)| s.dirty || s.moving) {
             let on = &self.screens[home(&self.screens, &s.screen_rect())];
-            let (part, picture) = panes::Pane::picture(&mut self.panes, s, s.screen_rect(), Ground::of(on), &self.p.gfx, theme.frost)?;
+            let (part, picture) = panes::Pane::posed(&mut self.panes, posing, s, Ground::of(on), &self.p.gfx, theme.frost)?;
             s.paint(&mut self.p, part, env(theme, lang, pace, picture), |ui| view.draw(ui, model))?;
             moving |= s.moving;
         }
 
         if let Some((s, view)) = self.probe.as_mut().filter(|(s, _)| s.dirty || s.moving) {
             let on = &self.screens[home(&self.screens, &s.screen_rect())];
-            let (part, picture) = panes::Pane::picture(&mut self.panes, s, s.screen_rect(), Ground::of(on), &self.p.gfx, theme.frost)?;
+            let (part, picture) = panes::Pane::posed(&mut self.panes, posing, s, Ground::of(on), &self.p.gfx, theme.frost)?;
             s.paint(&mut self.p, part, env(theme, lang, pace, picture), |ui| view.draw(ui))?;
             moving |= s.moving;
         }

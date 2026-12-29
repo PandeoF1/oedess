@@ -4,6 +4,14 @@ What changed for the people who use oedess, version by version. [En français](d
 
 The dates are those of the work. What can be downloaded is on the [releases page](https://github.com/PandeoF1/oedess/releases).
 
+## 0.6.1 - 2026-12-29
+
+### Fixed
+
+- In the list of Alt+Tab, the glass of our windows showed what lay behind them. It shows the wallpaper there.
+- Temperatures stood too far from their level in the bar.
+- The phone in the bar looks like one.
+
 ## 0.6.0 - 2026-12-29
 
 Your Spotify, in glass.

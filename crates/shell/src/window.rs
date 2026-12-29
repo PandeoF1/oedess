@@ -258,6 +258,8 @@ pub fn host() -> Result<HWND> {
 pub const WM_ASKED: u32 = WM_APP + 21;
 /// The settings have changed.
 pub const WM_RELOAD: u32 = WM_APP + 22;
+/// Our windows are shown in small, or no longer. See `sys::suite::Pose`.
+pub const WM_POSE: u32 = WM_APP + 25;
 
 unsafe extern "system" fn host_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     let r = match m {

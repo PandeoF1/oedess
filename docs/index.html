@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width">
 <title>Œdess, a liquid glass desktop for Windows 11</title>
-<meta name="description" content="A dock, a menu bar, a launcher, a terminal and files made of liquid glass, for Windows 11. One small program written in Rust.">
+<meta name="description" content="A dock, a menu bar, a launcher, a terminal, files and music made of liquid glass, for Windows 11. One small program written in Rust.">
 <meta name="theme-color" content="#03141d">
 <meta property="og:title" content="Œdess">
 <meta property="og:description" content="A liquid glass desktop for Windows 11.">
@@ -73,6 +73,12 @@ input[type=range]::-moz-range-thumb{width:28px;height:18px;border:0;border-radiu
 .card>img{width:100%;height:auto;margin-top:auto;aspect-ratio:16/9;object-fit:cover;border-top:1px solid var(--rim)}.card.big>img{margin:0;border:0;border-left:1px solid var(--rim);height:100%;aspect-ratio:auto;object-position:50% 40%}
 .card i{display:block;margin-top:auto;height:clamp(280px,30vw,390px);background-repeat:no-repeat;border-top:1px solid var(--rim)}
 
+.music .words{display:flex;align-items:end;justify-content:space-between;gap:28px 60px;flex-wrap:wrap}.music .words>div:first-child{flex:1 1 480px}
+.music .seg{flex-wrap:wrap;border-radius:24px}.music .seg button{display:flex;align-items:center;gap:9px;min-height:42px;padding:0 16px;border-radius:21px}.music .seg button:before{content:"";width:14px;height:14px;border-radius:50%;background:var(--dot);box-shadow:0 0 0 1px rgb(255 255 255/.35)}
+.tune{position:relative;margin-top:clamp(32px,4vw,56px);aspect-ratio:1600/1075;border-radius:20px;overflow:hidden;background:var(--deep);box-shadow:0 0 0 1px var(--rim),0 60px 110px -60px rgb(89 182 221/.6)}
+.tune img{position:absolute;inset:0;width:100%;height:100%;opacity:0;transition:opacity .5s}.tune img.on{opacity:1}
+.music .bento{margin-top:18px}.music .card>img{aspect-ratio:1600/1075}.music .under{margin:22px 0 0;max-width:none}
+
 .winter .words{display:flex;align-items:end;justify-content:space-between;gap:28px 60px;flex-wrap:wrap}.winter .words>div{flex:1 1 480px}.winter .pill{white-space:nowrap}.winter .pill[aria-pressed=true]{background:var(--ice);color:var(--night)}
 .winter img,.wide img{margin-top:clamp(32px,4vw,56px);width:100%;height:auto;border-radius:20px;box-shadow:0 0 0 1px var(--rim),0 60px 110px -60px rgb(89 182 221/.6)}
 /* So wide that its bar is tiny: rounder corners would eat both ends of it. */
@@ -103,6 +109,7 @@ footer{padding:32px var(--side) 44px;color:var(--dim);font-size:16px}footer .in{
 <header>
   <a class="mark" href="#top"><img src="logo.svg" alt="" width="26" height="26">Œdess</a>
   <a class="nav" href="#inside"><span data-l="en">Inside</span><span data-l="fr">Dedans</span></a>
+  <a class="nav" href="#music"><span data-l="en">Music</span><span data-l="fr">Musique</span></a>
   <a class="nav" href="#history"><span data-l="en">Releases</span><span data-l="fr">Versions</span></a>
   <a class="nav" href="https://github.com/PandeoF1/oedess">GitHub</a>
   <button class="round" data-snow aria-pressed="false" aria-label="Snow / Neige"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v20M3.3 7l17.4 10M20.7 7 3.3 17M9 3.6l3 2.6 3-2.6M9 20.4l3-2.6 3 2.6M3.4 11l3.7-1.4L6.4 5.7M20.6 13l-3.7 1.4.7 3.9M20.6 11l-3.7-1.4.7-3.9M3.4 13l3.7 1.4-.7 3.9"/></svg></button>
@@ -112,8 +119,8 @@ footer{padding:32px var(--side) 44px;color:var(--dim);font-size:16px}footer .in{
 <main id="top">
 <section class="hero"><div class="in">
   <h1><span data-l="en">Windows 11,<br>in liquid glass</span><span data-l="fr">Windows 11,<br>en verre liquide</span></h1>
-  <p class="lead" data-l="en">A dock, a menu bar, a launcher, a terminal and files, drawn in glass that bends what is behind it. One small program.</p>
-  <p class="lead" data-l="fr">Un dock, une barre des menus, un lanceur, un terminal et des fichiers, dans un verre qui déforme ce qu’il y a derrière. Un seul petit programme.</p>
+  <p class="lead" data-l="en">A dock, a menu bar, a launcher, a terminal, files and music, drawn in glass that bends what is behind it. One small program.</p>
+  <p class="lead" data-l="fr">Un dock, une barre des menus, un lanceur, un terminal, des fichiers et de la musique, dans un verre qui déforme ce qu’il y a derrière. Un seul petit programme.</p>
   <div class="go"><a class="pill main" href="#get" id="first"><span data-l="en">Get Œdess</span><span data-l="fr">Obtenir Œdess</span></a><a class="pill" href="https://github.com/PandeoF1/oedess"><span data-l="en">Source on GitHub</span><span data-l="fr">Code sur GitHub</span></a></div>
   <div class="stage" id="stage" data-ledge><div class="cut"><img class="on" src="img/en/cristal.jpg" alt="" width="1600" height="900"></div></div>
   <div class="desk">
@@ -160,7 +167,7 @@ footer{padding:32px var(--side) 44px;color:var(--dim);font-size:16px}footer .in{
       <p data-l="fr">Onglets, liste ou grille, aperçus, recherche, glisser-déposer. <kbd>Win</kbd>+<kbd>E</kbd> les ouvre, et un réglage rend l’Explorateur.</p></div>
       <img data-img="files" alt="" loading="lazy" width="1601" height="900"></article>
     <article class="card small" data-ledge><div>
-      <h3><span data-l="en">Music</span><span data-l="fr">Musique</span></h3>
+      <h3><span data-l="en">What is playing</span><span data-l="fr">Ce qui joue</span></h3>
       <p data-l="en">Spotify, a browser, or both: a click exchanges them.</p><p data-l="fr">Spotify, un navigateur, ou les deux : un clic les échange.</p></div>
       <i data-crop="music" data-x=".242"></i></article>
     <article class="card small" data-ledge><div>
@@ -182,6 +189,30 @@ footer{padding:32px var(--side) 44px;color:var(--dim);font-size:16px}footer .in{
       <p data-l="fr">Éteindre, redémarrer ou se déconnecter se demande sur tout l’écran. <kbd>Entrée</kbd> confirme, tout le reste ramène au travail.</p></div>
       <img data-img="leaving" alt="" loading="lazy" width="1600" height="900"></article>
   </div>
+</div></section>
+
+<section class="band music" id="music" style="padding-top:0"><div class="in">
+  <div class="words"><div>
+    <h2><span data-l="en">Your music lights the window</span><span data-l="fr">Votre musique éclaire la fenêtre</span></h2>
+    <p class="lead" data-l="en">Your Spotify library in the same glass. Its light comes from the cover that plays, or from the style you choose.</p>
+    <p class="lead" data-l="fr">Votre bibliothèque Spotify dans le même verre. Sa lumière vient de la pochette qui joue, ou du style que vous choisissez.</p></div>
+    <div class="seg" id="tunes" role="group" aria-label="Style">
+      <button data-tune="songs" aria-pressed="true" style="--dot:linear-gradient(135deg,#f08a5d,#6a4bd8)">Prisma</button><button data-tune="songs-glacier" style="--dot:linear-gradient(135deg,#dff3ff,#7fb6d6)">Glacier</button><button data-tune="songs-lagoon" style="--dot:linear-gradient(135deg,#2fe0a0,#7a5cff)">Lagoon</button><button data-tune="songs-neon" style="--dot:linear-gradient(135deg,#ff3d9a,#3d7bff)">Neon</button><button data-tune="songs-midnight" style="--dot:linear-gradient(135deg,#6f8cff,#0a0f24)">Midnight</button>
+    </div>
+  </div>
+  <div class="tune" id="tune" data-ledge></div>
+  <div class="bento">
+    <article class="card" data-ledge><div>
+      <h3><span data-l="en">Only the song</span><span data-l="fr">Rien que le morceau</span></h3>
+      <p data-l="en">The full view: a large cover, and what comes next.</p><p data-l="fr">La vue plein cadre : une grande pochette, et la suite.</p></div>
+      <img data-img="songs-stage" alt="" loading="lazy" width="1600" height="1075"></article>
+    <article class="card" data-ledge><div>
+      <h3><span data-l="en">Made your own</span><span data-l="fr">À votre goût</span></h3>
+      <p data-l="en">Nine styles, or light, glass, covers and layout one by one.</p><p data-l="fr">Neuf styles, ou la lumière, le verre, les pochettes et la disposition un par un.</p></div>
+      <img data-img="songs-look" alt="" loading="lazy" width="1600" height="1075"></article>
+  </div>
+  <p class="under" data-l="en">Needs Spotify Premium and a free Client ID of your own, made once: the window guides you. Œdess is not made or endorsed by Spotify.</p>
+  <p class="under" data-l="fr">Demande Spotify Premium et votre propre Client ID, gratuit et créé une seule fois : la fenêtre vous guide. Œdess n’est ni fait ni approuvé par Spotify.</p>
 </div></section>
 
 <section class="band winter" style="padding-top:0"><div class="in">
@@ -261,9 +292,12 @@ const ALT = {
   leaving: ['The whole screen asks whether to shut the PC down', 'Tout l’écran demande s’il faut éteindre le PC'],
   snow: ['Snow on a window, on the dock and at the foot of the screen, with two snowmen', 'De la neige sur une fenêtre, sur le dock et au pied de l’écran, avec deux bonshommes de neige'],
   ultrawide: ['An ultra-wide desktop with its widgets and the launcher', 'Un bureau ultra-large avec ses widgets et le lanceur'],
+  songs: ['Music: playlists and covers in a glass window, lit by the cover that plays', 'Musique : playlists et pochettes dans une fenêtre en verre, éclairée par la pochette qui joue'],
+  'songs-stage': ['The full view: a large cover, the name of the song and what comes next', 'La vue plein cadre : une grande pochette, le nom du morceau et la suite'],
+  'songs-look': ['The page where the look of the music is chosen', 'La page où se choisit l’apparence de la musique'],
   settings: ['The settings of the glass, four sliders', 'Les réglages du verre, quatre curseurs'],
 };
-let lang = root.lang, style = 'cristal';
+let lang = root.lang, style = 'cristal', tune = 'songs';
 const url = n => `img/${lang}/${n}.jpg`;
 
 // ------------------------------------------------------------------------------------------------ the glass of the stage
@@ -375,6 +409,23 @@ function show() {
   };
   img.src = src;
 }
+/** The window of the music, in the style that was chosen. Only fetched once it is about to be seen. */
+let near = false;
+function play() {
+  for (const b of $$('#tunes button')) b.ariaPressed = b.dataset.tune === tune;
+  if (!near) return;
+  const src = url(tune), old = $$('#tune img'), img = new Image(1600, 1075);
+  img.alt = ALT.songs[lang === 'fr' ? 1 : 0];
+  img.onload = () => {
+    if (src !== url(tune)) return;
+    $('#tune').append(img);
+    requestAnimationFrame(() => requestAnimationFrame(() => img.classList.add('on')));
+    setTimeout(() => old.forEach(o => o.remove()), 600);
+  };
+  img.src = src;
+}
+new IntersectionObserver(([e], o) => { if (e.isIntersecting) { near = true; o.disconnect(); play(); } }, { rootMargin: '600px' }).observe($('#tune'));
+$('#tunes').onclick = e => { const t = e.target.closest('button')?.dataset.tune; if (t && t !== tune) { tune = t; play(); } };
 function crops() {
   for (const i of $$('[data-crop]')) {
     // The panel fills the frame, whatever the width of the column. data-x: where its middle is in the picture.
@@ -388,7 +439,7 @@ function speak(l) {
   document.title = TITLE[l];
   for (const b of $$('#langs button')) b.ariaPressed = b.dataset.lang === l;
   for (const i of $$('[data-img]')) { i.src = url(i.dataset.img); i.alt = ALT[i.dataset.img][l === 'fr' ? 1 : 0]; }
-  show(); crops();
+  show(); play(); crops();
 }
 $('#langs').onclick = e => { const l = e.target.dataset.lang; if (l) { try { localStorage.lang = l } catch {} speak(l); } };
 $('#styles').onclick = e => { const s = e.target.dataset.style; if (s && s !== style) { style = s; show(); } };

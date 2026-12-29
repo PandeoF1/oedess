@@ -187,6 +187,8 @@ pub struct Suite {
     /// Terminals that write without a pause, and when to read them next.
     floods: Vec<(usize, Instant)>,
     game: bool,
+    /// They pose for their pictures, until then at the latest: whoever asked for it may be gone.
+    pose: Option<Instant>,
     /// The windows behind cannot be captured here.
     blind: bool,
     shells: Vec<Shell>,
@@ -347,6 +349,7 @@ impl Suite {
             front_at: None,
             floods: Vec::new(),
             game: false,
+            pose: None,
             blind: false,
             shells: Vec::new(),
             places: Vec::new(),
@@ -757,6 +760,7 @@ impl Suite {
                 (0..self.wins.len()).for_each(|i| self.look(i));
             }
             WM_RELOAD => self.reload_at = Some(Instant::now() + Duration::from_millis(30)),
+            WM_POSE => self.poses(wp != 0),
             WM_SETTINGCHANGE | WM_DWMCOLORIZATIONCOLORCHANGED => {
                 // They come in bursts.
                 self.reload_at = Some(Instant::now() + Duration::from_millis(250));
@@ -768,6 +772,11 @@ impl Suite {
             WM_DEVICECHANGE if !self.places.is_empty() => self.read_places(),
             _ => {}
         }
+    }
+
+    fn poses(&mut self, on: bool) {
+        self.pose = on.then(|| Instant::now() + Duration::from_secs(60));
+        self.wins.iter_mut().filter(|w| w.behind.is_some()).for_each(|w| (w.s.dirty, w.s.stale, w.not_before) = (true, true, None));
     }
 
     fn placed(&mut self, i: usize, hidden: bool) {
@@ -1232,7 +1241,8 @@ impl Suite {
         // What moves is drawn at each frame of the screen, whatever its pace: `next_frame` waits for it.
         let frames = self.wins.iter().filter(|w| w.s.dirty && !w.hidden);
         let frames = frames.map(|w| if w.s.moving { now } else { w.not_before.unwrap_or(now) });
-        let next = frames.chain(self.rest_at).chain(self.reload_at).chain(self.front_at).chain(self.floods.iter().map(|f| f.1));
+        let next =
+            frames.chain(self.pose).chain(self.rest_at).chain(self.reload_at).chain(self.front_at).chain(self.floods.iter().map(|f| f.1));
         let next = next
             .chain(self.wins.iter().flat_map(|w| w.look_at.into_iter().chain(w.take_at)))
             .chain(self.next_reading())
@@ -1245,6 +1255,9 @@ impl Suite {
 
     fn timers(&mut self) {
         let now = Instant::now();
+        if self.pose.is_some_and(|t| t <= now) {
+            self.poses(false);
+        }
         if self.rest_at.is_some_and(|t| t <= now) {
             self.rest_at = None;
             self.loader.rest();
@@ -1368,6 +1381,7 @@ impl Suite {
         let dt = now.duration_since(self.wins[i].last).as_secs_f32().min(1.0 / 50.0);
         self.music_steps(i, dt);
         let sliding = self.music_moves(i);
+        let posing = self.pose.is_some();
         let Self { p, wins, walls, theme, music, lang, cfg, icons, places, cut, cell, still, .. } = self;
         let w = &mut wins[i];
         let own = &*theme;
@@ -1377,7 +1391,7 @@ impl Suite {
         let mut screen = known.map_or(w.s.screen_rect(), |w| w.rect);
         let mut backdrop = known.and_then(|w| w.picture.as_ref());
         if w.s.picture.target > 0.0
-            && let Some(b) = w.behind.as_mut().filter(|b| b.picture.is_some())
+            && let Some(b) = w.behind.as_mut().filter(|b| b.picture.is_some() && !(posing && backdrop.is_some()))
         {
             // It may have moved since.
             let wall = known.and_then(|w| Some((w.picture.as_ref()?, w.rect)));
