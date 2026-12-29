@@ -761,6 +761,7 @@ impl Suite {
             }
             WM_RELOAD => self.reload_at = Some(Instant::now() + Duration::from_millis(30)),
             WM_POSE => self.poses(wp != 0),
+            WM_LOOK => (0..self.wins.len()).for_each(|i| self.look(i)),
             WM_SETTINGCHANGE | WM_DWMCOLORIZATIONCOLORCHANGED => {
                 // They come in bursts.
                 self.reload_at = Some(Instant::now() + Duration::from_millis(250));

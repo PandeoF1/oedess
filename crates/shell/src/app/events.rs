@@ -1003,6 +1003,11 @@ impl App {
                         }
                         return Ok(());
                     }
+                    // It takes its place and its size after that.
+                    EVENT_OBJECT_PARENTCHANGE => {
+                        soon(&mut self.films_at, 600);
+                        return Ok(());
+                    }
                     // Windows hides the keys from us while a program that runs as an administrator is in front, such as the Task
                     // Manager: its own menu answers. Ours takes its place, and it goes as it loses the keyboard.
                     EVENT_OBJECT_UNCLOAKED if self.cfg.launcher.windows_key && is_start(HWND(lp as _)) => {

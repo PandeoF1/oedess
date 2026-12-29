@@ -9,7 +9,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::w;
 
 use crate::model::Program;
-use crate::window::{WM_ASKED, WM_POSE, WM_RELOAD};
+use crate::window::{WM_ASKED, WM_LOOK, WM_POSE, WM_RELOAD};
 use oedess_core::search;
 use oedess_core::text::{Lang, S};
 
@@ -130,6 +130,13 @@ pub fn settings() {
 pub fn reload() {
     if let Some(h) = host() {
         let _ = unsafe { PostMessageW(Some(h), WM_RELOAD, WPARAM(0), LPARAM(0)) };
+    }
+}
+
+/// What lies behind all windows is not what it was.
+pub fn look() {
+    if let Some(h) = host() {
+        let _ = unsafe { PostMessageW(Some(h), WM_LOOK, WPARAM(0), LPARAM(0)) };
     }
 }
 

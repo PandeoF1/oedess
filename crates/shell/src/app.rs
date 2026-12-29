@@ -341,6 +341,8 @@ pub struct App {
     shot_until: Option<Instant>,
     /// What moves in place of the wallpaper, and when that was looked up. See `wallpaper::films`.
     films: (Vec<RECT>, Instant),
+    /// A window has gone inside another one: one of them may start.
+    films_at: Option<Instant>,
     /// Our windows are left out of captures.
     hidden: bool,
     seen: Vec<bool>,
@@ -594,6 +596,7 @@ impl App {
             layout_at: None,
             shot_until: None,
             films: (wallpaper::films(), now),
+            films_at: None,
             hidden: false,
             seen: Vec::new(),
             tray_click: None,
@@ -642,6 +645,7 @@ impl App {
             EVENT_SYSTEM_MOVESIZEEND..=EVENT_SYSTEM_MOVESIZEEND,
             EVENT_SYSTEM_MINIMIZESTART..=EVENT_SYSTEM_MINIMIZEEND,
             EVENT_OBJECT_CLOAKED..=EVENT_OBJECT_UNCLOAKED,
+            EVENT_OBJECT_PARENTCHANGE..=EVENT_OBJECT_PARENTCHANGE,
         ] {
             hook(r, 0, 0);
         }
@@ -782,6 +786,7 @@ impl App {
             self.pulses().then_some(self.pulse_at),
             beat,
             self.shot_until,
+            self.films_at,
             self.save_at,
             self.recents_at,
             self.leave_next(),
@@ -947,13 +952,15 @@ impl App {
             self.shot_until = None;
             self.covered();
         }
-        // Nobody says when one starts or ends. Whenever something else has woken us up will do.
-        if self.films.1.elapsed() > Duration::from_secs(2) {
+        // Nobody says when one ends. It has kept us awake until then, and whatever wakes us up next will do.
+        if due(self.films_at) || self.films.1.elapsed() > Duration::from_secs(2) {
+            self.films_at = None;
             let films = wallpaper::films();
             let same = films == self.films.0;
             self.films = (films, now);
             if !same {
                 self.covered();
+                suite::look();
             }
         }
         for s in self.screens.iter_mut().filter(|s| due(s.live_idle)) {

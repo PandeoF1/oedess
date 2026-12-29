@@ -260,6 +260,8 @@ pub const WM_ASKED: u32 = WM_APP + 21;
 pub const WM_RELOAD: u32 = WM_APP + 22;
 /// Our windows are shown in small, or no longer. See `sys::suite::Pose`.
 pub const WM_POSE: u32 = WM_APP + 25;
+/// Something has started, or ended, that moves in place of the wallpaper.
+pub const WM_LOOK: u32 = WM_APP + 26;
 
 unsafe extern "system" fn host_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     let r = match m {
