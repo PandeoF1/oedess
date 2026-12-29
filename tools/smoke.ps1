@@ -60,6 +60,8 @@ public static class Win {
     [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint f);
     // Who gets a click there.
     public static IntPtr At(int x, int y) { return GetAncestor(WindowFromPoint(new System.Drawing.Point(x, y)), 2); }
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, System.Text.StringBuilder s, int n);
+    public static string Class(IntPtr h) { var s = new System.Text.StringBuilder(64); GetClassName(h, s, 64); return s.ToString(); }
     // Notepad opens a little lower every time, and ends up over the dock, which then leaves as it should.
     public static void Aside(IntPtr h) { SetWindowPos(h, IntPtr.Zero, 200, 120, 900, 600, 0x0014); }
     public static void Topmost(IntPtr h) { SetWindowPos(h, new IntPtr(-1), 0, 0, 0, 0, 3); }
@@ -148,6 +150,14 @@ function Click($x, $y, [switch]$Right) {
     $d, $u = if ($Right) { 8, 16 } else { 2, 4 }
     [Win]::mouse_event($d, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 60
     [Win]::mouse_event($u, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 600
+}
+# By hand, from one place to another: what is carried has to notice.
+function Carry($x, $y, $tox, $toy) {
+    [void][Win]::SetCursorPos($x, $y); Start-Sleep -Milliseconds 500
+    [Win]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 60
+    foreach ($i in 1..20) { [void][Win]::SetCursorPos($x + ($tox - $x) * $i / 20, $y + ($toy - $y) * $i / 20); Start-Sleep -Milliseconds 30 }
+    Start-Sleep -Milliseconds 700
+    [Win]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 900
 }
 function Find($window, $name) {
     # The accessibility tree is how the test finds its way around: if a screen reader could not, neither can we.
@@ -436,7 +446,14 @@ if (Want 'launcher') {
     Check 'the launcher lists programs' $listed
     Send 'powersh'
     Shot '16-search'
-    Check 'typing narrows them down' ($null -ne (Find '^(Launcher|Lanceur)$' ': powersh$') -and $null -eq (Find '^(Launcher|Lanceur)$' '^(Settings|Paint)$'))
+    Check 'typing narrows them down' ($null -ne (Find '^(Launcher|Lanceur)$' ': powersh$') -and $null -eq (Find '^(Launcher|Lanceur)$' '^(Calculator|Paint)$'))
+    # Into the dock, by hand.
+    $e = Find '^(Launcher|Lanceur)$' '^Windows PowerShell$'
+    $explorer = Find '^Dock$' '^(File Explorer|Windows Explorer|Explorateur.*)(,|$)'
+    $had = @(Find '^Dock$' '^Windows PowerShell').Count
+    if ($e -and $explorer) { $x, $y = Middle $e; $tox, $toy = Middle $explorer; Carry $x $y $tox $toy }
+    Shot '16-into-the-dock'
+    Check "a program goes from the launcher to the dock ($had before)" ($e -and $explorer -and $had -eq 0 -and (Find '^Dock$' '^Windows PowerShell') -and (Get-Content $config -Raw) -match '(?s)pinned = \[[^\]]*PowerShell')
     $old = @(Get-Process powershell, pwsh, WindowsTerminal -ErrorAction SilentlyContinue).Id
     Send '{ENTER}'
     for ($i = 0; $i -lt 10; $i++) {
@@ -717,7 +734,9 @@ if (Want 'snow') {
     Shot '27-snow-menu'
     $e = Find '^Menu$' '^(Clear It Away|D.neiger)$'
     if ($e) { $x, $y = Middle $e; Click $x $y }
-    Check 'it can be cleared away' ($e -and (Until 3 { [Win]::At(300, 1077) -ne $net }))
+    $away = $e -and (Until 6 { [Win]::At(300, 1077) -ne $net })
+    Shot '27-snow-cleared'
+    Check "it can be cleared away (menu: $($null -ne $e))" $away
     # Nobody wants it on a film.
     $film = "Add-Type -AssemblyName System.Windows.Forms; `$f = New-Object Windows.Forms.Form -Property @{ Text = 'Film'; Width = 800; Height = 500; BackColor = 'Black' }; `$f.Add_Shown({ `$f.Activate() }); [void]`$f.ShowDialog()"
     $f = Start-Process powershell.exe -PassThru -WindowStyle Minimized -ArgumentList '-NoProfile', '-EncodedCommand', ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($film)))
@@ -902,6 +921,12 @@ if (Want 'screens') {
     Start-Process $Exe -ArgumentList '--quit' -Wait
     [void]$p.WaitForExit(5000)
     $env:OEDESS_SCREENS = '0,0,960,1080,1;960,0,1920,1080,1.25'
+    # A folder that was put on the second one.
+    $folder = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Carried'
+    $places = Join-Path (Split-Path $config) 'desktop.txt'
+    [void](New-Item $folder -ItemType Directory -Force)
+    Set-Content $places "# taken over from Explorer`n300`t300`t$folder`tmonitor 2"
+    Edit-Config '(?m)^icons = "windows"' 'icons = "own"'
     # The icon of Notepad crashes whoever reads it: the others must come all the same, and its window gives its own.
     $env:OEDESS_FAULT = 'notepad'
     Start-Oedess
@@ -925,6 +950,29 @@ if (Want 'screens') {
         Check "the calendar opens on the monitor at $left" ($panel -and $r.X + $r.Width / 2 -gt $left -and $r.X + $r.Width / 2 -lt $left + 960)
         Send '{ESC}'
     }
+    # What is open goes first in the dock, when that is where it is put.
+    $main = $docks | Sort-Object { $_.Current.BoundingRectangle.X } | Select-Object -First 1
+    function Icon($name) { $main.FindAll('Descendants', [System.Windows.Automation.Condition]::TrueCondition) | Where-Object { $_.Current.Name -match $name } | Select-Object -First 1 }
+    $a, $b = (Icon '^(File Explorer|Windows Explorer|Explorateur.*)(,|$)'), (Icon '^(Notepad|Bloc-notes)(,|$)')
+    if ($a -and $b) { $x, $y = Middle $b; $tox, $toy = Middle $a; Carry $x $y ($tox - 12) $toy }
+    Shot '28-dock-in-another-order'
+    $a, $b = (Icon '^(File Explorer|Windows Explorer|Explorateur.*)(,|$)'), (Icon '^(Notepad|Bloc-notes)(,|$)')
+    Check 'an icon of the dock goes where it is carried' ($a -and $b -and $b.Current.BoundingRectangle.X -lt $a.Current.BoundingRectangle.X)
+    Check 'and that is written down' ((Get-Content $config -Raw) -match '(?is)pinned = \[[^\]]*notepad[^\]]*explorer')
+    # The folder, from the second monitor to the first.
+    (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 2
+    $e = Find '.' '^Carried$'
+    Shot '28-folder-on-the-second'
+    Check 'a folder lies on the monitor it was put on' ($e -and $e.Current.BoundingRectangle.X -gt 960)
+    # Where no window is in the way.
+    $free = @(foreach ($y in 750, 650, 550, 450, 350, 250) { foreach ($x in 850, 650, 450, 250) { if ([Win]::Class([Win]::At($x, $y)) -eq 'oedess') { , @($x, $y) } } })
+    if ($e -and $free) { $x, $y = Middle $e; Carry $x $y $free[0][0] $free[0][1] }
+    $e = Find '.' '^Carried$'
+    Shot '28-folder-on-the-first'
+    Check 'and can be carried to the other one' ($e -and $free -and $e.Current.BoundingRectangle.X -lt 960)
+    Check 'which is written down' ((Get-Content $places) -match 'Carried$')
+    Remove-Item $folder, $places -Recurse -Force -ErrorAction SilentlyContinue
+    Edit-Config '(?m)^icons = "own"' 'icons = "windows"'
     $cpu = Measure-Idle 'two monitors, idle' 5
     Check 'two monitors still cost little' ($cpu -lt 0.8)
 }

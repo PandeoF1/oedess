@@ -1367,6 +1367,7 @@ impl Suite {
             Tune::Dashboard => apps::open(says::DASHBOARD),
             Tune::GetPlayer => apps::open(says::DOWNLOADS),
             Tune::GetKey => apps::open(says::KEYS),
+            Tune::OpenSpotify => apps::open("spotify:"),
             Tune::CopyReturn => {
                 clipboard::set_text(h, says::RETURN);
                 p.toast(S::MusicCopied);

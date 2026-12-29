@@ -152,6 +152,14 @@ pub fn shown(l: &Launcher) -> Vec<Hit> {
 }
 
 pub fn draw(ui: &mut Ui, a: Rect, m: &Model) {
+    page(ui, a, m);
+    if let Some((target, (x, y))) = &m.launcher.held {
+        let r = Rect::new(x - ICON * 0.5, y - ICON * 0.5, ICON, ICON);
+        draw_icon(ui, m.launcher.icons.get(target).copied(), Glyph::App, r);
+    }
+}
+
+fn page(ui: &mut Ui, a: Rect, m: &Model) {
     let (l, t) = (&m.launcher, ui.t);
     // Search field
     let f = Rect::new(a.x, a.y, a.w, FIELD);

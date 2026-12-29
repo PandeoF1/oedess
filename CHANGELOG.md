@@ -10,6 +10,8 @@ Your Spotify, in glass.
 
 ### New
 
+- **Files on every monitor.** Those that Windows had on another monitor stay there, and icons can be carried from one to the other.
+- A program can be carried from the launcher to the dock.
 - **Music**: your Spotify account in a window of glass, for Spotify Premium. Home page, search, liked songs, playlists, albums and artists, queue, devices, a full view, likes, playlists to fill and to create, a sleep timer. Type `music` in the launcher.
 - **The light of the window comes from the cover** that plays. Nine styles, or your own: light, accent, glass, layout, size of the covers, order of the home page.
 - **The style Œdess follows the settings**: accent color, glass, light or dark, as the terminal and the folders do, and at once.
@@ -22,6 +24,7 @@ Your Spotify, in glass.
 
 ### Fixed
 
+- The files of the desktop were all brought to the main monitor.
 - A mouse whose battery is not known yet had the icon of its program in the bar, instead of ours.
 - The process of the terminal and of the files could crash when its last window was closed. Nothing showed, but Windows kept a report each time.
 

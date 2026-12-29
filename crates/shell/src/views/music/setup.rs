@@ -130,7 +130,7 @@ fn sound_parts(v: &MusicView) -> (S, &'static [Offer]) {
         }
         Engine::Fetching => (S::MusicFetching, &[]),
         Engine::Starting => (S::MusicStarting, &[]),
-        Engine::Pairing => (S::MusicPairing, &[]),
+        Engine::Pairing => (S::MusicPairing, &[(Some(Glyph::Out), S::MusicOpenApp, true, Tune::OpenSpotify)]),
         Engine::Ready => (S::MusicReady, &[]),
         Engine::TooOld => (S::MusicTooOld, &[GET, PAGE]),
         Engine::Broken => (S::MusicBroken, &[AGAIN, (Some(Glyph::Download), S::MusicGetPlayer, false, Tune::Install)]),

@@ -142,6 +142,8 @@ pub enum Tune {
     GetPlayer,
     Install,
     GetKey,
+    /// The app of Spotify, where the player is chosen once.
+    OpenSpotify,
     SaveKey,
     Restart,
 }

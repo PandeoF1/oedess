@@ -95,6 +95,8 @@ pub fn contains(a: &RECT, b: &RECT) -> bool {
 /// Strips come before the surfaces they belong to: they must be given back while the window still exists.
 pub struct Screen {
     pub at: Place,
+    /// See `displays::identity`.
+    pub id: String,
     pub bar_strip: Option<Strip>,
     pub dock_strip: Option<Strip>,
     pub bar: Option<Surface>,
@@ -147,6 +149,7 @@ impl Screen {
     pub fn new(at: Place) -> Self {
         Self {
             at,
+            id: String::new(),
             bar_strip: None,
             dock_strip: None,
             bar: None,

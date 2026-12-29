@@ -103,6 +103,8 @@ pub struct Drag {
     pub grab: f32,
     /// It was pinned when it was taken.
     pub pinned: bool,
+    /// It comes from the launcher, and is not over the dock yet: only its place shows.
+    pub away: bool,
 }
 
 /// Where the icon that was dragged ends up.
@@ -493,7 +495,8 @@ impl DockView {
             let mut size = l.w.max(0.0);
             let mut cx = l.center() + s.shift.value;
             let mut lift = s.launched.and_then(|a| launch_bounce(a, 5)).unwrap_or(0.0) * icon * 0.38;
-            let dragged = self.drag.as_ref().filter(|d| d.key == s.item.key);
+            let dragged = self.drag.as_ref().filter(|d| d.key == s.item.key && !d.away);
+            let away = self.drag.as_ref().is_some_and(|d| d.key == s.item.key && d.away);
             if let Some(d) = dragged {
                 // It stays in the hand, away from the dock as well as along it.
                 let thick = if self.edge == Edge::Bottom { h } else { w };
@@ -531,7 +534,14 @@ impl DockView {
             if leaving {
                 hovered = Some((String::new(), ui.tr(S::PullOut).to_owned(), cx, base + bar_h));
             }
-            ui.d.opacity = s.presence.value.clamp(0.0, 1.0) * if leaving { 0.45 } else { 1.0 };
+            ui.d.opacity = s.presence.value.clamp(0.0, 1.0)
+                * if leaving {
+                    0.45
+                } else if away {
+                    0.35
+                } else {
+                    1.0
+                };
             let r = if touch.press && dragged.is_none() { rect.inset(size * 0.025) } else { rect };
             draw_item(ui, &s.item, r);
             if app && s.active.value > 0.01 {
@@ -674,4 +684,129 @@ fn tile(ui: &mut Ui, r: Rect, radius: f32, dark: bool) {
 
 fn sheen(ui: &mut Ui, r: Rect, radius: f32) {
     ui.d.stroke(r, radius, 1.0, Color::WHITE.alpha(0.20));
+}
+
+#[cfg(test)]
+mod tests {
+    use oedess_core::config::Config;
+    use oedess_core::style::System;
+    use oedess_core::text::Lang;
+
+    use super::*;
+    use crate::gfx::draw::Target;
+    use crate::paint::{Env, Painter};
+    use crate::ui::{Fades, Input};
+
+    struct Hand {
+        p: Painter,
+        theme: Theme,
+        v: DockView,
+        input: Input,
+        nodes: Vec<Node>,
+    }
+
+    const ROOM: f32 = 1920.0;
+
+    impl Hand {
+        /// `names`: the applications. In capitals: pinned. With a dot: running.
+        fn new(edge: Edge, names: &[&str]) -> Self {
+            let mut c = Config::default();
+            c.dock.position = edge;
+            let item = |key: &str, kind, pinned, running| DockItem {
+                key: key.into(),
+                name: key.into(),
+                icon: None,
+                kind,
+                pinned,
+                running,
+                active: false,
+            };
+            let app = |n: &&str| {
+                let key = n.trim_end_matches('.');
+                item(key, ItemKind::App, key.chars().all(char::is_uppercase), n.ends_with('.'))
+            };
+            let mut items = vec![item("launcher", ItemKind::Launcher, true, false)];
+            items.extend(names.iter().map(app));
+            items.push(item("trash", ItemKind::Trash, true, false));
+            let mut v = DockView::default();
+            v.sync(&items, true);
+            let theme = Theme::resolve(&c, &System::default());
+            let mut me = Self { p: Painter::new("Segoe UI", 1.0).unwrap(), theme, v, input: Input::default(), nodes: Vec::new() };
+            me.frames(2);
+            me
+        }
+
+        fn size(&self) -> (f32, f32) {
+            self.v.size(&self.theme, self.v.slots.len(), ROOM)
+        }
+
+        fn frames(&mut self, n: usize) {
+            let size = self.size();
+            let tex = self.p.gfx.texture(size.0 as u32, size.1 as u32, None, true).unwrap();
+            let rtv = tex.rtv.clone().unwrap();
+            for _ in 0..n {
+                let target = Target { rtv: &rtv, size, origin: (0.0, 0.0), scale: 1.0, clear: true, backdrop: [0.0; 4] };
+                let env = Env {
+                    backdrop: None,
+                    theme: &self.theme,
+                    lang: Lang::En,
+                    input: &self.input,
+                    fades: &mut Fades::default(),
+                    dt: 1.0 / 60.0,
+                    still: false,
+                    lamp: false,
+                    picture: 0.0,
+                };
+                self.nodes = self.p.paint(&target, env, |ui| self.v.draw(ui, size, ROOM, true)).unwrap().nodes;
+            }
+        }
+
+        fn point(&mut self, at: (f32, f32)) {
+            self.input.pointer = Some(at);
+            let size = self.size();
+            let (x, up) = (self.v.along(size, at), self.v.away(size, at));
+            if let Some(d) = &mut self.v.drag {
+                (d.x, d.up) = (x, up);
+            }
+        }
+
+        fn middle(&self, key: &str) -> (f32, f32) {
+            self.nodes.iter().find(|n| n.id == id(("dock", key))).unwrap().rect.center()
+        }
+
+        /// Takes `key` to where `to` is, the way `App::pointer_moved` does, and says how the applications end up.
+        fn carry(&mut self, key: &str, to: &str) -> (Vec<String>, bool) {
+            self.point(self.middle(key));
+            self.frames(30);
+            let (from, end) = (self.middle(key), self.middle(to));
+            let size = self.size();
+            let pinned = self.v.is_pinned(key);
+            self.v.drag =
+                Some(Drag { key: key.into(), x: self.v.along(size, from), up: self.v.away(size, from), grab: 0.0, pinned, away: false });
+            for i in 1..=20 {
+                let k = i as f32 / 20.0;
+                self.point((from.0 + (end.0 - from.0) * k, from.1 + (end.1 - from.1) * k));
+                self.frames(1);
+            }
+            self.frames(30);
+            let l = self.v.landing().unwrap();
+            self.v.drag = None;
+            (l.order, l.pinned)
+        }
+    }
+
+    #[test]
+    fn icons_go_where_they_are_carried() {
+        for edge in [Edge::Bottom, Edge::Left, Edge::Right] {
+            let said = |(order, pinned): (Vec<String>, bool)| (order.join(" "), pinned);
+            let take = |names: &[&str], key, to| said(Hand::new(edge, names).carry(key, to));
+            // None of them is open: what the dock is like when the computer has just started.
+            assert_eq!(take(&["A", "B", "C", "D"], "A", "C"), ("B C A D".into(), true), "{edge:?}");
+            assert_eq!(take(&["A", "B", "C", "D"], "D", "A"), ("D A B C".into(), true), "{edge:?}");
+            assert_eq!(take(&["A.", "B", "C.", "D"], "B", "C"), ("A C B D".into(), true), "{edge:?}");
+            // Open ones have their own side, and come over.
+            assert_eq!(take(&["A", "B", "c.", "d."], "d", "c"), ("A B d c".into(), false), "{edge:?}");
+            assert_eq!(take(&["A", "B", "c.", "d."], "d", "A"), ("d A B c".into(), true), "{edge:?}");
+        }
+    }
 }

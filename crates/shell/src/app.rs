@@ -144,6 +144,14 @@ enum Gesture {
         surface: isize,
         program: String,
     },
+    /// Taking a program from the launcher to the dock. `new`: it was not pinned there.
+    Fetch {
+        surface: isize,
+        screen: usize,
+        target: String,
+        key: String,
+        new: bool,
+    },
     /// Moving something along the bar, by its own icon.
     Arrange {
         surface: isize,
@@ -152,6 +160,8 @@ enum Gesture {
     /// Moving icons or a widget of the desktop.
     Carry {
         surface: isize,
+        /// Where everything was before.
+        was: desktop::Places,
     },
     /// Selecting icons with a rectangle. Those that were selected before stay so.
     Band {
@@ -272,6 +282,9 @@ pub struct App {
     picked_later: Option<String>,
     /// Where the desktop was right-clicked: what is made there stays there.
     menu_place: Option<(f32, f32)>,
+    /// Explorer, asked where its icons are.
+    lying: Option<Receiver<Option<Vec<desktop::Lying>>>>,
+    lying_asked: u8,
     player: Option<Player>,
     /// The progress of the track moves on once a second.
     beat_at: Instant,
@@ -536,6 +549,8 @@ impl App {
             name_next: None,
             picked_later: None,
             menu_place: None,
+            lying: None,
+            lying_asked: 0,
             player: None,
             beat_at: now,
             voice: None,
@@ -1100,10 +1115,11 @@ impl App {
             let covered = s.widgets_covered;
             let held = s.widgets.as_ref().is_some_and(|w| w.hwnd.0 as isize == banding);
             let (had, pulled) = (s.desk.band.is_some(), s.desk.advance(dt, still, held));
-            // The other monitors only have something to draw on as long as it is there.
+            // The other monitors only have something to draw on as long as it is there. See `wake_desks`.
             if had
                 && s.desk.band.is_none()
                 && !s.at.primary
+                && s.desk.empty()
                 && let Some(w) = &mut s.widgets
             {
                 w.wake(&self.p.gfx, false)?;
@@ -1262,6 +1278,7 @@ impl App {
                 None => Screen::new(at),
             };
             s.at = at;
+            s.id = crate::sys::displays::identity(at.monitor);
             s.stop_live();
             self.screens.push(s);
         }
@@ -1441,7 +1458,7 @@ impl App {
             if ours || desk && cfg.widgets.enabled {
                 let at = [r.left, r.top, sw, r.bottom - r.top];
                 let level = if desk { Level::Desktop } else { Level::Bare };
-                if s.widgets.as_ref().is_some_and(|w| w.bare() == desk) {
+                if desk && s.widgets.as_ref().is_some_and(Surface::bare) {
                     s.widgets = None;
                 }
                 if s.widgets.is_none() {
@@ -1771,7 +1788,7 @@ impl App {
 
     fn read_files(&mut self) {
         let files = desktop::files();
-        if files == self.model.files {
+        if files == self.model.files && (self.lying_asked == 0 || self.places.taken) {
             return;
         }
         let gone: Vec<String> = self.model.desk_icons.keys().filter(|k| !files.iter().any(|f| f.path == **k)).cloned().collect();
@@ -1800,16 +1817,34 @@ impl App {
 
     fn arrange_desk(&mut self) {
         let whole = self.cfg.desktop.icons != DeskIcons::Windows;
-        for s in self.screens.iter_mut().filter(|s| s.widgets.is_some()) {
+        // On which monitor each file is, and where. Those of a monitor that is not there come to the main one meanwhile.
+        let main = self.screens.iter().position(|s| s.at.primary).unwrap_or(0);
+        let put = |(k, p): (&String, &desktop::Put)| match desk::home_of(&self.screens, p) {
+            Some(i) if self.screens[i].widgets.is_some() => (k.clone(), (i, p.at)),
+            _ => (k.clone(), (main, None)),
+        };
+        let homes: HashMap<String, (usize, Option<(f32, f32)>)> = self.places.of.iter().map(put).collect();
+        for (n, s) in self.screens.iter_mut().enumerate().filter(|(_, s)| s.widgets.is_some()) {
             let area = s.free_area(&self.theme);
             let items: &[Widget] = if self.cfg.widgets.enabled && s.at.primary { &self.cfg.widgets.items } else { &[] };
-            s.desk.arrange(items, if s.at.primary { &self.model.files } else { &[] }, &self.places, area);
+            let here = |key: &str| {
+                let (i, at) = homes.get(key).copied().unwrap_or((main, None));
+                (i == n).then_some(at)
+            };
+            s.desk.arrange(items, &self.model.files, &here, area);
             // Before it is ever shown: it covers the whole monitor, and would take clicks that are not for us.
             if let Some(w) = &mut s.widgets {
                 let (sw, sh) = w.size();
                 w.clip_all(&if whole { vec![Rect::new(0.0, 0.0, sw, sh)] } else { s.desk.region() });
             }
             s.redraw_widgets();
+        }
+        self.wake_desks();
+        // Where they were before us, once. While Windows starts, Explorer may have nothing to say yet.
+        let due = !self.places.taken && self.lying.is_none() && self.lying_asked < 5;
+        if due && self.screens.len() > 1 && !self.model.files.is_empty() {
+            self.lying_asked += 1;
+            self.lying = Some(desktop::ask_explorer(self.ctl, WM_EXPLORER));
         }
     }
 

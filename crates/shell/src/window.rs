@@ -55,6 +55,8 @@ pub const WM_LAYOUT: u32 = WM_APP + 11;
 /// What is playing has changed.
 pub const WM_PLAYER: u32 = WM_APP + 12;
 pub const WM_WEATHER: u32 = WM_APP + 13;
+/// Explorer has said where its icons are.
+pub const WM_EXPLORER: u32 = WM_APP + 42;
 /// GitHub has answered, or not.
 pub const WM_UPDATE: u32 = WM_APP + 23;
 /// The calendar of the user has been read, or not.
@@ -719,6 +721,16 @@ impl Surface {
         }
         let (w, h) = if on { self.px } else { (1, 1) };
         let swap = swap_chain(gfx, w, h)?;
+        // From now on it is what the main one is, for the glass above it as well.
+        self.exclude_from_capture(false);
+        self.desk = on;
+        unsafe {
+            if on {
+                let _ = SetPropW(self.hwnd, crate::behind::DESKTOP, Some(HANDLE(1 as _)));
+            } else {
+                let _ = RemovePropW(self.hwnd, crate::behind::DESKTOP);
+            }
+        }
         (self.rtv, self.under, self.kept) = (None, None, None);
         (self.swap, self.bare, self.dirty, self.moving) = (swap, !on, on, false);
         self.bind()

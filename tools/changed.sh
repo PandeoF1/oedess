@@ -42,6 +42,8 @@ while read -r f; do
         */views/power.rs) want pictures launcher ;;
         */views/snow.rs | */gfx/snow*.hlsl) want pictures snow ;;
         */views/dock.rs) want pictures windows edges screens ;;
+        */views/desk.rs) want pictures edges screens ;;
+        */app/desk.rs | */sys/desktop.rs) want edges screens ;;
         */views/settings.rs) want pictures settings ;;
         */views/widgets.rs) want pictures edges ;;
         */views/*.rs) want pictures panels ;;

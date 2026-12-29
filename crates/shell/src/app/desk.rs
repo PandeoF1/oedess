@@ -1,6 +1,7 @@
 //! The desktop under our care: choosing, naming, moving and throwing away what lies on it.
 
 use super::*;
+use crate::sys::desktop::Put;
 use crate::views::desk::Band;
 
 impl App {
@@ -66,16 +67,22 @@ impl App {
     pub(super) fn drag_desk(&mut self, h: isize, at: (f32, f32)) {
         let Some(i) = self.desk_of(h) else { return };
         match &self.gesture {
-            Gesture::Carry { .. } => {
-                self.screens[i].desk.carry_to(at);
+            Gesture::Carry { was, .. } => {
                 let mut p = POINT::default();
                 let _ = unsafe { GetCursorPos(&mut p) };
-                let under = unsafe { WindowFromPoint(p) }.0 as isize;
-                let files = self.screens[i].desk.carried_files();
-                if !files.is_empty() && !self.is_desk(under) {
+                let under = self.desk_of(unsafe { WindowFromPoint(p) }.0 as isize);
+                // The mouse still speaks to the desktop it was pressed on, wherever they are by now.
+                let Some(on) = self.screens.iter().position(|s| s.desk.carry.is_some()) else { return };
+                let files = self.screens[on].desk.carried_files();
+                if !files.is_empty() && under.is_none() {
                     // Over another program, or the dock: from here on it is a matter between programs.
+                    let was = was.clone();
                     self.gesture = Gesture::None;
-                    self.screens[i].desk.carry = None;
+                    self.screens.iter_mut().for_each(|s| s.desk.carry = None);
+                    if on != i {
+                        self.places = was;
+                        self.arrange_desk();
+                    }
                     if let Some(w) = &mut self.screens[i].widgets {
                         w.input = Input::default();
                     }
@@ -85,7 +92,14 @@ impl App {
                     if let Err(e) = files::carry_out(&files) {
                         crate::log(&format!("carrying files out: {e}"));
                     }
+                    return;
                 }
+                let to = under.filter(|_| !files.is_empty()).unwrap_or(on);
+                let at = if to == i { at } else { self.on_desk(to, p) };
+                if to != on {
+                    self.carry_over(on, to, at);
+                }
+                self.screens[to].desk.carry_to(at);
             }
             Gesture::Band { kept, .. } => {
                 let kept = kept.clone();
@@ -101,6 +115,79 @@ impl App {
         self.redraw_desk();
     }
 
+    /// A point of the desktop of Windows, on that of monitor `i`.
+    fn on_desk(&self, i: usize, p: POINT) -> (f32, f32) {
+        let s = &self.screens[i].at;
+        ((p.x - s.rect.left) as f32 / s.scale, (p.y - s.rect.top) as f32 / s.scale)
+    }
+
+    /// The files in the hand of the user cross from one monitor to another.
+    fn carry_over(&mut self, from: usize, to: usize, at: (f32, f32)) {
+        // Those that stay must not close ranks.
+        let stay = self.screens[from].desk.lying();
+        self.put(from, stay, &[]);
+        let held = self.screens[from].desk.give();
+        let screen = self.name_of(to);
+        for (key, (dx, dy)) in &held {
+            self.places.of.insert(key.clone(), Put { at: Some((at.0 + dx, at.1 + dy)), screen: screen.clone() });
+        }
+        self.screens[to].desk.take(held, &self.model.files, at);
+        self.wake_desks();
+    }
+
+    /// What `Put::screen` calls monitor `i`.
+    fn name_of(&self, i: usize) -> String {
+        if self.screens[i].at.primary { String::new() } else { self.screens[i].id.clone() }
+    }
+
+    /// Notes where things are on monitor `i`. What is only there while its own monitor is away keeps its place on that one, unless
+    /// it is among those that were `moved`.
+    fn put(&mut self, i: usize, all: Vec<(String, (f32, f32))>, moved: &[String]) {
+        let screen = self.name_of(i);
+        for (key, at) in all {
+            let away = self.places.of.get(&key).is_some_and(|p| home_of(&self.screens, p).is_none());
+            if !away || moved.contains(&key) {
+                self.places.of.insert(key, Put { at: Some(at), screen: screen.clone() });
+            }
+        }
+    }
+
+    /// The other monitors only have something to draw on as long as something is there.
+    pub(super) fn wake_desks(&mut self) {
+        for s in &mut self.screens {
+            let on = s.at.primary || !s.desk.empty() || s.desk.band.is_some();
+            if let Some(w) = &mut s.widgets
+                && let Err(e) = w.wake(&self.p.gfx, on)
+            {
+                crate::log(&format!("the desktop of another monitor: {e}"));
+            }
+        }
+    }
+
+    /// Explorer has said where its icons are. Those it had on another monitor go there; on the main one we have our own way.
+    pub(super) fn explorer_said(&mut self) {
+        let Some(said) = self.lying.take().and_then(|r| r.try_recv().ok()).flatten() else {
+            self.files_at = Some(Instant::now() + Duration::from_secs(10));
+            return;
+        };
+        for (path, p) in said {
+            let Some(f) = self.model.files.iter().find(|f| f.path.eq_ignore_ascii_case(&path)) else { continue };
+            // The middle of the icon.
+            let on = |s: &Screen| {
+                let (r, half) = (s.at.rect, s.px(24.0));
+                (r.left..r.right).contains(&(p.x + half)) && (r.top..r.bottom).contains(&(p.y + half))
+            };
+            if let Some(i) = self.screens.iter().position(on).filter(|i| !self.screens[*i].at.primary) {
+                let (x, y) = self.on_desk(i, p);
+                let put = Put { at: Some(((x - 23.0).max(0.0), (y - 8.0).max(0.0))), screen: self.name_of(i) };
+                self.places.of.insert(f.path.clone(), put);
+            }
+        }
+        self.places.taken = true;
+        desktop::save_places(&self.places);
+        self.arrange_desk();
+    }
+
     /// The pointer has gone far enough from where it was pressed: it means to move something, or to select.
     pub(super) fn start_drag(&mut self, h: isize, from: (f32, f32), at: (f32, f32)) {
         let Some(i) = self.desk_of(h) else { return };
@@ -108,7 +195,7 @@ impl App {
         let d = &mut self.screens[i].desk;
         if d.hit(from).is_some() {
             d.grab(from, at, &self.model.picked);
-            self.gesture = Gesture::Carry { surface: h };
+            self.gesture = Gesture::Carry { surface: h, was: self.places.clone() };
         } else if self.owns_desk() {
             // With no icons there is nothing to select: it is there for the pleasure of it.
             self.screens[i].desk.band = Some(Band::new(from, at));
@@ -122,13 +209,16 @@ impl App {
     }
 
     pub(super) fn drop_carried(&mut self) {
-        for s in &mut self.screens {
-            if let Some(folder) = s.desk.under(&self.model.files) {
+        for i in 0..self.screens.len() {
+            let d = &mut self.screens[i].desk;
+            if let Some(folder) = d.under(&self.model.files) {
                 let to = PathBuf::from(&folder.path);
-                files::work(Work::Move, s.desk.carried_files(), Some(to));
-                s.desk.carry = None;
+                files::work(Work::Move, d.carried_files(), Some(to));
+                d.carry = None;
             } else {
-                self.places.extend(s.desk.drop());
+                let moved = d.carry.as_ref().map_or(Vec::new(), |c| c.keys.clone());
+                let all = d.drop();
+                self.put(i, all, &moved);
             }
         }
         self.keep_places();
@@ -139,6 +229,7 @@ impl App {
         // What was deleted long ago has no place any more.
         let files = &self.model.files;
         self.places
+            .of
             .retain(|k, _| !k.contains('\\') || files.is_empty() || files.iter().any(|f| f.path == *k) || std::path::Path::new(k).exists());
         desktop::save_places(&self.places);
     }
@@ -149,13 +240,12 @@ impl App {
         let Some(folder) = desktop::folders().into_iter().next() else { return };
         let k = self.screens[i].at.scale;
         let (x, y) = (x as f32 / k - 48.0, y as f32 / k - 40.0);
+        let screen = self.name_of(i);
         let mut there = 0;
         let mut place = |me: &mut Self, path: String| {
-            if me.screens[i].at.primary {
-                let step = 104.0 * there as f32;
-                me.places.insert(path, (x, y + step));
-                there += 1;
-            }
+            let step = 104.0 * there as f32;
+            me.places.of.insert(path, Put { at: Some((x, y + step)), screen: screen.clone() });
+            there += 1;
         };
         let (mut moved, mut copied) = (Vec::new(), Vec::new());
         for f in files {
@@ -278,7 +368,8 @@ impl App {
                     Ok(()) => {
                         let path = path.to_string_lossy().into_owned();
                         if let Some(at) = self.menu_place.take() {
-                            self.places.insert(path.clone(), (at.0 - 48.0, at.1 - 40.0));
+                            let screen = self.name_of(self.at.min(self.screens.len() - 1));
+                            self.places.of.insert(path.clone(), Put { at: Some((at.0 - 48.0, at.1 - 40.0)), screen });
                             desktop::save_places(&self.places);
                         }
                         self.name_next = Some(path);
@@ -301,7 +392,7 @@ impl App {
         // Without the extension: changing it is rarely meant.
         let stem = if f.folder { f.name.len() } else { f.name.rfind('.').filter(|i| *i > 0).unwrap_or(f.name.len()) };
         self.model.naming = Some((f.path.clone(), Field::new(f.name.clone(), stem)));
-        if let Some(i) = self.screens.iter().position(|s| s.at.primary) {
+        if let Some(i) = self.screens.iter().position(|s| s.desk.holds(path)) {
             self.focus_desk(i);
         }
         self.redraw_desk();
@@ -322,8 +413,8 @@ impl App {
         let ext = old.extension().filter(|_| bare).map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
         let new = old.with_file_name(format!("{name}{ext}"));
         let to = new.to_string_lossy().into_owned();
-        if let Some(at) = self.places.get(&path).copied() {
-            self.places.insert(to.clone(), at);
+        if let Some(at) = self.places.of.get(&path).cloned() {
+            self.places.of.insert(to.clone(), at);
             desktop::save_places(&self.places);
         }
         self.picked_later = Some(to);
@@ -382,6 +473,11 @@ impl App {
             _ => {}
         }
     }
+}
+
+/// The monitor something was put on, if it is there.
+pub(super) fn home_of(screens: &[Screen], p: &Put) -> Option<usize> {
+    screens.iter().position(|s| if p.screen.is_empty() { s.at.primary } else { s.id == p.screen })
 }
 
 /// Ctrl or Shift is held: what is clicked joins the selection, or leaves it.

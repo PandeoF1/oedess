@@ -573,8 +573,9 @@ strings! {
     MusicBadKey: "Soloist did not take this key.", "Soloist n’a pas accepté cette clé.";
     MusicFetching: "Getting Soloist from Spotify…", "Téléchargement de Soloist chez Spotify…";
     MusicStarting: "The player is starting…", "Le lecteur démarre…";
-    MusicPairing: "Last step: in the Spotify app, on the same network, choose the device “Oedess”.",
-        "Dernière étape : dans l’appli Spotify, sur le même réseau, choisissez l’appareil « Oedess ».";
+    MusicPairing: "Only once: in the Spotify app, click the devices at the bottom right, then “Oedess”. A phone on the same Wi-Fi does as well.",
+        "Une seule fois : dans l’appli Spotify, cliquez sur les appareils en bas à droite, puis sur « Oedess ». Un téléphone sur le même Wi-Fi convient aussi.";
+    MusicOpenApp: "Open Spotify", "Ouvrir Spotify";
     MusicReady: "Ready. The sound comes out of this PC.", "Prêt. Le son sort de ce PC.";
     MusicTooOld: "Spotify wants a newer Soloist: install it again.", "Spotify demande un Soloist plus récent : réinstallez-le.";
     MusicBroken: "The player stops as soon as it starts.", "Le lecteur s’arrête dès qu’il démarre.";

@@ -10,6 +10,8 @@ Votre Spotify, en verre.
 
 ### Nouveau
 
+- **Les fichiers sur chaque écran.** Ceux que Windows avait sur un autre écran y restent, et les icônes se déplacent d'un écran à l'autre.
+- Une appli se glisse du lanceur vers le dock.
 - **Musique** : votre compte Spotify dans une fenêtre de verre, pour Spotify Premium. Accueil, recherche, titres likés, playlists, albums et artistes, file d'attente, appareils, vue plein cadre, j'aime, playlists à remplir et à créer, minuterie. Tapez `musique` dans le lanceur.
 - **La lumière de la fenêtre vient de la pochette** en cours. Neuf styles, ou le vôtre : lumière, accent, verre, disposition, taille des pochettes, ordre de l'accueil.
 - **Le style Œdess suit les réglages** : couleur d'accent, verre, clair ou sombre, comme le terminal et les dossiers, et tout de suite.
@@ -22,6 +24,7 @@ Votre Spotify, en verre.
 
 ### Corrigé
 
+- Les fichiers du bureau étaient tous ramenés sur l'écran principal.
 - Une souris dont la batterie n'est pas encore connue avait dans la barre l'icône de son programme, au lieu de la nôtre.
 - Le processus du terminal et des fichiers pouvait planter à la fermeture de sa dernière fenêtre. Rien ne se voyait, mais Windows gardait un rapport à chaque fois.
 

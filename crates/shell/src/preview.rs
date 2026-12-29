@@ -299,7 +299,7 @@ fn draw(a: &Args) -> Result<()> {
             Edge::Right => Rect::new(0.0, top, a.size.0 - side, a.size.1 - top),
         };
         let mut desk = DeskView::default();
-        desk.arrange(Widget::ALL, &model.files, &Default::default(), area);
+        desk.arrange(Widget::ALL, &model.files, &|_| Some(None), area);
         shot.surface(Rect::new(0.0, 0.0, a.size.0, a.size.1), Input::default(), |ui| desk.draw(ui, &model, Layer::Lying))?;
         if a.scene == "band" {
             let (from, to) = ((a.size.0 * 0.22, a.size.1 * 0.24), (a.size.0 * 0.56, a.size.1 * 0.72));
