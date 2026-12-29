@@ -24,6 +24,8 @@ Votre Spotify, en verre.
 
 ### Mieux
 
+- Une fenêtre que l'on glisse avance à chaque image, et la lumière dans sa vitre ne tremble plus.
+- Musique : continuer ou non une fois la fenêtre fermée est la première ligne de la page Apparence. Le lecteur caché pèse un peu moins.
 - La vitre de la musique, du terminal et des dossiers ne clignote plus quand une fenêtre arrive ou part derrière elle, ni quand on la glisse au-dessus des autres.
 - Nos applis portent leur nom, sans Œdess devant : Fichiers, Musique et Réglages.
 

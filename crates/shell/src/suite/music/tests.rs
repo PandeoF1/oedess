@@ -6,8 +6,12 @@ use std::sync::{Arc, Mutex};
 
 use windows::Win32::System::StationsAndDesktops::*;
 
+use oedess_core::config::{Knob, LOOKS, Row};
+use oedess_core::geom::Rect;
+
 use super::*;
 use crate::sys::spotify::FAKE;
+use crate::views::settings::{ACCENTS, CLEAR, FROSTED, SMOKED};
 use crate::window::SEEN;
 
 type Asked = Arc<Mutex<Vec<String>>>;
@@ -223,6 +227,118 @@ impl Hand {
     fn click(&mut self, label: &str) {
         let at = self.spot(label);
         self.click_at(at, false);
+    }
+
+    /// Goes down the page until it is there.
+    #[track_caller]
+    fn reach(&mut self, what: &str, want: &Tune) -> Rect {
+        let at = |s: &Suite| {
+            let n = s.wins[0].s.nodes.iter().find(|n| n.action.as_ref() == Some(&crate::views::music::act(want.clone())));
+            n.map(|n| n.rect).filter(|r| r.y > 60.0 && r.bottom() < 560.0)
+        };
+        for turn in 0..80 {
+            if let Some(r) = at(&self.s) {
+                return r;
+            }
+            self.put((700.0, 400.0));
+            // To the top first: it may be behind us.
+            self.s.event(Event::Wheel(self.h, if turn == 0 { 200.0 } else { -1.0 }));
+            self.rest();
+        }
+        panic!("{what} is nowhere on the page");
+    }
+
+    /// Everything that can be set is set, one after the other: it is in the file, one sees it, and all is still in its place.
+    fn every_look(&mut self) {
+        let text = |k: &'static str, v: &str| Tune::Put(k, Put::Text(v.into()));
+        let mut all: Vec<(String, Tune)> = LOOKS.iter().enumerate().map(|(i, _)| (format!("look-{i}"), Tune::Theme(i))).collect();
+        let kinds = [Some(&CLEAR), Some(&FROSTED), Some(&SMOKED), None];
+        all.extend(kinds.into_iter().enumerate().map(|(i, k)| (format!("glass-{i}"), Tune::Kind(k))));
+        for (k, values) in [
+            ("ambience", &["accent", "none", "cover"][..]),
+            ("accent", &["auto", "cover"]),
+            ("glass.tint_color", &["auto"]),
+            ("side", &["slim", "off", "wide"]),
+            ("player", &["top", "bottom"]),
+        ] {
+            all.extend(values.iter().map(|v| (format!("{k}-{v}"), text(k, v))));
+        }
+        for path in ["accent", "glass.tint_color"] {
+            all.extend(ACCENTS.iter().map(|a| (String::new(), text(path, a.0))));
+        }
+        all.push(("compact".into(), Tune::Put("compact", Put::Flag(true))));
+        all.push((String::new(), Tune::Put("compact", Put::Flag(false))));
+        for r in Row::ALL.iter().chain(Row::ALL) {
+            all.push((String::new(), Tune::Row(*r)));
+        }
+        for (name, t) in all {
+            self.click("Appearance");
+            let before = self.s.cfg.music.clone();
+            let at = self.reach(&format!("{t:?}"), &t).center();
+            self.click_at(at, false);
+            let now = self.s.cfg.music.clone();
+            match &t {
+                Tune::Theme(i) => assert!(now.wears(&LOOKS[*i]), "{t:?}"),
+                Tune::Kind(k) => assert_eq!(now.glass.number(Knob::Tint).is_some(), k.is_some(), "{t:?}"),
+                Tune::Row(r) => assert_ne!(before.rows.contains(r), now.rows.contains(r), "{t:?}"),
+                Tune::Put(k, v) => {
+                    let (k, file) = (k.rsplit('.').next().unwrap(), std::fs::read_to_string(config_dir().join("config.toml")).unwrap());
+                    let v = match v {
+                        Put::Text(v) => format!("\"{v}\""),
+                        Put::Flag(v) => v.to_string(),
+                        Put::Number(v) => v.to_string(),
+                    };
+                    let there = file.lines().any(|l| l.starts_with(k) && l.contains(&v));
+                    assert!(there, "{t:?} not in {file}");
+                }
+                _ => {}
+            }
+            let (w, h) = self.s.wins[0].s.size();
+            // What is further down the page has no height left.
+            let can = |n: &&Node| (n.action.is_some() || n.range.is_some()) && n.rect.w > 0.5 && n.rect.h > 0.5;
+            for n in self.s.wins[0].s.nodes.iter().filter(can) {
+                let r = n.rect;
+                assert!(r.x >= -1.0 && r.right() <= w + 1.0 && r.y >= -1.0 && r.bottom() <= h + 1.0, "{t:?}: {n:?} is outside");
+            }
+            if !name.is_empty() {
+                self.keep(&format!("{name}-page"));
+                self.s.player(0).unwrap().m.place = Place::Home;
+                self.s.wins[0].s.dirty = true;
+                self.keep(&name);
+            }
+        }
+        // The sliders, from one end to the other.
+        for (name, k) in [
+            ("Strength", "strength"),
+            ("Size of the covers", "covers"),
+            ("Refraction", "refraction"),
+            ("Tint", "tint"),
+            ("Dispersion", "dispersion"),
+        ] {
+            for end in [0.0, 1.0] {
+                self.click("Appearance");
+                self.put((700.0, 400.0));
+                self.s.event(Event::Wheel(self.h, 200.0));
+                self.rest();
+                let r = loop {
+                    let n = self.s.wins[0].s.nodes.iter().find(|n| n.label == name && n.range.is_some()).map(|n| n.rect);
+                    if let Some(r) = n.filter(|r| r.y > 60.0 && r.bottom() < 560.0) {
+                        break r;
+                    }
+                    self.s.event(Event::Wheel(self.h, -1.0));
+                    self.rest();
+                };
+                self.click_at((r.x + 1.0 + (r.w - 2.0) * end, r.center().1), false);
+                assert!(std::fs::read_to_string(config_dir().join("config.toml")).unwrap().contains(&format!("{k} = ")), "{name}");
+                self.s.player(0).unwrap().m.place = Place::Home;
+                self.s.wins[0].s.dirty = true;
+                self.keep(&format!("{k}-{end}"));
+            }
+        }
+        self.click("Appearance");
+        let at = self.reach("oedess", &Tune::Theme(0)).center();
+        self.click_at(at, false);
+        self.s.player(0).unwrap().m.place = Place::Home;
     }
 
     fn write(&mut self, t: &str) {
@@ -446,6 +562,8 @@ fn one_can_listen_to_music() {
     hand.click("Strength");
     assert!(std::fs::read_to_string(&file).unwrap().contains("strength = 0.5"));
 
+    hand.every_look();
+
     // The full view, then closed: the music goes on, and gives back what it no longer needs.
     hand.s.still = false;
     says.send(state("spotify:track:t0", "Song 0", 0)).unwrap();
@@ -461,6 +579,10 @@ fn one_can_listen_to_music() {
     hand.click("Full view");
     hand.until("the large cover", |p| p.covers.all[2].values().any(|s| s.id.is_some()));
     hand.keep("stage");
+    // Unless one has asked for it to stop.
+    hand.s.cfg.music.background = false;
+    assert!(!hand.s.music_hides(0) && !hand.s.wins[0].hidden);
+    hand.s.cfg.music.background = true;
     hand.s.event(Event::Close(h));
     hand.beat();
     assert!(hand.s.wins.len() == 1 && hand.s.wins[0].hidden && !unsafe { IsWindowVisible(hand.s.wins[0].s.hwnd) }.as_bool());

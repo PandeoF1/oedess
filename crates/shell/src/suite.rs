@@ -778,6 +778,10 @@ impl Suite {
             crate::log(&format!("windows: {e}"));
         }
         w.quick = true;
+        if modal() {
+            // The right moment is now, see `app_proc`.
+            w.not_before = None;
+        }
         self.glaze(i);
         self.music_plays(i);
         if hidden {

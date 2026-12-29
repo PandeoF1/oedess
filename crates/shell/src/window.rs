@@ -347,6 +347,12 @@ unsafe extern "system" fn app_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
             }
             WM_SIZE | WM_MOVE => {
                 push(Event::Placed(id, IsIconic(h).as_bool()));
+                // While one carries it: the compositor takes the place of a window at the start of a frame, and what is in it at the
+                // end. Drawn right after that start, both come together. Drawn at any other time, its glass would be a frame late
+                // now and then, and all light in it would tremble.
+                if m == WM_MOVE && MODAL.get() {
+                    let _ = DwmFlush();
+                }
                 LRESULT(0)
             }
             WM_DPICHANGED => {

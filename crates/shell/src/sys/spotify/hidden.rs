@@ -26,8 +26,14 @@ use crate::sys::local_dir;
 const PAGE: PCWSTR = w!("https://player.oedess.example/player.html");
 const HOST: PCWSTR = w!("player.oedess.example");
 /// We tell Windows what plays ourselves, and nobody will ever click on this page.
-const HOW: &str = "--autoplay-policy=no-user-gesture-required --disable-features=HardwareMediaKeyHandling,MediaSessionService \
-                   --disable-background-timer-throttling --disable-renderer-backgrounding --in-process-gpu --disable-gpu";
+///
+/// A browser keeps sites apart in processes of their own. There is only one here, Spotify's: together they weigh less. What unlocks
+/// protected music stays apart whatever one asks, and weighs as much as the rest; `--disable-component-update` would do away with it,
+/// and with the music.
+const HOW: &str = "--autoplay-policy=no-user-gesture-required --disable-background-timer-throttling --disable-renderer-backgrounding \
+                   --in-process-gpu --disable-gpu --renderer-process-limit=1 --disable-site-isolation-trials \
+                   --js-flags=--optimize-for-size --enable-features=NetworkServiceInProcess2 \
+                   --disable-features=HardwareMediaKeyHandling,MediaSessionService,AudioServiceOutOfProcess,IsolateOrigins,site-per-process";
 
 fn dir() -> PathBuf {
     local_dir().join("player")
@@ -296,5 +302,32 @@ mod tests {
             }
         }
         assert!(asked > 0);
+    }
+
+    /// Holds it still for a moment, for whoever wants to weigh it. `OEDESS_HOW`: other ways to start it. `OEDESS_TONE`: with
+    /// something to play, all but silent, and what it takes to play what is protected.
+    #[test]
+    #[ignore]
+    fn it_can_be_weighed() {
+        let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        let (tell, rx) = Tell::new(HWND::default(), 0);
+        let how = std::env::var("OEDESS_HOW").unwrap_or(HOW.into());
+        let tone = std::env::var_os("OEDESS_TONE").is_some();
+        let _me = Hidden::open(if tone { include_str!("tone.html") } else { include_str!("player.html") }, &how, 30, tell);
+        let (end, mut wanted) = (Instant::now() + Duration::from_secs(22), false);
+        let mut last = std::collections::BTreeMap::new();
+        while Instant::now() < end {
+            let mut m = MSG::default();
+            while unsafe { PeekMessageW(&mut m, None, 0, 0, PM_REMOVE) }.as_bool() {
+                unsafe { DispatchMessageW(&m) };
+            }
+            match rx.try_recv() {
+                Ok(Told::KeyWanted) => wanted = true,
+                Ok(Told::Said(says::Said::Refused(t))) => drop(last.insert(t.split(' ').next().unwrap_or_default().to_owned(), t)),
+                _ => std::thread::sleep(Duration::from_millis(5)),
+            }
+        }
+        println!("{last:?}");
+        assert!(wanted || tone, "the player of Spotify never came");
     }
 }

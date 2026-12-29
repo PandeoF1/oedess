@@ -24,6 +24,8 @@ Your Spotify, in glass.
 
 ### Better
 
+- A window of ours that is dragged moves at every frame, and the light in its glass no longer trembles.
+- Music: whether it goes on once the window is closed is the first line of Appearance. The hidden player weighs a little less.
 - The glass of the music, the terminal and the folders no longer flashes when a window comes or goes behind it, nor when it is carried over others.
 - Our programs go by their own name: Files, Music and Settings, without Œdess in front.
 

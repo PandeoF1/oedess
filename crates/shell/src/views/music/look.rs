@@ -53,6 +53,16 @@ pub fn draw(v: &MusicView, ui: &mut Ui, page: Rect) -> f32 {
     let page = Rect::new(page.x + (page.w - page.w.min(760.0)) * 0.5, page.y, page.w.min(760.0), page.h);
     let mut y = v.title(ui, page, S::Appearance);
 
+    // Not a matter of looks, but nobody would find it further down.
+    let r = Rect::new(page.x, y, page.w, LINE);
+    ui.d.fill(r, 14.0, t.text.alpha(0.06));
+    ui.d.stroke(r, 14.0, 1.0, t.text.alpha(0.07));
+    let r = line(ui, page, y, S::MusicBackground, 320.0);
+    let flag = |on| act(Tune::Put("background", Put::Flag(on)));
+    let options = [(ui.tr(S::MusicGoesOn), c.background, flag(true)), (ui.tr(S::MusicStops), !c.background, flag(false))];
+    ui.segmented("music-closed", r.inset_xy(0.0, 8.0), &options, &mut v.m.thumbs.borrow_mut());
+    y += LINE + 20.0;
+
     // The themes: each a little window, in its colours.
     let name = ui.tr(S::MusicStyles);
     ui.d.text(name, CAPTION_BOLD, Rect::new(page.x + 4.0, y, page.w, 18.0), Align::Left, t.text_dim);
@@ -150,7 +160,7 @@ pub fn draw(v: &MusicView, ui: &mut Ui, page: Rect) -> f32 {
     v.pill(ui, (page.x, y), Some(Glyph::Gear), S::MusicSettings, false, Tune::Settings);
     y += 56.0;
 
-    y = group(ui, page, y, S::MusicLayout, 5);
+    y = group(ui, page, y, S::MusicLayout, 4);
     let r = line(ui, page, y, S::MusicLibrary, 300.0);
     let options = [
         (ui.tr(S::MusicWide), c.side == Side::Wide, put("side", "wide")),
@@ -165,20 +175,10 @@ pub fn draw(v: &MusicView, ui: &mut Ui, page: Rect) -> f32 {
     ];
     ui.segmented("music-deck", r.inset_xy(0.0, 8.0), &options, &mut v.m.thumbs.borrow_mut());
     slide(ui, page, y + 2.0 * LINE, S::MusicCovers, (c.covers, 110.0, 230.0), None, |v| act(Tune::Put("covers", Put::Number(v.round()))));
-    for (i, (name, key, on)) in
-        [(S::MusicCompact, "compact", c.compact), (S::MusicBackground, "background", c.background)].into_iter().enumerate()
-    {
-        let r = line(ui, page, y + (3 + i) as f32 * LINE, name, 42.0);
-        let label = ui.tr(name);
-        ui.toggle(
-            id(("look", name as usize)),
-            Rect::new(r.right() - 42.0, r.y + 11.0, 42.0, 24.0),
-            label,
-            on,
-            act(Tune::Put(key, Put::Flag(!on))),
-        );
-    }
-    y += 5.0 * LINE + 20.0;
+    let r = line(ui, page, y + 3.0 * LINE, S::MusicCompact, 42.0);
+    let (nid, label) = (id(("look", S::MusicCompact as usize)), ui.tr(S::MusicCompact));
+    ui.toggle(nid, Rect::new(r.right() - 42.0, r.y + 11.0, 42.0, 24.0), label, c.compact, act(Tune::Put("compact", Put::Flag(!c.compact))));
+    y += 4.0 * LINE + 20.0;
 
     y = group(ui, page, y, S::MusicRows, 1) + 6.0;
     let w = (page.w - 32.0) / Row::ALL.len() as f32;

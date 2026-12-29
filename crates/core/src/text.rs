@@ -537,7 +537,9 @@ strings! {
     MusicAbove: "Top", "En haut";
     MusicCovers: "Size of the covers", "Taille des pochettes";
     MusicCompact: "More songs in sight", "Plus de titres à l’écran";
-    MusicBackground: "Go on when the window is closed", "Continuer fenêtre fermée";
+    MusicBackground: "When I close the window", "Quand je ferme la fenêtre";
+    MusicGoesOn: "The music goes on", "La musique continue";
+    MusicStops: "It stops", "Elle s’arrête";
     MusicRows: "On the home page", "Sur l’accueil";
     MusicRowsHint: "In the order you turn them on.", "Dans l’ordre où vous les activez.";
     MusicAccount: "Account and sound", "Compte et son";
