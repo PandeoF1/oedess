@@ -152,11 +152,12 @@ function Click($x, $y, [switch]$Right) {
     [Win]::mouse_event($u, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 600
 }
 # By hand, from one place to another: what is carried has to notice.
-function Carry($x, $y, $tox, $toy) {
+function Carry($x, $y, $tox, $toy, $seen) {
     [void][Win]::SetCursorPos($x, $y); Start-Sleep -Milliseconds 500
     [Win]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 60
     foreach ($i in 1..20) { [void][Win]::SetCursorPos($x + ($tox - $x) * $i / 20, $y + ($toy - $y) * $i / 20); Start-Sleep -Milliseconds 30 }
     Start-Sleep -Milliseconds 700
+    if ($seen) { Shot $seen }
     [Win]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 900
 }
 function Find($window, $name) {
@@ -451,8 +452,9 @@ if (Want 'launcher') {
     $e = Find '^(Launcher|Lanceur)$' '^Windows PowerShell$'
     $explorer = Find '^Dock$' '^(File Explorer|Windows Explorer|Explorateur.*)(,|$)'
     $had = @(Find '^Dock$' '^Windows PowerShell').Count
-    if ($e -and $explorer) { $x, $y = Middle $e; $tox, $toy = Middle $explorer; Carry $x $y $tox $toy }
+    if ($e -and $explorer) { $x, $y = Middle $e; $tox, $toy = Middle $explorer; Carry $x $y $tox $toy '16-on-its-way' }
     Shot '16-into-the-dock'
+    Write-Host "        from $x, $y ($($e.Current.Name)) to $tox, $toy ($($explorer.Current.Name)); $((Get-Content $config -Raw) -match '(?s)pinned = \[[^\]]*\]' | ForEach-Object { if ($_) { $Matches[0] } })"
     Check "a program goes from the launcher to the dock ($had before)" ($e -and $explorer -and $had -eq 0 -and (Find '^Dock$' '^Windows PowerShell') -and (Get-Content $config -Raw) -match '(?s)pinned = \[[^\]]*PowerShell')
     $old = @(Get-Process powershell, pwsh, WindowsTerminal -ErrorAction SilentlyContinue).Id
     Send '{ENTER}'
@@ -730,6 +732,9 @@ if (Want 'snow') {
     [Win]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
     Start-Sleep -Milliseconds 250; Shot '27-snowball-thrown'
     Check 'and leaves it' (Until 5 { [Win]::At(708, 584) -ne $net })
+    # As it was, it would be back before one could look: it takes less than two seconds to settle.
+    Edit-Config '(?m)^amount = 2\.0' 'amount = 0.1'
+    Start-Sleep 4
     Click 300 1077 -Right
     Shot '27-snow-menu'
     $e = Find '^Menu$' '^(Clear It Away|D.neiger)$'
