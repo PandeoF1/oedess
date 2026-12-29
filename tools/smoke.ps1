@@ -449,13 +449,14 @@ if (Want 'launcher') {
     Shot '16-search'
     Check 'typing narrows them down' ($null -ne (Find '^(Launcher|Lanceur)$' ': powersh$') -and $null -eq (Find '^(Launcher|Lanceur)$' '^(Calculator|Paint)$'))
     # Into the dock, by hand.
-    $e = Find '^(Launcher|Lanceur)$' '^Windows PowerShell$'
+    $e = Find '^(Launcher|Lanceur)$' '^(Windows )?PowerShell'
+    if (-not $e) { Surfaces '^(Launcher|Lanceur)$' | ForEach-Object { $_.FindAll('Descendants', [System.Windows.Automation.Condition]::TrueCondition) } | ForEach-Object { Write-Host "        $($_.Current.Name)" } }
     $explorer = Find '^Dock$' '^(File Explorer|Windows Explorer|Explorateur.*)(,|$)'
-    $had = @(Find '^Dock$' '^Windows PowerShell').Count
+    $had = @(Find '^Dock$' '^(Windows )?PowerShell').Count
     if ($e -and $explorer) { $x, $y = Middle $e; $tox, $toy = Middle $explorer; Carry $x $y $tox $toy '16-on-its-way' }
     Shot '16-into-the-dock'
     Write-Host "        from $x, $y ($($e.Current.Name)) to $tox, $toy ($($explorer.Current.Name)); $((Get-Content $config -Raw) -match '(?s)pinned = \[[^\]]*\]' | ForEach-Object { if ($_) { $Matches[0] } })"
-    Check "a program goes from the launcher to the dock ($had before)" ($e -and $explorer -and $had -eq 0 -and (Find '^Dock$' '^Windows PowerShell') -and (Get-Content $config -Raw) -match '(?s)pinned = \[[^\]]*PowerShell')
+    Check "a program goes from the launcher to the dock ($had before)" ($e -and $explorer -and $had -eq 0 -and (Find '^Dock$' '^(Windows )?PowerShell') -and (Get-Content $config -Raw) -match '(?s)pinned = \[[^\]]*PowerShell')
     $old = @(Get-Process powershell, pwsh, WindowsTerminal -ErrorAction SilentlyContinue).Id
     Send '{ENTER}'
     for ($i = 0; $i -lt 10; $i++) {
