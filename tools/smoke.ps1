@@ -171,6 +171,8 @@ function Find($window, $name) {
         }
     }
 }
+# What the dock keeps. Programs may go by a name that says nothing.
+function Pins { if ((Get-Content $config -Raw) -match '(?s)pinned = \[([^\]]*)\]') { [regex]::Matches($Matches[1], "'[^']*'|""[^""]*""") | ForEach-Object Value } }
 function Surfaces($name) {
     $root = [System.Windows.Automation.AutomationElement]::RootElement
     $byPid = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::ProcessIdProperty), $script:p.Id
@@ -453,10 +455,11 @@ if (Want 'launcher') {
     if (-not $e) { Surfaces '^(Launcher|Lanceur)$' | ForEach-Object { $_.FindAll('Descendants', [System.Windows.Automation.Condition]::TrueCondition) } | ForEach-Object { Write-Host "        $($_.Current.Name)" } }
     $explorer = Find '^Dock$' '^(File Explorer|Windows Explorer|Explorateur.*)(,|$)'
     $had = @(Find '^Dock$' '^(Windows )?PowerShell').Count
+    $pins = @(Pins)
     if ($e -and $explorer) { $x, $y = Middle $e; $tox, $toy = Middle $explorer; Carry $x $y $tox $toy '16-on-its-way' }
     Shot '16-into-the-dock'
-    Write-Host "        from $x, $y ($($e.Current.Name)) to $tox, $toy ($($explorer.Current.Name)); $((Get-Content $config -Raw) -match '(?s)pinned = \[[^\]]*\]' | ForEach-Object { if ($_) { $Matches[0] } })"
-    Check "a program goes from the launcher to the dock ($had before)" ($e -and $explorer -and $had -eq 0 -and (Find '^Dock$' '^(Windows )?PowerShell') -and (Get-Content $config -Raw) -match '(?s)pinned = \[[^\]]*PowerShell')
+    Write-Host "        from $x, $y ($($e.Current.Name)) to $tox, $toy ($($explorer.Current.Name)); new: $(@(Pins | Where-Object { $_ -notin $pins }) -join ', ')"
+    Check "a program goes from the launcher to the dock ($had before)" ($e -and $explorer -and $had -eq 0 -and (Find '^Dock$' '^(Windows )?PowerShell') -and @(Pins | Where-Object { $_ -notin $pins }).Count -eq 1)
     $old = @(Get-Process powershell, pwsh, WindowsTerminal -ErrorAction SilentlyContinue).Id
     Send '{ENTER}'
     for ($i = 0; $i -lt 10; $i++) {
@@ -467,7 +470,8 @@ if (Want 'launcher') {
     $new | Stop-Process -Force -ErrorAction SilentlyContinue
 
     # It works out sums, and knows how to leave. That one asks first, over the whole screen: here it is never told yes.
-    $e = Find 'Menu Bar|Barre des menus' '^(Search|Rechercher)$'
+    for ($i = 0; $i -lt 20 -and -not ($e = Find 'Menu Bar|Barre des menus' '^(Search|Rechercher)$'); $i++) { Start-Sleep -Milliseconds 250 }
+    if ($i) { Write-Host "        the bar had no search for $($i / 4) s" }
     if ($e) { $x, $y = Middle $e; Click $x $y }
     Send '12*3.5'
     Shot '16-sum'

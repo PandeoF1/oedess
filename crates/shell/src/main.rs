@@ -77,6 +77,10 @@ mod imp {
 
     /// Appends to `%LOCALAPPDATA%\\oedess\\oedess.log`. Used for problems only, so the file stays tiny.
     pub fn log(message: &str) {
+        // What a test provokes is no problem of whoever uses this computer.
+        if cfg!(test) {
+            return eprintln!("{message}");
+        }
         let Some(file) = log_file() else { return };
         let _ = file.parent().map(std::fs::create_dir_all);
         if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(file) {
