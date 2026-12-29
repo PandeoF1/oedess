@@ -529,6 +529,7 @@ impl App {
             self.extras.sort_by_key(|e| order.iter().position(|k| k == e));
         }
         self.save_pins();
+        // Put back where it was, nothing has changed, but the icon is still in the air.
         self.sync_dock();
     }
 

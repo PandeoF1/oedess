@@ -24,6 +24,7 @@ Votre Spotify, en verre.
 
 ### Corrigé
 
+- Une icône déplacée dans le dock pouvait revenir à sa place, jusqu'au prochain changement de fenêtre. Épingler pouvait prendre le même retard.
 - Les fichiers du bureau étaient tous ramenés sur l'écran principal.
 - Une souris dont la batterie n'est pas encore connue avait dans la barre l'icône de son programme, au lieu de la nôtre.
 - Le processus du terminal et des fichiers pouvait planter à la fermeture de sa dernière fenêtre. Rien ne se voyait, mais Windows gardait un rapport à chaque fois.

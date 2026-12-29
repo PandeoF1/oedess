@@ -24,6 +24,7 @@ Your Spotify, in glass.
 
 ### Fixed
 
+- An icon moved in the dock could jump back to where it was, until some window changed. Pinning could be as late.
 - The files of the desktop were all brought to the main monitor.
 - A mouse whose battery is not known yet had the icon of its program in the bar, instead of ours.
 - The process of the terminal and of the files could crash when its last window was closed. Nothing showed, but Windows kept a report each time.

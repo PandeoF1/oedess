@@ -1736,6 +1736,8 @@ impl App {
         let list: toml_edit::Array = self.pins.iter().map(|p| p.target.as_str()).collect();
         self.cfg.dock.pinned = self.pins.iter().map(|p| p.target.clone()).collect();
         self.edit(|src| config::edit(src, "dock.pinned", Some(list.clone().into())));
+        // The settings have nothing new to tell the dock, which would only find out when some window changes.
+        self.refresh();
     }
 
     /// Writes the arrangement of the bar down.
