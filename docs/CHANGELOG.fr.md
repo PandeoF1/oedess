@@ -24,6 +24,7 @@ Votre Spotify, en verre.
 
 ### Mieux
 
+- La vitre de la musique, du terminal et des dossiers ne clignote plus quand une fenêtre arrive ou part derrière elle.
 - Nos applis portent leur nom, sans Œdess devant : Fichiers, Musique et Réglages.
 
 ### Corrigé

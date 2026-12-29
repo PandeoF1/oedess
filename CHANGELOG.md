@@ -24,6 +24,7 @@ Your Spotify, in glass.
 
 ### Better
 
+- The glass of the music, the terminal and the folders no longer flashes when a window comes or goes behind it.
 - Our programs go by their own name: Files, Music and Settings, without Œdess in front.
 
 ### Fixed

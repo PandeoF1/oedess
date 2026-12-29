@@ -263,11 +263,6 @@ impl Behind {
         self.stale
     }
 
-    /// Every window has shown itself.
-    pub fn ready(&self) -> bool {
-        self.layers.iter().all(|l| l.frame.is_some())
-    }
-
     /// There is something to show: one window at least, or nothing but the wallpaper. The others may still be on their way.
     pub fn some(&self) -> bool {
         self.layers.is_empty() || self.layers.iter().any(|l| l.frame.is_some())

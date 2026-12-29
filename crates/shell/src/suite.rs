@@ -847,9 +847,10 @@ impl Suite {
         self.shine(i);
     }
 
-    /// Takes the pictures of the windows behind if they are all there, whatever Windows can do meanwhile, or the wallpaper.
+    /// Shows the pictures of the windows behind once there are some, and whatever Windows can do until then. When others come, what
+    /// was seen last does better for a moment than a flash of the desktop.
     fn shine(&mut self, i: usize) {
-        let seen = self.wins[i].behind.as_ref().is_some_and(|b| b.ready() && b.area.right > b.area.left);
+        let seen = self.wins[i].behind.as_ref().is_some_and(|b| b.picture.is_some() && b.area.right > b.area.left);
         let w = &mut self.wins[i];
         let clear = w.clear;
         let target = if clear && !seen { 0.0 } else { 1.0 };
@@ -899,8 +900,12 @@ impl Suite {
         let Some(b) = w.behind.as_mut().filter(|b| !b.resting) else { return };
         let wall = wall.map(|n| (walls[n].picture.as_ref(), walls[n].rect));
         // Without the wallpaper there would be a hole where it belongs.
-        let whole = b.ready() && wall.is_none_or(|w| w.0.is_some());
-        if b.take(&p.gfx) && whole {
+        let changed = b.take(&p.gfx);
+        let whole = b.some() && wall.is_none_or(|w| w.0.is_some());
+        if let Some(t) = b.doubt() {
+            w.look_at = Some(w.look_at.map_or(t, |l| l.min(t)));
+        }
+        if changed && whole {
             let wall = wall.and_then(|w| Some((w.0?, w.1)));
             if let Err(e) = b.compose(&p.gfx, wall, area, short, theme.window.frost) {
                 crate::log(&format!("the windows behind: {e}"));
@@ -1354,7 +1359,7 @@ impl Suite {
         {
             // It may have moved since.
             let wall = known.and_then(|w| Some((w.picture.as_ref()?, w.rect)));
-            if !b.open || wall.is_some() {
+            if b.some() && !b.resting && (!b.open || wall.is_some()) {
                 b.compose(&p.gfx, wall, area, short, theme.window.frost)?;
             }
             (screen, backdrop) = (b.area, b.picture.as_ref());
