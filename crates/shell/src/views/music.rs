@@ -1204,7 +1204,14 @@ impl MusicView<'_> {
 
         let mut end = r.right() - 14.0;
         let cy = r.y + r.h * 0.5;
-        let volume = if r.w > 820.0 { 92.0 } else { 0.0 };
+        // Shorter where there is less room, and left to the speaker alone where there is none.
+        let volume = if r.w > 820.0 {
+            92.0
+        } else if r.w > 690.0 {
+            56.0
+        } else {
+            0.0
+        };
         if volume > 0.0 {
             let v = Range { value: n.volume as f32, min: 0.0, max: 100.0 };
             let label = ui.tr(S::Volume);

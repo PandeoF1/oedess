@@ -10,14 +10,19 @@ Votre Spotify, en verre.
 
 ### Nouveau
 
-- **Œdess Musique** : votre compte Spotify dans une fenêtre de verre, pour Spotify Premium. Accueil, recherche, titres likés, playlists, albums et artistes, file d'attente, appareils, vue plein cadre, j'aime, playlists à remplir et à créer, minuterie. Tapez `musique` dans le lanceur.
+- **Musique** : votre compte Spotify dans une fenêtre de verre, pour Spotify Premium. Accueil, recherche, titres likés, playlists, albums et artistes, file d'attente, appareils, vue plein cadre, j'aime, playlists à remplir et à créer, minuterie. Tapez `musique` dans le lanceur.
 - **La lumière de la fenêtre vient de la pochette** en cours. Neuf styles, ou le vôtre : lumière, accent, verre, disposition, taille des pochettes, ordre de l'accueil.
 - **Le style Œdess suit les réglages** : couleur d'accent, verre, clair ou sombre, comme le terminal et les dossiers, et tout de suite.
 - **La musique continue fenêtre fermée**, et rend la mémoire dont la fenêtre avait besoin. Les touches du clavier, l'écran verrouillé et la barre la commandent.
-- Le son vient de Soloist, le lecteur que Spotify fournit aux applis comme celle-ci. Vous le prenez chez Spotify, avec votre propre clé : la fenêtre explique comment. Sans lui, Œdess pilote vos autres appareils.
+- Le son vient de Soloist, le lecteur que Spotify fournit aux applis comme celle-ci. Un bouton le prend chez Spotify, et il se renouvelle tout seul. Il lui faut votre propre clé : la fenêtre explique comment. Sans lui, Œdess pilote vos autres appareils.
+
+### Mieux
+
+- Nos applis portent leur nom, sans Œdess devant : Fichiers, Musique et Réglages.
 
 ### Corrigé
 
+- Une souris dont la batterie n'est pas encore connue avait dans la barre l'icône de son programme, au lieu de la nôtre.
 - Le processus du terminal et des fichiers pouvait planter à la fermeture de sa dernière fenêtre. Rien ne se voyait, mais Windows gardait un rapport à chaque fois.
 
 ## 0.5.1 - 2026-12-28

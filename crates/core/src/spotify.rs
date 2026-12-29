@@ -11,11 +11,12 @@ use crate::outlook::form;
 pub const DASHBOARD: &str = "https://developer.spotify.com/dashboard";
 /// Where one asks for the key of the player.
 pub const KEYS: &str = "https://developer.spotify.com/dashboard/soloist";
-/// Where the player is. Spotify wants people to be sent there, and nobody else to hand it out.
+/// What Spotify says of the player. Nobody else may hand it out: we get it from them, on the computer of whoever asks for it.
 pub const DOWNLOADS: &str = "https://developer.spotify.com/personal/documentation/soloist/reference/downloads-and-updates";
 /// What the file is called, and who it must come from.
 pub const ARCHIVE: &str = "soloist_release_windows_x86_64";
 pub const SOURCE: &str = "https://soloist-builds.spotifycdn.com/";
+pub const PLAYER: &str = "https://soloist-builds.spotifycdn.com/soloist_release_windows_x86_64.zip";
 
 /// To be declared with the application. Any other port of this computer is as good for Spotify.
 pub const RETURN: &str = "http://127.0.0.1:8017/callback";

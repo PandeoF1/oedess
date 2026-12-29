@@ -1,5 +1,6 @@
 //! Soloist, the player that Spotify makes for programs like this one: it has no window, and does what it is told over a line that
-//! never leaves this computer. We neither hand it out nor change it. The user gets it from Spotify, with a key of their own.
+//! never leaves this computer. We neither hand it out nor change it: when the user asks for it, it comes straight from Spotify, and needs a
+//! key of their own.
 
 use std::io::{Read, Write};
 use std::net::{Shutdown, TcpStream};
@@ -20,7 +21,7 @@ use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 use windows::core::PCWSTR;
 
 use super::{Tell, Told, now};
-use crate::sys::local_dir;
+use crate::sys::{http, local_dir};
 
 /// What the devices of Spotify call this computer.
 pub const DEVICE: &str = "Oedess";
@@ -33,6 +34,8 @@ pub enum Engine {
     /// Not on this computer yet.
     #[default]
     Missing,
+    /// On its way from Spotify.
+    Fetching,
     NoKey,
     Starting,
     /// It waits for the user to choose it in Spotify, once.
@@ -70,7 +73,7 @@ pub fn state() -> Engine {
     }
 }
 
-/// Why the file that was downloaded cannot be used.
+/// Why there is no player to put in place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refusal {
     NotThere,
@@ -105,14 +108,30 @@ fn quiet(program: impl AsRef<std::ffi::OsStr>) -> Command {
     c
 }
 
-/// Puts what the user has downloaded in its place.
-pub fn install(downloads: &Path) -> Result<(), Refusal> {
-    let file = downloaded(downloads)?;
-    let (new, bin) = (dir().join("new"), dir().join("bin"));
+/// Gets it from Spotify, and puts it in its place. What the user has downloaded by hand will do when that fails.
+pub fn install(downloads: Option<&Path>) -> Result<(), Refusal> {
+    let got = dir().join("soloist.zip");
+    if fetch(says::PLAYER, &got) {
+        let done = place(&got, &dir());
+        let _ = std::fs::remove_file(&got);
+        return done;
+    }
+    place(&downloaded(downloads.ok_or(Refusal::NotThere)?)?, &dir())
+}
+
+fn fetch(url: &str, to: &Path) -> bool {
+    // With a header, an answer that sends elsewhere is not followed: it comes from there, or not at all.
+    let a = http::Client::new().and_then(|c| c.send("GET", url, "Accept: application/zip\r\n", None, 200 << 20));
+    let Some(a) = a.filter(|a| a.status == 200 && a.body.starts_with(b"PK")) else { return false };
+    to.parent().is_some_and(|d| std::fs::create_dir_all(d).is_ok()) && std::fs::write(to, a.body).is_ok()
+}
+
+fn place(file: &Path, root: &Path) -> Result<(), Refusal> {
+    let (new, bin) = (root.join("new"), root.join("bin"));
     let _ = std::fs::remove_dir_all(&new);
     std::fs::create_dir_all(&new).map_err(|_| Refusal::Broken)?;
     let tar = PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_default()).join("System32").join("tar.exe");
-    let done = quiet(tar).arg("-xf").arg(&file).arg("-C").arg(&new).status();
+    let done = quiet(tar).arg("-xf").arg(file).arg("-C").arg(&new).status();
     let found = find(&new, 3).filter(|_| done.is_ok_and(|s| s.success())).ok_or(Refusal::Broken)?;
     // The one that was there may take a moment to let go of its file.
     for _ in 0..20 {
@@ -382,6 +401,56 @@ mod tests {
         .unwrap();
         assert_eq!(downloaded(&folder), Ok(file));
         let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn it_is_put_in_place_and_a_newer_one_after_it() {
+        let root = std::env::temp_dir().join(format!("oedess-player-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("made")).unwrap();
+        let tar = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32").join("tar.exe");
+        let archive = |words: &str| {
+            std::fs::write(root.join("made").join("soloist.exe"), words).unwrap();
+            let zip = root.join("made.zip");
+            assert!(quiet(&tar).arg("-acf").arg(&zip).arg("-C").arg(root.join("made")).arg("soloist.exe").status().unwrap().success());
+            std::fs::read(zip).unwrap()
+        };
+        let answers = [
+            ("200 OK", "", archive("old")),
+            ("200 OK", "", archive("new")),
+            ("200 OK", "", b"<html>".to_vec()),
+            ("302 Found", "Location: /elsewhere\r\n", vec![]),
+            ("404 Not Found", "", b"PK".to_vec()),
+        ];
+        let door = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let url = format!("http://{}/player.zip", door.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            for (status, more, body) in answers {
+                let (mut s, _) = door.accept().unwrap();
+                let (mut all, mut part) = (Vec::new(), [0u8; 1024]);
+                while !all.ends_with(b"\r\n\r\n") {
+                    let n = s.read(&mut part).unwrap();
+                    all.extend_from_slice(&part[..n]);
+                }
+                assert!(all.starts_with(b"GET /player.zip "));
+                write!(s, "HTTP/1.1 {status}\r\n{more}Content-Length: {}\r\nConnection: close\r\n\r\n", body.len()).unwrap();
+                s.write_all(&body).unwrap();
+            }
+        });
+        let got = root.join("got").join("soloist.zip");
+        for words in ["old", "new"] {
+            assert!(fetch(&url, &got));
+            assert_eq!(place(&got, &root), Ok(()));
+            assert_eq!(std::fs::read_to_string(root.join("bin").join("soloist.exe")).unwrap(), words);
+        }
+        // Neither a page, nor an address that leads elsewhere, nor an error.
+        assert!((0..3).all(|_| !fetch(&url, &got)));
+        server.join().unwrap();
+        // One that cannot be opened leaves the one that is there.
+        std::fs::write(&got, "PK, or so it says").unwrap();
+        assert_eq!(place(&got, &root), Err(Refusal::Broken));
+        assert!(root.join("bin").join("soloist.exe").is_file());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

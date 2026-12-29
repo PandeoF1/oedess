@@ -133,6 +133,8 @@ pub(super) struct Player {
     told: Receiver<Told>,
     window: HWND,
     hold: Option<Hold>,
+    /// The player was too old, and has been replaced once already.
+    renewed: bool,
     /// The volume of another device has changed, and it does not know yet.
     louder: bool,
     /// Changed, but not written yet: a slider is still held.
@@ -166,6 +168,7 @@ impl Player {
             window,
             hold: None,
             louder: false,
+            renewed: false,
             unsaved: vec![],
             wish: None,
             away: None,
@@ -205,7 +208,22 @@ impl Player {
         }
     }
 
+    fn install(&mut self) {
+        if self.m.engine == Engine::Fetching {
+            return;
+        }
+        // It cannot be replaced while it runs.
+        self.soloist = None;
+        self.m.engine = Engine::Fetching;
+        let (tell, from) = (self.tell.clone(), places::downloads().map(PathBuf::from));
+        std::thread::spawn(move || tell.say(Told::Installed(soloist::install(from.as_deref()))));
+    }
+
     fn start_engine(&mut self) {
+        // It will be, once it is there.
+        if self.m.engine == Engine::Fetching {
+            return;
+        }
         self.soloist = None;
         self.m.engine = soloist::state();
         if self.m.engine == Engine::Starting {
@@ -639,6 +657,11 @@ impl Suite {
                     p.covers.arrived(painter, &url, side, &px);
                 }
             }
+            // Each one only lasts three months: the next takes its place by itself, since this one was asked for.
+            Told::Engine(Engine::TooOld) if !p.renewed => {
+                p.renewed = true;
+                p.install();
+            }
             Told::Engine(e) => {
                 if p.m.open() && matches!(e, Engine::TooOld | Engine::Broken) {
                     p.toast(if e == Engine::TooOld { S::MusicTooOld } else { S::MusicBroken });
@@ -672,6 +695,7 @@ impl Suite {
                     Refusal::Stranger => S::MusicStranger,
                     Refusal::Broken => S::MusicBadFile,
                 });
+                p.m.engine = Engine::Missing;
                 p.start_engine();
             }
             Told::Keyed(ok) => {
@@ -1374,12 +1398,8 @@ impl Suite {
                 self.restyle();
             }
             Tune::Install => {
-                let Some(from) = places::downloads() else { return };
-                // It cannot be replaced while it runs.
-                p.soloist = None;
                 p.m.trouble = None;
-                let tell = p.tell.clone();
-                std::thread::spawn(move || tell.say(Told::Installed(soloist::install(&PathBuf::from(from)))));
+                p.install();
             }
             Tune::SaveKey => {
                 p.m.stop_writing();

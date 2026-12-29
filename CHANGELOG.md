@@ -10,14 +10,19 @@ Your Spotify, in glass.
 
 ### New
 
-- **Œdess Music**: your Spotify account in a window of glass, for Spotify Premium. Home page, search, liked songs, playlists, albums and artists, queue, devices, a full view, likes, playlists to fill and to create, a sleep timer. Type `music` in the launcher.
+- **Music**: your Spotify account in a window of glass, for Spotify Premium. Home page, search, liked songs, playlists, albums and artists, queue, devices, a full view, likes, playlists to fill and to create, a sleep timer. Type `music` in the launcher.
 - **The light of the window comes from the cover** that plays. Nine styles, or your own: light, accent, glass, layout, size of the covers, order of the home page.
 - **The style Œdess follows the settings**: accent color, glass, light or dark, as the terminal and the folders do, and at once.
 - **It goes on when its window is closed**, and gives back the memory that the window needed. The keys of the keyboard, the lock screen and the bar drive it.
-- The sound comes from Soloist, the player that Spotify makes for apps like this one. You get it from Spotify, with a key of your own: the window tells how. Without it, oedess drives your other devices.
+- The sound comes from Soloist, the player that Spotify makes for apps like this one. One button gets it from Spotify, and it renews itself. It needs a key of your own: the window tells how. Without it, oedess drives your other devices.
+
+### Better
+
+- Our programs go by their own name: Files, Music and Settings, without Œdess in front.
 
 ### Fixed
 
+- A mouse whose battery is not known yet had the icon of its program in the bar, instead of ours.
 - The process of the terminal and of the files could crash when its last window was closed. Nothing showed, but Windows kept a report each time.
 
 ## 0.5.1 - 2026-12-28

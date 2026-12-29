@@ -120,19 +120,20 @@ type Offer = (Option<Glyph>, S, bool, Tune);
 
 /// What to say about the player, and what can be done.
 fn sound_parts(v: &MusicView) -> (S, &'static [Offer]) {
-    const GET: Offer = (Some(Glyph::Download), S::MusicGetPlayer, true, Tune::GetPlayer);
-    const GOT: Offer = (Some(Glyph::Check), S::MusicGotPlayer, false, Tune::Install);
+    const GET: Offer = (Some(Glyph::Download), S::MusicGetPlayer, true, Tune::Install);
+    const PAGE: Offer = (Some(Glyph::Out), S::MusicPlayerPage, false, Tune::GetPlayer);
     const AGAIN: Offer = (Some(Glyph::Restart), S::MusicRetry, true, Tune::Restart);
     match v.m.engine {
-        Engine::Missing => (S::MusicSoundHint, &[GET, GOT]),
+        Engine::Missing => (S::MusicSoundHint, &[GET, PAGE]),
         Engine::NoKey => {
             (S::MusicKeyHint, &[(Some(Glyph::Out), S::MusicGetKey, false, Tune::GetKey), (None, S::MusicSaveKey, true, Tune::SaveKey)])
         }
+        Engine::Fetching => (S::MusicFetching, &[]),
         Engine::Starting => (S::MusicStarting, &[]),
         Engine::Pairing => (S::MusicPairing, &[]),
         Engine::Ready => (S::MusicReady, &[]),
-        Engine::TooOld => (S::MusicTooOld, &[GET, GOT]),
-        Engine::Broken => (S::MusicBroken, &[AGAIN, GOT]),
+        Engine::TooOld => (S::MusicTooOld, &[GET, PAGE]),
+        Engine::Broken => (S::MusicBroken, &[AGAIN, (Some(Glyph::Download), S::MusicGetPlayer, false, Tune::Install)]),
     }
 }
 

@@ -262,6 +262,10 @@ fn one_can_listen_to_music() {
     let mut s = Suite::new().unwrap();
     s.open(Kind::Music, "").unwrap();
     let h = s.wins[0].id();
+    // That of a small screen, whatever the one of this computer is.
+    let k = s.wins[0].s.scale;
+    let flags = SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE;
+    unsafe { SetWindowPos(s.wins[0].s.hwnd, None, 0, 0, (984.0 * k) as i32, (688.0 * k) as i32, flags) }.unwrap();
     let mut hand = Hand { s, h };
     hand.until("the library", |p| p.m.library.len() == 75 && p.m.artists.len() == 5);
     hand.until("covers", |p| p.covers.all[1].values().filter(|s| s.id.is_some()).count() >= 4);

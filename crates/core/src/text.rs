@@ -54,7 +54,7 @@ strings! {
     OnTop: "Keep on Top", "Garder au premier plan";
     ShowDesktop: "Show Desktop", "Afficher le bureau";
     Settings: "Settings", "Réglages";
-    SettingsMenu: "Œdess Settings…", "Réglages d’Œdess…";
+    SettingsMenu: "Settings…", "Réglages…";
     WindowsSettings: "Windows Settings…", "Paramètres Windows…";
     TaskManager: "Task Manager", "Gestionnaire des tâches";
     Lock: "Lock Screen", "Verrouiller l’écran";
@@ -475,8 +475,8 @@ strings! {
     ShowHidden: "Show hidden files", "Afficher les fichiers cachés";
     Refresh: "Refresh", "Actualiser";
     OwnTerminal: "Terminal", "Terminal";
-    OwnFiles: "Œdess Files", "Œdess Fichiers";
-    OwnMusic: "Œdess Music", "Œdess Musique";
+    OwnFiles: "Files", "Fichiers";
+    OwnMusic: "Music", "Musique";
     MusicHome: "Home", "Accueil";
     MusicMorning: "Good morning", "Bonjour";
     MusicEvening: "Good evening", "Bonsoir";
@@ -557,23 +557,26 @@ strings! {
     MusicBadId: "A Client ID is 32 letters and digits long.", "Un Client ID fait 32 lettres et chiffres.";
     MusicRefused: "Spotify said no. Check the redirect address and the Client ID.", "Spotify a refusé. Vérifiez l’adresse de redirection et le Client ID.";
     MusicStepSound: "The sound on this PC", "Le son sur ce PC";
-    MusicSoundHint: "Soloist is the player Spotify makes for apps like this one. Without it, Œdess drives your other devices.",
-        "Soloist est le lecteur que Spotify fournit aux applis comme celle-ci. Sans lui, Œdess pilote vos autres appareils.";
-    MusicGetPlayer: "Download Soloist", "Télécharger Soloist";
-    MusicGotPlayer: "It is downloaded", "C’est téléchargé";
-    MusicNoFile: "Not found in your downloads: soloist_release_windows_x86_64.zip", "Introuvable dans vos téléchargements : soloist_release_windows_x86_64.zip";
+    MusicSoundHint: "Soloist is the player without a window that Spotify makes: the sound comes out of it. Œdess gets it from Spotify, 10 MB. Without it, Œdess drives your other devices.",
+        "Soloist est le lecteur sans fenêtre de Spotify : c’est lui qui sort le son. Œdess le prend chez Spotify, 10 Mo. Sans lui, Œdess pilote vos autres appareils.";
+    MusicGetPlayer: "Install Soloist", "Installer Soloist";
+    MusicPlayerPage: "See its page", "Voir sa page";
+    MusicNoFile: "Soloist could not be downloaded. Try again, or get it from its page, then install it.",
+        "Soloist n’a pas pu être téléchargé. Réessayez, ou prenez-le sur sa page puis installez-le.";
     MusicStranger: "Nothing says that this file comes from Spotify. Download it again from their page.",
         "Rien ne dit que ce fichier vient de Spotify. Retéléchargez-le depuis leur page.";
     MusicBadFile: "This file could not be opened. Download it again.", "Ce fichier n’a pas pu être ouvert. Retéléchargez-le.";
-    MusicKeyHint: "Ask Spotify for a Soloist key, and paste it here. Only Soloist keeps it.", "Demandez une clé Soloist à Spotify et collez-la ici. Seul Soloist la garde.";
+    MusicKeyHint: "Open the page, sign in to Spotify, accept the terms and generate a key. Copy it, and paste it here. Only Soloist keeps it.",
+        "Ouvrez la page, connectez-vous à Spotify, acceptez les conditions et générez une clé. Copiez-la et collez-la ici. Seul Soloist la garde.";
     MusicGetKey: "Get a key", "Obtenir une clé";
     MusicSaveKey: "Use this key", "Utiliser cette clé";
     MusicBadKey: "Soloist did not take this key.", "Soloist n’a pas accepté cette clé.";
+    MusicFetching: "Getting Soloist from Spotify…", "Téléchargement de Soloist chez Spotify…";
     MusicStarting: "The player is starting…", "Le lecteur démarre…";
     MusicPairing: "Last step: in the Spotify app, on the same network, choose the device “Oedess”.",
         "Dernière étape : dans l’appli Spotify, sur le même réseau, choisissez l’appareil « Oedess ».";
     MusicReady: "Ready. The sound comes out of this PC.", "Prêt. Le son sort de ce PC.";
-    MusicTooOld: "Spotify wants a newer Soloist: download it again.", "Spotify demande un Soloist plus récent : retéléchargez-le.";
+    MusicTooOld: "Spotify wants a newer Soloist: install it again.", "Spotify demande un Soloist plus récent : réinstallez-le.";
     MusicBroken: "The player stops as soon as it starts.", "Le lecteur s’arrête dès qu’il démarre.";
     MusicRetry: "Try again", "Réessayer";
     MusicEnter: "Open my music", "Ouvrir ma musique";
@@ -582,7 +585,7 @@ strings! {
     MusicNoDevice: "Nothing to play on: set up the sound, or open Spotify somewhere.", "Aucun appareil : réglez le son, ou ouvrez Spotify quelque part.";
     MusicSignAgain: "Sign in to Spotify again.", "Reconnectez-vous à Spotify.";
     MusicAdded: "Added", "Ajouté";
-    FoldersInOwn: "Open folders in Œdess Files, and with Win+E", "Ouvrir les dossiers dans Œdess Fichiers, et avec Win+E";
+    FoldersInOwn: "Open folders in Files, and with Win+E", "Ouvrir les dossiers dans Fichiers, et avec Win+E";
     Running: "running", "ouverte";
     AskShutDown: "Shut down this PC?", "Éteindre ce PC ?";
     AskRestart: "Restart this PC?", "Redémarrer ce PC ?";
@@ -601,7 +604,7 @@ strings! {
     DoSleep: "Sleep", "Veille";
     DoLock: "Lock", "Verrouiller";
     DoSignOut: "Sign Out", "Se déconnecter";
-    OwnSettings: "Œdess Settings", "Réglages Œdess";
+    OwnSettings: "Settings", "Réglages";
     PlainSettings: "Windows Settings", "Paramètres Windows";
     SearchAll: "Search applications, actions, or work out a sum", "Rechercher une application, une action, ou faire un calcul";
     TabLauncher: "Launcher", "Lanceur";
