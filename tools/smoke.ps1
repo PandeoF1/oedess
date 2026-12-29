@@ -53,6 +53,7 @@ public static class Win {
     [DllImport("user32.dll", EntryPoint = "GetWindowRect")] static extern bool Bounds(IntPtr h, out RECT r);
     // Whether a window of the desktop of Explorer has this title. That is where the programs that animate the wallpaper put theirs.
     public static bool Inside(string title) { return FindWindowEx(GetShellWindow(), IntPtr.Zero, null, title) != IntPtr.Zero; }
+    public static string Within(string title) { IntPtr h = FindWindowEx(GetShellWindow(), IntPtr.Zero, null, title); RECT a; Bounds(h, out a); return "the wallpaper: " + a.L + "," + a.T + "," + a.R + "," + a.B + ", visible: " + IsWindowVisible(h); }
     // Whether it hides all of a part of the screen, as a game does.
     public static bool Fills(IntPtr h, int l, int t, int r, int b) { RECT a; return Bounds(h, out a) && a.L <= l && a.T <= t && a.R >= r && a.B >= b; }
     public static bool Hidden(IntPtr h) { uint a; return GetWindowDisplayAffinity(h, out a) && a != 0; }
@@ -936,6 +937,7 @@ public class Film : Form {
     $since = [Diagnostics.Stopwatch]::StartNew()
     $follows = Until 12 { [Win]::Hidden($dock) }
     Write-Host ("        at rest before: $rests, under the icons: $under, followed after {0:N1} s" -f $since.Elapsed.TotalSeconds)
+    if (-not $follows) { Write-Host "        dock on screen: $([Win]::IsWindowVisible($dock)), it catches $([Win]::Catches($dock)) px, $([Win]::Within('Animated wallpaper'))" }
     Shot '28-animated-wallpaper'
     Check 'the glass follows an animated wallpaper' ($rests -and $under -and $follows)
     Check 'and keeps answering meanwhile' ([Win]::Answers())

@@ -395,6 +395,10 @@ fn hook(event: std::ops::RangeInclusive<u32>, pid: u32, thread: u32) -> HWINEVEN
 /// Does this window take a whole monitor for itself?
 fn fills(h: HWND, screen: &RECT) -> bool {
     unsafe {
+        // An animated wallpaper starts as a window like any other, then goes under the icons.
+        if GetWindowLongPtrW(h, GWL_STYLE) as u32 & WS_CHILD.0 != 0 {
+            return false;
+        }
         // A maximised window covers everything too when nothing is reserved, but keeps its title bar.
         let framed = GetWindowLongPtrW(h, GWL_STYLE) as u32 & WS_CAPTION.0 == WS_CAPTION.0 || caption::gone(h);
         // The frame may still be on its way when a window without one already has its new size.
