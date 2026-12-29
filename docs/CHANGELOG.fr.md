@@ -16,7 +16,7 @@ Votre Spotify, en verre.
 - **La lumière de la fenêtre vient de la pochette** en cours. Neuf styles, ou le vôtre : lumière, accent, verre, disposition, taille des pochettes, ordre de l'accueil.
 - **Le style Œdess suit les réglages** : couleur d'accent, verre, clair ou sombre, comme le terminal et les dossiers, et tout de suite.
 - **La musique continue fenêtre fermée**, et rend la mémoire dont la fenêtre avait besoin. Les touches du clavier, l'écran verrouillé et la barre la commandent.
-- Le son vient de Soloist, le lecteur que Spotify fournit aux applis comme celle-ci. Un bouton le prend chez Spotify, et il se renouvelle tout seul. Il lui faut votre propre clé : la fenêtre explique comment. Sans lui, Œdess pilote vos autres appareils.
+- **Connectez-vous, et ça joue** : le son vient du lecteur web de Spotify, qui reste caché et n'est là que quand il y a quelque chose à jouer. Soloist, un lecteur bien plus léger, reste proposé à qui veut bien lui chercher une clé.
 
 ### Mieux
 

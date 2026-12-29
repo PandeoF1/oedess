@@ -1,0 +1,106 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>oedess</title>
+<script>
+"use strict";
+// The player that Spotify makes for pages, in one that nobody sees. It speaks the way Soloist does: see `heard` in the core.
+const out = window.chrome.webview;
+const say = (type, more) => out.postMessage(JSON.stringify({ type, ...more }));
+const wrong = (message) => say("error", { message: String(message) });
+
+let device = "", player = null, volume = 50, song = "", again = { all: false, one: false }, repeating = 0, tries = 0;
+
+// The key of the hour. Only oedess has it, and gives it when it is asked.
+let waiting = [];
+const key = () => new Promise((done) => { waiting.push(done); if (waiting.length === 1) say("key_wanted"); });
+
+async function api(verb, path, body) {
+  const at = "https://api.spotify.com/v1/" + path;
+  const headers = { Authorization: "Bearer " + await key() };
+  if (body) headers["Content-Type"] = "application/json";
+  const a = await fetch(at, { method: verb, headers, body: body && JSON.stringify(body) });
+  if (!a.ok) throw new Error(a.status + " for " + verb + " " + path.split("?")[0]);
+  const text = await a.text();
+  return text.startsWith("{") ? JSON.parse(text) : null;
+}
+const here = (path) => path + (path.includes("?") ? "&" : "?") + "device_id=" + device;
+
+async function queue() {
+  const q = await api("GET", "me/player/queue");
+  say("queue_changed", { upcoming: ((q && q.queue) || []).map((item) => ({ item })) });
+}
+
+function changed(s) {
+  if (!s) { song = ""; return say("device_changed", { is_active: false }); }
+  const item = s.track_window.current_track, meta = (s.context && s.context.metadata) || {};
+  say("playback_state", {
+    item,
+    context: { uri: (s.context && s.context.uri) || "", name: meta.name || meta.context_description || "" },
+    status: s.loading ? "buffering" : s.paused ? "paused" : "playing",
+    position: { position_ms: s.position, timestamp_ms: Date.now(), speed: 1 },
+    volume: Math.round(volume),
+    options: { shuffle: s.shuffle, repeat: ["off", "context", "track"][s.repeat_mode] || "off" },
+    is_active: true,
+  });
+  if (item && item.uri !== song) { song = item.uri; queue().catch(wrong); }
+}
+
+const orders = {
+  play: (m) => m.uri
+    ? api("PUT", here("me/player/play"), /^spotify:(track|episode):/.test(m.uri) ? { uris: [m.uri] } : { context_uri: m.uri })
+    : player.resume(),
+  pause: () => player.pause(),
+  skip_next: () => player.nextTrack(),
+  skip_prev: () => player.previousTrack(),
+  seek: (m) => player.seek(m.position_ms),
+  set_volume: (m) => { volume = m.volume; return player.setVolume(volume / 100); },
+  set_shuffle: (m) => api("PUT", here("me/player/shuffle?state=" + !!m.enabled)),
+  // Two orders for one thing: the second is waited for.
+  set_repeat_context: (m) => { again.all = !!m.enabled; repeat(); },
+  set_repeat_track: (m) => { again.one = !!m.enabled; repeat(); },
+  activate: () => api("PUT", "me/player", { device_ids: [device], play: true }),
+  add_to_queue: (m) => api("POST", here("me/player/queue?uri=" + encodeURIComponent(m.uri))).then(queue),
+  get_queue: () => song && queue(),
+};
+function repeat() {
+  clearTimeout(repeating);
+  repeating = setTimeout(() => {
+    api("PUT", here("me/player/repeat?state=" + (again.one ? "track" : again.all ? "context" : "off"))).catch(wrong);
+  }, 40);
+}
+
+out.addEventListener("message", async ({ data: m }) => {
+  if (m.type === "key") { for (const done of waiting.splice(0)) done(m.key); return; }
+  if (m.type === "start") { volume = m.volume; return load(m.name); }
+  if (!device || !orders[m.command]) return;
+  try { await orders[m.command](m); } catch (e) { wrong(e.message || e); }
+});
+
+function load(name) {
+  window.onSpotifyWebPlaybackSDKReady = () => {
+    player = new Spotify.Player({ name, volume: volume / 100, getOAuthToken: (done) => { key().then(done); } });
+    player.addListener("ready", (d) => { device = d.device_id; tries = 0; say("ready", { device }); });
+    player.addListener("not_ready", () => changed(null));
+    player.addListener("player_state_changed", changed);
+    player.addListener("playback_error", (e) => wrong(e.message));
+    player.addListener("autoplay_failed", () => wrong("it may not play by itself"));
+    player.addListener("initialization_error", (e) => say("failed", { why: "start", message: e.message }));
+    player.addListener("account_error", (e) => say("failed", { why: "account", message: e.message }));
+    player.addListener("authentication_error", (e) => {
+      if (/scope/i.test(e.message)) say("failed", { why: "scope", message: e.message });
+      else if (++tries > 3) say("failed", { why: "sign", message: e.message });
+      else setTimeout(() => player.connect(), 3000);
+    });
+    player.connect();
+  };
+  const fetchIt = () => {
+    const s = document.createElement("script");
+    s.src = "https://sdk.scdn.co/spotify-player.js";
+    // No network yet.
+    s.onerror = () => { s.remove(); setTimeout(fetchIt, 5000); };
+    document.head.append(s);
+  };
+  fetchIt();
+}
+say("page");
+</script>

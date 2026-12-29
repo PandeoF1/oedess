@@ -3,6 +3,7 @@
 //!
 //! Everything here happens away from the interface, on threads that sleep until they are asked something.
 
+pub mod hidden;
 pub mod soloist;
 
 use std::net::TcpListener;
@@ -104,6 +105,14 @@ pub enum Told {
     /// A picture, as wide as was wanted.
     Cover(String, usize, Option<Vec<u8>>),
     Engine(Engine),
+    /// What Spotify calls our own player.
+    Device(String),
+    /// The web player wants the key of the hour.
+    KeyWanted,
+    Key(String),
+    /// The account does not go as far as the sound, or no longer opens.
+    SignAgain,
+    NoPremium,
     Said(Said),
     /// What was downloaded has been put in its place, or not.
     Installed(Result<(), soloist::Refusal>),
@@ -181,7 +190,9 @@ impl Keys {
     fn exchange(&self, line: &http::Client, body: &str) -> Result<oedess_core::outlook::Tokens, Trouble> {
         let form = "Content-Type: application/x-www-form-urlencoded\r\n";
         let a = line.send("POST", &self.token, form, Some(body), 1 << 18).ok_or(Trouble::Offline)?;
-        tokens(&String::from_utf8_lossy(&a.body)).map_err(|e| e.0)
+        let text = String::from_utf8_lossy(&a.body);
+        let t = tokens(&text).map_err(|e| e.0)?;
+        if says::plays(&text) { Ok(t) } else { Err(Trouble::Again) }
     }
 
     /// One question to the Web API.
@@ -264,6 +275,7 @@ pub fn sign_in(client: &str, lang: Lang, tell: Tell) -> Option<SignIn> {
 
 /// The account of whoever has signed in.
 pub struct Web {
+    keys: Arc<Keys>,
     eyes: Sender<Ask>,
     hands: Sender<Order>,
     covers: Sender<(String, usize)>,
@@ -280,7 +292,7 @@ impl Web {
         let (covers, wanted) = channel();
         let (k, t) = (keys.clone(), tell.clone());
         std::thread::spawn(move || look(&k, &asked, &t));
-        let (k, t) = (keys, tell.clone());
+        let (k, t) = (keys.clone(), tell.clone());
         std::thread::spawn(move || act(&k, &told, &t));
         // Two are enough: they are small, and one line each does for all of them.
         let wanted = Arc::new(Mutex::new(wanted));
@@ -288,7 +300,24 @@ impl Web {
             let (wanted, tell) = (wanted.clone(), tell.clone());
             std::thread::spawn(move || fetch(&wanted, &tell));
         }
-        Self { eyes, hands, covers }
+        Self { keys, eyes, hands, covers }
+    }
+
+    /// The key of the hour, for the player. It does not wait for its turn: there is no sound without it.
+    pub fn key(&self, tell: &Tell) {
+        let (keys, tell) = (self.keys.clone(), tell.clone());
+        std::thread::spawn(move || {
+            for wait in [0, 2, 5, 10] {
+                std::thread::sleep(Duration::from_secs(wait));
+                let answer = match http::Client::new().ok_or(Trouble::Offline).and_then(|l| keys.access(&l)) {
+                    Ok(k) => Told::Key(k),
+                    Err(Trouble::Offline) => continue,
+                    Err(_) => Told::SignAgain,
+                };
+                tell.say(answer);
+                return;
+            }
+        });
     }
 
     pub fn ask(&self, a: Ask) {
@@ -464,6 +493,14 @@ fn act(keys: &Keys, told: &Receiver<Order>, tell: &Tell) {
 
 fn obey(keys: &Keys, line: &http::Client, o: &Order, tell: &Tell) -> Result<(), Trouble> {
     let send = |verb: &str, path: &str, body: Option<&str>| keys.ask(line, verb, path, body);
+    // One that has only just come may not be known everywhere yet.
+    let start = |path: &str, body: &str| match send("PUT", path, Some(body)) {
+        Err(Trouble::Failed) if path.contains("device_id=") => {
+            std::thread::sleep(Duration::from_millis(1200));
+            send("PUT", path, Some(body))
+        }
+        r => r,
+    };
     let on = |path: &str, device: &str| if device.is_empty() { path.to_owned() } else { says::with(path, "device_id", device) };
     match o {
         Order::Like(uri, on) => {
@@ -471,10 +508,10 @@ fn obey(keys: &Keys, line: &http::Client, o: &Order, tell: &Tell) -> Result<(), 
             send(verb, &says::with("me/library", "uris", uri), None)?;
         }
         Order::Play { context, song, device } => {
-            send("PUT", &on("me/player/play", device), Some(&says::play(context, song)))?;
+            start(&on("me/player/play", device), &says::play(context, song))?;
         }
         Order::PlayThese { songs, at, device } => {
-            send("PUT", &on("me/player/play", device), Some(&says::play_these(songs, *at)))?;
+            start(&on("me/player/play", device), &says::play_these(songs, *at))?;
         }
         Order::MoveTo(device) => {
             let id = Json::Text(device.clone());

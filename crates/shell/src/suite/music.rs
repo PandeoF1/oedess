@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use oedess_core::color::Color;
-use oedess_core::config::{self, Ambience, Knob, LOOKS, Row, Set};
+use oedess_core::config::{self, Ambience, Knob, LOOKS, Row, Set, Sound};
 use oedess_core::json::Json;
 use oedess_core::outlook::Trouble;
 use oedess_core::spotify::{self as says, Again, Card, Cover, Position, Said, Song, Status};
@@ -19,6 +19,7 @@ use toml_edit::Value;
 
 use super::*;
 use crate::gfx::icons::{CARD, IconId, Icons as Shelves, LARGE, SIDE};
+use crate::sys::spotify::hidden::{self, Hidden};
 use crate::sys::spotify::soloist::{self, DEVICE, Engine, Refusal, Soloist};
 use crate::sys::spotify::{self, Ask, Order, Own, SignIn, Tell, Told, Web};
 use crate::sys::transport::{Button, Transport};
@@ -30,6 +31,8 @@ use crate::views::music::{Account, From, Keep, Music, Place, Put, Tune, Writing,
 const TICK: Duration = Duration::from_millis(500);
 /// How long the music may be silent behind a closed window.
 const SILENCE: Duration = Duration::from_secs(5 * 60);
+/// The web player usually takes two seconds.
+const LATE: Duration = Duration::from_secs(40);
 /// Between two looks at what plays on another device.
 const FAR: Duration = Duration::from_secs(5);
 const FAR_AND_QUIET: Duration = Duration::from_secs(30);
@@ -126,7 +129,16 @@ pub(super) struct Player {
     pub(super) m: Music,
     pub(super) covers: Covers,
     web: Option<Web>,
+    sound: Sound,
     soloist: Option<Soloist>,
+    /// The web player, while there is something to play.
+    hidden: Option<Hidden>,
+    /// What Spotify calls it.
+    own: Option<String>,
+    /// When to stop waiting for it.
+    late_at: Option<Instant>,
+    /// When it goes, once another device has the music.
+    idle_at: Option<Instant>,
     leaving: Option<SignIn>,
     transport: Option<Transport>,
     tell: Tell,
@@ -139,8 +151,8 @@ pub(super) struct Player {
     louder: bool,
     /// Changed, but not written yet: a slider is still held.
     unsaved: Vec<(String, Option<Value>)>,
-    /// To be played as soon as one knows on what.
-    wish: Option<(String, String)>,
+    /// To be done as soon as one knows on what.
+    wish: Option<Order>,
     /// Another device was chosen by hand.
     away: Option<String>,
     search_at: Option<Instant>,
@@ -160,7 +172,12 @@ impl Player {
             m,
             covers: Covers::default(),
             web: None,
+            sound: Sound::Web,
             soloist: None,
+            hidden: None,
+            own: None,
+            late_at: None,
+            idle_at: None,
             leaving: None,
             transport: None,
             tell,
@@ -188,9 +205,8 @@ impl Player {
     }
 
     /// Signs in with what is known, if anything is.
-    fn begin(&mut self, client: &str) {
-        self.m.client = client.into();
-        self.start_engine();
+    fn begin(&mut self, client: &str, sound: Sound) {
+        (self.m.client, self.sound) = (client.into(), sound);
         if says::is_client(client) && spotify::known() {
             self.web = Some(Web::start(client, &self.tell));
             self.everything();
@@ -199,6 +215,7 @@ impl Player {
                 self.m.place = Place::Home;
             }
         }
+        self.start_engine();
     }
 
     /// What the first page and the library need.
@@ -225,10 +242,37 @@ impl Player {
             return;
         }
         self.soloist = None;
+        self.rest();
+        if self.sound == Sound::Web {
+            // It comes when there is something to play: see `rouse`.
+            self.m.engine = if self.web.is_some() { Engine::Ready } else { Engine::Missing };
+            return;
+        }
         self.m.engine = soloist::state();
         if self.m.engine == Engine::Starting {
             self.soloist = Some(Soloist::start(self.m.now.volume, self.tell.clone()));
         }
+    }
+
+    /// Has the web player come, for this.
+    fn rouse(&mut self, wish: Order) {
+        self.wish = Some(wish);
+        if self.hidden.is_none() {
+            self.late_at = Some(Instant::now() + LATE);
+            #[cfg(not(test))]
+            let new = Hidden::start(self.m.now.volume, self.tell.clone());
+            #[cfg(test)]
+            let new = Hidden::mute();
+            self.hidden = Some(new);
+        }
+    }
+
+    /// Lets it go, with all that it weighs.
+    fn rest(&mut self) {
+        if self.hidden.take().is_some() {
+            self.m.now.here = false;
+        }
+        (self.own, self.late_at, self.idle_at) = (None, None, None);
     }
 
     fn ask(&self, a: Ask) {
@@ -244,7 +288,11 @@ impl Player {
     }
 
     fn say(&self, name: &str, more: &[(&str, Json)]) -> bool {
-        self.soloist.as_ref().is_some_and(|s| s.say(&says::command(name, more)))
+        let what = says::command(name, more);
+        match self.sound {
+            Sound::Web => self.own.is_some() && self.hidden.as_ref().is_some_and(|h| h.say(&what)),
+            Sound::Soloist => self.soloist.as_ref().is_some_and(|s| s.say(&what)),
+        }
     }
 
     /// The same, to somebody whose answer comes later.
@@ -258,7 +306,19 @@ impl Player {
     }
 
     fn device(&self) -> Option<&str> {
+        if self.sound == Sound::Web {
+            return self.own.as_deref();
+        }
         self.m.devices.iter().find(|d| d.name == DEVICE).map(|d| d.id.as_str())
+    }
+
+    /// The account no longer opens.
+    fn signed_out(&mut self, why: S) {
+        self.rest();
+        (self.web, self.wish) = (None, None);
+        (self.m.account, self.m.trouble, self.m.place) = (Account::Out, Some(why), Place::Setup);
+        self.m.now.status = Status::Paused;
+        self.start_engine();
     }
 
     fn toast(&mut self, s: S) {
@@ -275,11 +335,33 @@ impl Player {
         }
         match self.device() {
             Some(d) => self.order(Order::Play { context, song, device: d.to_owned() }),
-            None => {
-                self.wish = Some((context, song));
-                self.ask(Ask::Devices);
-            }
+            None => self.wait(Order::Play { context, song, device: String::new() }),
         }
+    }
+
+    /// Our own player is not known yet.
+    fn wait(&mut self, wish: Order) {
+        if self.sound == Sound::Web {
+            return self.rouse(wish);
+        }
+        self.wish = Some(wish);
+        self.ask(Ask::Devices);
+    }
+
+    /// It is, or it never will be: straight to Soloist then, which only takes one thing.
+    fn grant(&mut self) {
+        let Some(mut wish) = self.wish.take() else { return };
+        let device = self.device().map(str::to_owned);
+        match (&mut wish, device) {
+            (Order::Play { device, .. } | Order::PlayThese { device, .. } | Order::MoveTo(device), Some(d)) => *device = d,
+            (Order::Play { context, song, .. }, None) => {
+                let uri = if context.is_empty() { song } else { context };
+                return self.sing("play", &[("uri", Json::Text(uri.clone()))]);
+            }
+            (Order::PlayThese { songs, at, .. }, None) => return self.sing("play", &[("uri", Json::Text(songs[*at].clone()))]),
+            _ => return,
+        }
+        self.order(wish);
     }
 
     /// Songs that no list of Spotify holds in this order.
@@ -292,10 +374,7 @@ impl Player {
             Some(d) => d.clone(),
             None if self.m.engine == Engine::Ready => match self.device() {
                 Some(d) => d.to_owned(),
-                None => {
-                    self.wish = Some((String::new(), songs[at].clone()));
-                    return self.ask(Ask::Devices);
-                }
+                None => return self.wait(Order::PlayThese { songs, at, device: String::new() }),
             },
             None => String::new(),
         };
@@ -371,6 +450,10 @@ impl Player {
             Tune::Toggle => {
                 self.m.now.toggle(now);
                 let what = if on { "pause" } else { "play" };
+                if ours && !on && self.sound == Sound::Web && self.own.is_none() {
+                    // Where one was last time, wherever that was.
+                    return self.rouse(Order::MoveTo(String::new()));
+                }
                 if ours { self.sing(what, &[]) } else { far(self, what, "", String::new()) }
             }
             Tune::Next if ours => self.sing("skip_next", &[]),
@@ -451,9 +534,9 @@ impl Suite {
 
     /// The first frame is about to be drawn.
     pub(super) fn music_begins(&mut self, i: usize) {
-        let client = self.cfg.music.client_id.clone();
+        let (client, sound) = (self.cfg.music.client_id.clone(), self.cfg.music.sound);
         if let Some(p) = self.player(i) {
-            p.begin(&client);
+            p.begin(&client, sound);
         }
         self.restyle();
     }
@@ -533,7 +616,7 @@ impl Suite {
         if !self.wins[i].hidden {
             self.wins[i].s.dirty = true;
         }
-        let client = self.cfg.music.client_id.clone();
+        let (client, sound) = (self.cfg.music.client_id.clone(), self.cfg.music.sound);
         let Self { wins, p: painter, .. } = self;
         let Tabs::Music(p) = &mut wins[i].tabs else { return };
         match t {
@@ -542,7 +625,7 @@ impl Suite {
                 p.leaving = None;
                 p.m.trouble = None;
                 let place = p.m.place.clone();
-                p.begin(&client);
+                p.begin(&client, sound);
                 p.m.place = if p.m.engine == Engine::Ready { Place::Home } else { place };
             }
             Told::Account(Ok(name)) => p.m.account = Account::In(name),
@@ -578,12 +661,8 @@ impl Suite {
             Told::Liked(l) => p.m.liked.extend(l),
             Told::Devices(l) => {
                 p.m.devices = l;
-                if let Some((context, song)) = p.wish.take() {
-                    match p.device().map(str::to_owned) {
-                        Some(device) => p.order(Order::Play { context, song, device }),
-                        // Spotify has not heard of us yet: straight to the player, which only takes one thing.
-                        None => p.sing("play", &[("uri", Json::Text(if context.is_empty() { song } else { context }))]),
-                    }
+                if p.sound == Sound::Soloist {
+                    p.grant();
                 }
             }
             Told::Playing(n) => {
@@ -599,12 +678,7 @@ impl Suite {
                 }
             }
             Told::Missing(a, t) => match (&a, t) {
-                (_, Trouble::Again) => {
-                    p.web = None;
-                    p.m.account = Account::Out;
-                    p.m.trouble = Some(S::MusicSignAgain);
-                    p.m.place = Place::Setup;
-                }
+                (_, Trouble::Again) => p.signed_out(S::MusicSignAgain),
                 (Ask::Open(uri, _), t) => {
                     p.gives_up(Place::Open(uri.clone()));
                     p.toast(trouble(t));
@@ -616,11 +690,7 @@ impl Suite {
                     p.again_at = Some(Instant::now() + FAR_AND_QUIET);
                 }
                 (Ask::Search(_), t) => p.toast(trouble(t)),
-                (Ask::Devices, _) => {
-                    if let Some((context, song)) = p.wish.take() {
-                        p.say("play", &[("uri", Json::Text(if context.is_empty() { song } else { context }))]);
-                    }
-                }
+                (Ask::Devices, _) if p.sound == Sound::Soloist => p.grant(),
                 _ => {}
             },
             Told::Undone(o, t) => {
@@ -662,7 +732,32 @@ impl Suite {
                 p.renewed = true;
                 p.install();
             }
+            Told::Device(id) => {
+                (p.own, p.late_at) = (Some(id), None);
+                p.grant();
+            }
+            Told::KeyWanted => {
+                if let Some(w) = &p.web {
+                    w.key(&p.tell);
+                }
+            }
+            Told::Key(k) => {
+                if let Some(h) = &p.hidden {
+                    h.key(&k);
+                }
+            }
+            Told::SignAgain => p.signed_out(S::MusicSignAgain),
+            Told::NoPremium => {
+                (p.wish, p.m.now.status) = (None, Status::Paused);
+                p.rest();
+                p.m.engine = Engine::Broken;
+                p.toast(S::MusicNoPremium);
+            }
             Told::Engine(e) => {
+                if e == Engine::Broken && p.sound == Sound::Web {
+                    (p.wish, p.m.now.status) = (None, Status::Paused);
+                    p.rest();
+                }
                 if p.m.open() && matches!(e, Engine::TooOld | Engine::Broken) {
                     p.toast(if e == Engine::TooOld { S::MusicTooOld } else { S::MusicBroken });
                 }
@@ -679,6 +774,11 @@ impl Suite {
             Told::Said(s) => {
                 if matches!(s, Said::Active(true)) {
                     p.away = None;
+                }
+                if let Said::Active(on) = &s {
+                    p.idle_at = (!on && p.hidden.is_some()).then(|| Instant::now() + SILENCE);
+                } else if let Said::State(_) = &s {
+                    (p.away, p.idle_at) = (None, None);
                 }
                 if let Said::Refused(why) = &s {
                     crate::log(&format!("the player of Spotify: {why}"));
@@ -752,7 +852,17 @@ impl Suite {
 
     pub(super) fn music_next(&self) -> Option<Instant> {
         let Tabs::Music(p) = &self.wins[self.music_at()?].tabs else { return None };
-        let all = [p.search_at, p.poll_at, p.again_at, p.tick_at, p.m.sleep, p.m.toast.map(|t| t.1), p.silent.map(|t| t + SILENCE)];
+        let all = [
+            p.search_at,
+            p.poll_at,
+            p.again_at,
+            p.tick_at,
+            p.late_at,
+            p.idle_at,
+            p.m.sleep,
+            p.m.toast.map(|t| t.1),
+            p.silent.map(|t| t + SILENCE),
+        ];
         all.into_iter().flatten().min()
     }
 
@@ -772,6 +882,16 @@ impl Suite {
         }
         if due(&mut p.again_at) {
             p.everything();
+        }
+        if due(&mut p.idle_at) {
+            p.rest();
+        }
+        if due(&mut p.late_at) {
+            crate::log("the web player: it never came");
+            (p.wish, p.m.now.status) = (None, Status::Paused);
+            p.rest();
+            p.toast(S::MusicNoSound);
+            dirty = true;
         }
         if due(&mut p.poll_at) {
             p.ask(Ask::Playing);
@@ -1302,6 +1422,9 @@ impl Suite {
                 if ours && p.say("activate", &[]) {
                     return;
                 }
+                if ours && p.sound == Sound::Web {
+                    return p.rouse(Order::MoveTo(String::new()));
+                }
                 p.order(Order::MoveTo(id));
                 if p.m.now.here {
                     p.m.now.here = false;
@@ -1368,6 +1491,16 @@ impl Suite {
             Tune::GetPlayer => apps::open(says::DOWNLOADS),
             Tune::GetKey => apps::open(says::KEYS),
             Tune::OpenSpotify => apps::open("spotify:"),
+            Tune::Sound(v) => {
+                p.sound = v;
+                p.m.trouble = None;
+                p.start_engine();
+                self.music_put(put("sound", v.key().into()), true);
+            }
+            Tune::OtherApp => {
+                p.m.trouble = None;
+                p.m.client.clear();
+            }
             Tune::CopyReturn => {
                 clipboard::set_text(h, says::RETURN);
                 p.toast(S::MusicCopied);
@@ -1386,12 +1519,15 @@ impl Suite {
             }
             Tune::SignOut => {
                 spotify::forget();
+                p.rest();
+                hidden::forget();
                 (p.web, p.soloist, p.transport) = (None, None, None);
                 // The player has an account too: it forgets it as well, and its key with it.
                 soloist::forget();
                 let (client, volume) = (std::mem::take(&mut p.m.client), p.m.now.volume);
-                p.m = Music { place: Place::Setup, client, engine: soloist::state(), ..Music::default() };
+                p.m = Music { place: Place::Setup, client, ..Music::default() };
                 p.m.now.volume = volume;
+                p.start_engine();
                 let Self { wins, p: painter, .. } = self;
                 if let Tabs::Music(p) = &mut wins[i].tabs {
                     p.covers.clear(&mut painter.icons);

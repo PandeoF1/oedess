@@ -1,8 +1,9 @@
 //! How to begin: the account, then the sound. Spotify wants every person to declare an application of their own, and to fetch
 //! its player themselves. The least one can do is to say it in few words, and to open the right pages.
 
+use oedess_core::config::Sound;
 use oedess_core::geom::Rect;
-use oedess_core::spotify::RETURN;
+use oedess_core::spotify::{RETURN, is_client};
 use oedess_core::text::S;
 
 use super::{Account, HEAD, MusicView, Tune, Writing};
@@ -50,7 +51,7 @@ pub fn draw(v: &MusicView, ui: &mut Ui, page: Rect) -> f32 {
     let mut y = page.y + 74.0;
     let inside = matches!(v.m.account, Account::In(_));
     // The sheet lies under what it holds, and only that knows how high it is.
-    let high = [account_height(v, ui, page.w), sound_height(v, ui, page.w)];
+    let high = [account_height(v, ui, page.w), sound_height(v, ui, page.w, inside)];
     for (n, h) in high.into_iter().enumerate() {
         let r = Rect::new(page.x, y, page.w, h);
         sheet(ui, r);
@@ -77,6 +78,8 @@ fn tall(ui: &mut Ui, w: f32, s: S) -> f32 {
 fn account_height(v: &MusicView, ui: &mut Ui, w: f32) -> f32 {
     match v.m.account {
         Account::In(_) => 58.0 + 48.0,
+        // The application is known: only the button is left.
+        _ if is_client(&v.m.client) => 52.0 + tall(ui, w, S::MusicStepAgain) + 50.0 + v.m.trouble.map_or(0.0, |s| tall(ui, w, s)),
         _ => {
             let trouble = v.m.trouble.map_or(0.0, |s| tall(ui, w, s));
             52.0 + tall(ui, w, S::MusicStepApp) + 44.0 + 44.0 + tall(ui, w, S::MusicStepId) + 46.0 + 48.0 + trouble + 6.0
@@ -96,6 +99,18 @@ fn account(v: &MusicView, ui: &mut Ui, r: Rect) {
         return;
     }
     head(ui, r, 1, S::MusicStepAccount, false);
+    let leaving = v.m.account == Account::Leaving;
+    let connect = if leaving { S::MusicWaiting } else { S::MusicConnect };
+    if is_client(&v.m.client) {
+        let mut y = r.y + 52.0;
+        if let Some(s) = v.m.trouble {
+            y = words(ui, r, y, s);
+        }
+        y = words(ui, r, y, S::MusicStepAgain);
+        let w = v.pill(ui, (x, y), None, connect, true, Tune::SignIn);
+        v.pill(ui, (x + w + 8.0, y), None, S::MusicOtherApp, false, Tune::OtherApp);
+        return;
+    }
     let mut y = words(ui, r, r.y + 52.0, S::MusicStepApp);
     // The address to paste over there, ready to be taken.
     let at = Rect::new(x, y, r.w - IN - 24.0 - 96.0, 34.0);
@@ -108,8 +123,7 @@ fn account(v: &MusicView, ui: &mut Ui, r: Rect) {
     y = words(ui, r, y + 44.0, S::MusicStepId);
     v.field(ui, Rect::new(x, y, r.w - IN - 24.0, 36.0), Writing::Client, &v.m.client, S::MusicClient, None);
     y += 46.0;
-    let leaving = v.m.account == Account::Leaving;
-    v.pill(ui, (x, y), None, if leaving { S::MusicWaiting } else { S::MusicConnect }, true, Tune::SignIn);
+    v.pill(ui, (x, y), None, connect, true, Tune::SignIn);
     if let Some(s) = v.m.trouble {
         words(ui, r, y + 44.0, s);
     }
@@ -119,21 +133,31 @@ fn account(v: &MusicView, ui: &mut Ui, r: Rect) {
 type Offer = (Option<Glyph>, S, bool, Tune);
 
 /// What to say about the player, and what can be done.
-fn sound_parts(v: &MusicView) -> (S, &'static [Offer]) {
+fn sound_parts(v: &MusicView, inside: bool) -> (S, &'static [Offer]) {
+    const LIGHT: Offer = (None, S::MusicUseSoloist, false, Tune::Sound(Sound::Soloist));
+    const EASY: Offer = (None, S::MusicUseWeb, false, Tune::Sound(Sound::Web));
+    if v.c.sound == Sound::Web {
+        return match v.m.engine {
+            Engine::Broken => (S::MusicNoSound, &[(Some(Glyph::Restart), S::MusicRetry, true, Tune::Restart), LIGHT]),
+            _ if inside => (S::MusicWebReady, &[LIGHT]),
+            _ => (S::MusicWebHint, &[LIGHT]),
+        };
+    }
     const GET: Offer = (Some(Glyph::Download), S::MusicGetPlayer, true, Tune::Install);
     const PAGE: Offer = (Some(Glyph::Out), S::MusicPlayerPage, false, Tune::GetPlayer);
     const AGAIN: Offer = (Some(Glyph::Restart), S::MusicRetry, true, Tune::Restart);
     match v.m.engine {
-        Engine::Missing => (S::MusicSoundHint, &[GET, PAGE]),
+        Engine::Missing => (S::MusicSoundHint, &[GET, EASY]),
         Engine::NoKey => {
-            (S::MusicKeyHint, &[(Some(Glyph::Out), S::MusicGetKey, false, Tune::GetKey), (None, S::MusicSaveKey, true, Tune::SaveKey)])
+            const KEY: Offer = (Some(Glyph::Out), S::MusicGetKey, false, Tune::GetKey);
+            (S::MusicKeyHint, &[KEY, (None, S::MusicSaveKey, true, Tune::SaveKey), EASY])
         }
         Engine::Fetching => (S::MusicFetching, &[]),
         Engine::Starting => (S::MusicStarting, &[]),
-        Engine::Pairing => (S::MusicPairing, &[(Some(Glyph::Out), S::MusicOpenApp, true, Tune::OpenSpotify)]),
-        Engine::Ready => (S::MusicReady, &[]),
+        Engine::Pairing => (S::MusicPairing, &[(Some(Glyph::Out), S::MusicOpenApp, true, Tune::OpenSpotify), EASY]),
+        Engine::Ready => (S::MusicReady, &[EASY]),
         Engine::TooOld => (S::MusicTooOld, &[GET, PAGE]),
-        Engine::Broken => (S::MusicBroken, &[AGAIN, (Some(Glyph::Download), S::MusicGetPlayer, false, Tune::Install)]),
+        Engine::Broken => (S::MusicBroken, &[AGAIN, (Some(Glyph::Download), S::MusicGetPlayer, false, Tune::Install), EASY]),
     }
 }
 
@@ -142,8 +166,8 @@ fn own_trouble(v: &MusicView) -> Option<S> {
     v.m.trouble.filter(|_| matches!(v.m.account, Account::In(_)))
 }
 
-fn sound_height(v: &MusicView, ui: &mut Ui, w: f32) -> f32 {
-    let (s, buttons) = sound_parts(v);
+fn sound_height(v: &MusicView, ui: &mut Ui, w: f32, inside: bool) -> f32 {
+    let (s, buttons) = sound_parts(v, inside);
     let field = if v.m.engine == Engine::NoKey { 46.0 } else { 0.0 };
     let trouble = own_trouble(v).map_or(0.0, |s| tall(ui, w, s));
     52.0 + tall(ui, w, s) + field + trouble + if buttons.is_empty() { 6.0 } else { 50.0 }
@@ -151,7 +175,7 @@ fn sound_height(v: &MusicView, ui: &mut Ui, w: f32) -> f32 {
 
 fn sound(v: &MusicView, ui: &mut Ui, r: Rect, inside: bool) {
     head(ui, r, 2, S::MusicStepSound, v.m.engine == Engine::Ready);
-    let (s, buttons) = sound_parts(v);
+    let (s, buttons) = sound_parts(v, inside);
     let mut y = words(ui, r, r.y + 52.0, s);
     let x = r.x + IN;
     if v.m.engine == Engine::NoKey {

@@ -11,6 +11,7 @@ oedess-core = { path = "../core" }
 [target.'cfg(windows)'.dependencies]
 accesskit = "0.25"
 accesskit_windows = "0.35"
+webview2-com = "0.39"
 toml_edit = { version = "0.23", default-features = false }
 windows-core = "0.62"
 windows-numerics = "0.3"

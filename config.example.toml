@@ -144,6 +144,7 @@ scrollback = 5000           # lines that are remembered
 
 [music]                     # your Spotify, in a window of glass: "Music" in the launcher
 client_id = ""              # of the application you declare at developer.spotify.com, no secret: the window tells how
+sound = "web"               # web: the account is all it wants | soloist: much lighter, but wants a key
 ambience = "cover"          # cover | accent | none: the light that lies on the window
 strength = 0.5              # 0..1: how strong it is
 accent = "cover"            # colour of the controls: cover | auto (the one of oedess) | "#rrggbb"

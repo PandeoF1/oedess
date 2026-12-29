@@ -64,6 +64,11 @@ choice!(
     Side { Wide = "wide", Slim = "slim", Off = "off" }
 );
 choice!(
+    /// What plays the music: the player that Spotify makes for pages, which only wants the account, or Soloist, which weighs next to
+    /// nothing and wants a key.
+    Sound { Web = "web", Soloist = "soloist" }
+);
+choice!(
     /// Where the buttons of the music are.
     Deck { Bottom = "bottom", Top = "top" }
 );
@@ -612,6 +617,7 @@ impl Default for Terminal {
 pub struct Music {
     /// Of the application one has declared at Spotify, which wants one per person. No secret.
     pub client_id: String,
+    pub sound: Sound,
     pub ambience: Ambience,
     /// How strong that light is, 0..=1.
     pub strength: f32,
@@ -634,6 +640,7 @@ impl Default for Music {
     fn default() -> Self {
         Self {
             client_id: String::new(),
+            sound: Sound::Web,
             ambience: Ambience::Cover,
             strength: 0.5,
             accent: "cover".into(),

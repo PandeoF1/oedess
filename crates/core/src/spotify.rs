@@ -26,7 +26,8 @@ pub const API: &str = "https://api.spotify.com/v1/";
 
 const SCOPE: &str = "user-read-private user-library-read user-library-modify user-follow-read user-follow-modify user-top-read \
                      user-read-recently-played user-read-playback-state user-modify-playback-state user-read-currently-playing \
-                     playlist-read-private playlist-read-collaborative playlist-modify-private playlist-modify-public";
+                     playlist-read-private playlist-read-collaborative playlist-modify-private playlist-modify-public \
+                     streaming user-read-email";
 
 /// How many songs are asked for at once.
 pub const PAGE: usize = 50;
@@ -66,6 +67,12 @@ pub fn first(client: &str, port: u16, code: &str, verifier: &str) -> String {
 
 pub fn renew(client: &str, refresh: &str) -> String {
     form(&[("client_id", client), ("refresh_token", refresh), ("grant_type", "refresh_token")])
+}
+
+/// Whether a key that Spotify gives also opens the sound. Those of before were not asked to.
+pub fn plays(answer: &str) -> bool {
+    let scope = Json::parse(answer).map(|j| text(&j, "scope")).unwrap_or_default();
+    scope.is_empty() || scope.split(' ').any(|s| s == "streaming")
 }
 
 /// What to look for, as it goes into an address.
@@ -505,13 +512,18 @@ fn position(j: &Json) -> Position {
     Position { ms: n("position_ms", 0.0), at: n("timestamp_ms", 0.0), speed: n("speed", 1.0) }
 }
 
-/// A message of Soloist. `now`: the time, in milliseconds.
+/// The player for pages describes a song as the Web API does.
+fn item(j: &Json) -> Option<Song> {
+    entity(j).or_else(|| song(j, None))
+}
+
+/// A message of Soloist, or of the page that speaks as it does. `now`: the time, in milliseconds.
 pub fn heard(message: &str, now: f64) -> Option<Said> {
     let j = Json::parse(message)?;
     let yes = |j: &Json, k: &str| j.get(k) == Some(&Json::Bool(true));
     let context = |j: &Json| {
         let e = j.get("context")?;
-        let name = e.get("decorations").and_then(|d| d.get("identity")).map(|i| text(i, "name")).unwrap_or_default();
+        let name = e.get("decorations").and_then(|d| d.get("identity")).map_or_else(|| text(e, "name"), |i| text(i, "name"));
         Some(Named { name, uri: text(e, "uri") })
     };
     let options = |j: &Json| {
@@ -524,7 +536,7 @@ pub fn heard(message: &str, now: f64) -> Option<Said> {
         "playback_state" => {
             let (shuffle, again) = options(&j).unwrap_or_default();
             Said::State(Box::new(Now {
-                song: j.get("item").and_then(entity),
+                song: j.get("item").and_then(item),
                 context: context(&j).unwrap_or_default(),
                 status: Status::of(&text(&j, "status")),
                 position: j.get("position").map(position).unwrap_or_default(),
@@ -537,13 +549,13 @@ pub fn heard(message: &str, now: f64) -> Option<Said> {
                 device: String::new(),
             }))
         }
-        "track_changed" => Said::Song(j.get("item").and_then(entity)),
+        "track_changed" => Said::Song(j.get("item").and_then(item)),
         "playback_changed" => Said::Status(Status::of(&text(&j, "status")), now),
         "volume_changed" => Said::Volume(count(&j, "volume").min(100) as u32),
         "context_changed" => Said::Context(context(&j)?),
         "options_changed" => options(&j).map(|(s, a)| Said::Options(s, a))?,
         "position_sync" => Said::Position(position(j.get("position")?)),
-        "queue_changed" => Said::Next(j.get("upcoming")?.list().iter().filter_map(|e| entity(e.get("item")?)).collect()),
+        "queue_changed" => Said::Next(j.get("upcoming")?.list().iter().filter_map(|e| item(e.get("item")?)).collect()),
         "error" => Said::Refused(text(&j, "message")),
         _ => return None,
     })
@@ -591,6 +603,26 @@ mod tests {
         "album":{"name":"Suite bergamasque","uri":"spotify:album:4aawyAB9vmqN3uQ7FjRGTy","images":[
             {"url":"https://i.scdn.co/image/a640","width":640,"height":640},{"url":"https://i.scdn.co/image/a300","width":300,"height":300},
             {"url":"https://i.scdn.co/image/a64","width":64,"height":64}]}}"#;
+
+    #[test]
+    fn the_page_and_soloist_are_heard_alike() {
+        let t = r#"{"type":"playback_state","item":{"uri":"spotify:track:a","name":"Lune","duration_ms":9000,"artists":[{"name":"Ada","uri":"spotify:artist:b"}],
+            "album":{"uri":"spotify:album:c","name":"Suite","images":[{"url":"https://i.scdn.co/image/x","width":300,"height":300}]}},"context":{"uri":"spotify:album:c",
+            "name":"Suite"},"status":"playing","position":{"position_ms":1200,"timestamp_ms":5,"speed":1},"volume":40,"options":{"shuffle":true,"repeat":"track"},"is_active":true}"#;
+        let Some(Said::State(n)) = heard(t, 0.0) else { panic!() };
+        let s = n.song.unwrap();
+        assert_eq!((s.name.as_str(), s.by().as_str(), s.ms, n.context.name.as_str()), ("Lune", "Ada", 9000, "Suite"));
+        assert!(n.here && n.shuffle && n.again == Again::One && n.status.on() && n.position.ms == 1200.0 && !s.cover.medium.is_empty());
+        let Some(Said::Next(l)) = heard(r#"{"type":"queue_changed","upcoming":[{"item":{"uri":"spotify:track:a","name":"Lune"}}]}"#, 0.0)
+        else {
+            panic!()
+        };
+        assert_eq!(l.len(), 1);
+        // A key of before the sound was asked for.
+        assert!(
+            !plays(r#"{"access_token":"k","scope":"user-top-read"}"#) && plays(r#"{"scope":"user-top-read streaming"}"#) && plays("{}")
+        );
+    }
 
     #[test]
     fn a_song_is_the_same_in_every_box_it_comes_in() {

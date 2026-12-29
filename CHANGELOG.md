@@ -16,7 +16,7 @@ Your Spotify, in glass.
 - **The light of the window comes from the cover** that plays. Nine styles, or your own: light, accent, glass, layout, size of the covers, order of the home page.
 - **The style Œdess follows the settings**: accent color, glass, light or dark, as the terminal and the folders do, and at once.
 - **It goes on when its window is closed**, and gives back the memory that the window needed. The keys of the keyboard, the lock screen and the bar drive it.
-- The sound comes from Soloist, the player that Spotify makes for apps like this one. One button gets it from Spotify, and it renews itself. It needs a key of your own: the window tells how. Without it, oedess drives your other devices.
+- **Sign in, and it plays**: the sound comes from the web player of Spotify, that nobody sees and that is only there while there is something to play. Soloist, a much lighter player, is there for those who are willing to get a key for it.
 
 ### Better
 

@@ -542,7 +542,7 @@ strings! {
     MusicRowsHint: "In the order you turn them on.", "Dans l’ordre où vous les activez.";
     MusicAccount: "Account and sound", "Compte et son";
     MusicWelcome: "Your Spotify, in glass", "Votre Spotify, en verre";
-    MusicWelcomeHint: "Two things to set up, once. Spotify Premium is needed.", "Deux réglages à faire, une seule fois. Il faut Spotify Premium.";
+    MusicWelcomeHint: "Sign in, and it plays. Spotify Premium is needed.", "Connectez-vous, et ça joue. Il faut Spotify Premium.";
     MusicStepAccount: "Your account", "Votre compte";
     MusicStepApp: "Create an app on the Spotify dashboard, with any name, for the Web API. Paste this as its redirect URI:",
         "Créez une appli sur le tableau de bord de Spotify, avec le nom que vous voulez, pour la Web API. Collez-y cette adresse de redirection :";
@@ -575,6 +575,15 @@ strings! {
     MusicStarting: "The player is starting…", "Le lecteur démarre…";
     MusicPairing: "Only once: in the Spotify app, click the devices at the bottom right, then “Oedess”. A phone on the same Wi-Fi does as well.",
         "Une seule fois : dans l’appli Spotify, cliquez sur les appareils en bas à droite, puis sur « Oedess ». Un téléphone sur le même Wi-Fi convient aussi.";
+    MusicStepAgain: "Spotify opens in your browser: accept, and come back here. That is all.",
+        "Spotify s’ouvre dans votre navigateur : acceptez, puis revenez ici. C’est tout.";
+    MusicOtherApp: "Another Client ID", "Autre Client ID";
+    MusicWebHint: "Nothing to do: it comes with your account.", "Rien à faire : il vient avec votre compte.";
+    MusicWebReady: "Ready. The player of Spotify starts with the first song.", "Prêt. Le lecteur de Spotify démarre avec le premier titre.";
+    MusicUseSoloist: "A lighter player…", "Un lecteur plus léger…";
+    MusicUseWeb: "The one without a key", "Celui sans clé";
+    MusicNoSound: "The player of Spotify did not start.", "Le lecteur de Spotify n’a pas démarré.";
+    MusicNoPremium: "Spotify only plays here with Premium.", "Spotify ne joue ici qu’avec Premium.";
     MusicOpenApp: "Open Spotify", "Ouvrir Spotify";
     MusicReady: "Ready. The sound comes out of this PC.", "Prêt. Le son sort de ce PC.";
     MusicTooOld: "Spotify wants a newer Soloist: install it again.", "Spotify demande un Soloist plus récent : réinstallez-le.";

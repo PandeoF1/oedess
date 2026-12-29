@@ -272,7 +272,29 @@ fn one_can_listen_to_music() {
     assert!(hand.s.player(0).unwrap().m.account == Account::In("Ada Lovelace".into()));
     hand.keep("home");
 
-    // The sound, chosen from afar for the first time.
+    // The web player: there is only one once there is something to play, and then the whole order reaches it.
+    let p = hand.s.player(0).unwrap();
+    assert!(p.m.engine == Engine::Ready && p.hidden.is_none());
+    p.start("spotify:album:web".into(), "spotify:track:t1".into());
+    assert!(p.hidden.is_some() && p.device().is_none());
+    p.tell.say(Told::Device("hidden".into()));
+    hand.until("the web player", |p| p.device() == Some("hidden"));
+    hears(
+        &asked,
+        r#"PUT /me/player/play?device_id=hidden HTTP/1.1 {"context_uri":"spotify:album:web","offset":{"uri":"spotify:track:t1"}}"#,
+    );
+    let p = hand.s.player(0).unwrap();
+    // An account of before it was asked for the sound: one button brings everything back.
+    p.tell.say(Told::SignAgain);
+    hand.until("the way in", |p| p.m.account == Account::Out && p.hidden.is_none() && p.m.place == Place::Setup);
+    hand.keep("sign-again");
+    hand.spot("Sign in to Spotify");
+    let p = hand.s.player(0).unwrap();
+    p.begin(&"a".repeat(32), Sound::Soloist);
+    (p.m.trouble, p.m.now) = (None, says::Now::default());
+    hand.until("the account again", |p| p.m.account == Account::In("Ada Lovelace".into()));
+
+    // The other one, chosen from afar for the first time.
     let (at, says, heard) = soloist_of_our_own();
     let tell = hand.s.player(0).unwrap().tell.clone();
     hand.s.player(0).unwrap().soloist = Some(Soloist::meet(at, tell));

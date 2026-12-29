@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::time::Instant;
 
 use oedess_core::color::Color;
-use oedess_core::config::{Ambience, Deck, Glass, Music as Wishes, Row, Side};
+use oedess_core::config::{Ambience, Deck, Glass, Music as Wishes, Row, Side, Sound};
 use oedess_core::field::Field;
 use oedess_core::geom::Rect;
 use oedess_core::motion::Spring;
@@ -144,6 +144,10 @@ pub enum Tune {
     GetKey,
     /// The app of Spotify, where the player is chosen once.
     OpenSpotify,
+    /// Another player.
+    Sound(Sound),
+    /// Another application of Spotify than the one that is known.
+    OtherApp,
     SaveKey,
     Restart,
 }
