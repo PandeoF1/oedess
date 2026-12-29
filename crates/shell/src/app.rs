@@ -339,6 +339,8 @@ pub struct App {
     layout_at: Option<Instant>,
     /// Until when the live picture stands still for a screenshot.
     shot_until: Option<Instant>,
+    /// What moves in place of the wallpaper, and when that was looked up. See `wallpaper::films`.
+    films: (Vec<RECT>, Instant),
     /// Our windows are left out of captures.
     hidden: bool,
     seen: Vec<bool>,
@@ -591,6 +593,7 @@ impl App {
             tray_at: None,
             layout_at: None,
             shot_until: None,
+            films: (wallpaper::films(), now),
             hidden: false,
             seen: Vec::new(),
             tray_click: None,
@@ -944,6 +947,15 @@ impl App {
             self.shot_until = None;
             self.covered();
         }
+        // Nobody says when one starts or ends. Whenever something else has woken us up will do.
+        if self.films.1.elapsed() > Duration::from_secs(2) {
+            let films = wallpaper::films();
+            let same = films == self.films.0;
+            self.films = (films, now);
+            if !same {
+                self.covered();
+            }
+        }
         for s in self.screens.iter_mut().filter(|s| due(s.live_idle)) {
             s.stop_live();
         }
@@ -1127,11 +1139,12 @@ impl App {
             {
                 w.wake(&self.p.gfx, false)?;
             }
+            let whole = ((screen.right - screen.left) as f32, (screen.bottom - screen.top) as f32);
             let (view, scene) = (&s.desk, &mut s.scene);
             if let Some(s) = s.widgets.as_mut().filter(|s| !covered && (s.dirty || s.moving)) {
                 let e = env(theme, lang, pace, wallpaper);
                 let mut held = |ui: &mut Ui| view.draw(ui, model, Layer::Held);
-                match view.floating().filter(|_| wallpaper.is_some()) {
+                match view.floating().filter(|_| wallpaper.is_some() && s.picture.target > 0.0) {
                     Some(r) => s.paint_over(&mut self.p, screen, e, |ui| view.draw(ui, model, Layer::Lying), Some((r, &mut held)))?,
                     None => s.paint(&mut self.p, screen, e, |ui| {
                         view.draw(ui, model, Layer::Lying);
@@ -1150,7 +1163,7 @@ impl App {
                         *scene = Some(Backdrop::like(&self.p.gfx, below)?);
                     }
                     if let Some(b) = scene {
-                        b.compose(&self.p.gfx, below, kept, theme.frost, Rect::new(0.0, 0.0, 1.0, 1.0))?;
+                        b.compose(&self.p.gfx, below, kept, whole, theme.frost, Rect::new(0.0, 0.0, 1.0, 1.0))?;
                     }
                     fresh.push(i);
                 }
@@ -1460,7 +1473,9 @@ impl App {
             // Once Explorer shows nothing any more, the whole desktop is ours, on every monitor.
             let ours = cfg.desktop.icons != DeskIcons::Windows;
             if ours || desk && cfg.widgets.enabled {
-                let at = [r.left, r.top, sw, r.bottom - r.top];
+                // A window that covers all of a monitor passes for a game: Wallpaper Engine and its kind would stand still for it. This one
+                // covers neither the monitor nor what the dock leaves of it, whichever edge that is on.
+                let at = [r.left, r.top, sw - SHY, r.bottom - r.top - SHY];
                 let level = if desk { Level::Desktop } else { Level::Bare };
                 if desk && s.widgets.as_ref().is_some_and(Surface::bare) {
                     s.widgets = None;
@@ -2426,6 +2441,8 @@ impl App {
         let rects: Vec<RECT> = if blur || may_live || self.cfg.widgets.enabled { up.map(visible_rect).collect() } else { Vec::new() };
         let windows = self.settings.iter().map(|s| &s.0).chain(self.tasks.iter().map(|t| &t.0)).chain(self.probe.iter().map(|t| &t.0));
         let windows: Vec<_> = windows.map(|s| (s.hwnd, shrink(s.screen_rect(), MARGIN * s.scale))).collect();
+        let films = &self.films.0;
+        let film = |r: &RECT| films.iter().any(|f| overlap(f, r));
         // While a screenshot is taken the picture stands still, and new glass makes do with the blur of the system.
         let shot = self.shot_until.is_some();
         // The rectangle to watch, if a window is behind this glass and the live picture is worth having.
@@ -2436,7 +2453,7 @@ impl App {
             let inside =
                 RECT { left: r.left.max(at.left), top: r.top.max(at.top), right: r.right.min(at.right), bottom: r.bottom.min(at.bottom) };
             let ready = !seen.is_empty() && (s.live || seen.iter().any(|a| contains(a, &inside)));
-            let behind = rects.iter().any(|w| overlap(w, &r)) || windows.iter().any(|(h, w)| *h != s.hwnd && overlap(w, &r));
+            let behind = film(&r) || rects.iter().any(|w| overlap(w, &r)) || windows.iter().any(|(h, w)| *h != s.hwnd && overlap(w, &r));
             let watched = behind.then(|| shrink(r, -reach * s.scale));
             if alone {
                 return watched;
@@ -2473,7 +2490,11 @@ impl App {
                 // As far as the names of the icons go.
                 mine.extend(judge(d, r, ready, 84.0, alone && seen).filter(|_| seen));
             }
-            if s.widgets.is_some() {
+            if let Some(w) = &mut s.widgets {
+                // They lie on it, and only know the wallpaper.
+                let target = if blur && film(&s.at.rect) { 0.0 } else { 1.0 };
+                w.dirty |= w.picture.target != target;
+                w.picture.target = target;
                 let r = shrink(s.work_area(), 2.0);
                 s.widgets_covered = !s.widgets_raised && rects.iter().any(|w| contains(w, &r));
             }
@@ -2489,7 +2510,8 @@ impl App {
         }
         // Our own windows look for themselves.
         let all = self.lookers();
-        let own = |h: &HWND, r: &RECT| rects.iter().any(|w| overlap(w, r)) || windows.iter().any(|(o, w)| o != h && overlap(w, r));
+        let own =
+            |h: &HWND, r: &RECT| film(r) || rects.iter().any(|w| overlap(w, r)) || windows.iter().any(|(o, w)| o != h && overlap(w, r));
         let over = all.iter().filter(|(h, r, k)| own(h, &shrink(*r, MARGIN * k))).map(|(h, ..)| h.0 as isize).collect::<Vec<_>>();
         self.glaze(&all, &over, blur);
         if !may_live {
@@ -2880,6 +2902,9 @@ fn home(screens: &[Screen], r: &RECT) -> usize {
     };
     (0..screens.len()).min_by_key(|i| far(&screens[*i])).unwrap_or(0)
 }
+
+/// How far the desktop stays from the right and from the bottom, in pixels.
+const SHY: i32 = 4;
 
 fn shrink(r: RECT, by: f32) -> RECT {
     let d = by as i32;

@@ -9,6 +9,8 @@ The dates are those of the work. What can be downloaded is on the [releases page
 ### Fixed
 
 - In the list of Alt+Tab, the glass of our windows showed what lay behind them. It shows the wallpaper there.
+- Animated wallpapers, as those of Wallpaper Engine, could stand still: the window of our widgets covered the whole screen, as a game does.
+- The glass follows an animated wallpaper instead of showing the one of Windows.
 - Temperatures stood too far from their level in the bar.
 - The phone in the bar looks like one.
 

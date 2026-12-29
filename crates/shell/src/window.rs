@@ -960,7 +960,7 @@ impl Surface {
                 self.under = Some((p.gfx.texture(self.px.0, self.px.1, None, false)?, Backdrop::like(&p.gfx, below)?));
             }
             let (copy, both) = self.under.as_ref().unwrap();
-            let (w, h) = self.size();
+            let (w, h) = (sw / self.scale, sh / self.scale);
             // As far as the glass looks, and its blur.
             let r = r.inset(-60.0);
             let area = Rect::new(r.x / w, r.y / h, r.w / w, r.h / h);
@@ -968,7 +968,7 @@ impl Surface {
                 let back: ID3D11Texture2D = self.swap.GetBuffer(0)?;
                 p.gfx.ctx.CopyResource(&copy.tex, &back);
             }
-            both.compose(&p.gfx, below, copy, env.theme.dock.frost, area)?;
+            both.compose(&p.gfx, below, copy, (sw, sh), env.theme.dock.frost, area)?;
             target.clear = false;
             let e = Env {
                 backdrop: Some(both),

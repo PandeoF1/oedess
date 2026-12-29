@@ -492,7 +492,12 @@ impl Gfx {
 
     /// All of `src` over the part `at` of `dst`, in pixels: left, top, width, height. It may go past the edges.
     pub fn put(&self, src: &Texture, dst: &Texture, at: [f32; 4], blend: bool) -> Result<()> {
-        self.pass_at(src, dst, [0.0, 0.0, 0.0, -1.0], Rect::new(0.0, 0.0, 1.0, 1.0), blend, at)
+        self.put_in(src, dst, at, Rect::new(0.0, 0.0, 1.0, 1.0), blend)
+    }
+
+    /// The same, inside `area` (0..=1) of `dst`.
+    pub(super) fn put_in(&self, src: &Texture, dst: &Texture, at: [f32; 4], area: Rect, blend: bool) -> Result<()> {
+        self.pass_at(src, dst, [0.0, 0.0, 0.0, -1.0], area, blend, at)
     }
 
     /// Lets shaders read a texture that somebody else has made.

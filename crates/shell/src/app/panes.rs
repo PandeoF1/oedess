@@ -49,7 +49,7 @@ impl Pane {
     }
 
     fn sees(&self) -> bool {
-        self.behind.some() && self.has()
+        self.behind.some() && !self.behind.film && self.has()
     }
 
     fn has(&self) -> bool {
@@ -199,10 +199,14 @@ impl App {
             if look {
                 let (own, area) = reach(whole, scale, self.screens[home(&self.screens, &whole)].at.rect);
                 self.panes[i].look_at = None;
+                let film = self.panes[i].behind.film;
                 if let Err(e) = self.panes[i].behind.look(hwnd, own, area) {
                     crate::log(&format!("the windows behind cannot be seen, Windows blurs instead: {e}"));
                     self.blind = true;
                     return self.covered();
+                }
+                if self.panes[i].behind.film != film {
+                    self.covered();
                 }
             }
             self.take_behind(i, whole, scale);
@@ -221,7 +225,7 @@ impl App {
         if let Some(t) = p.behind.doubt() {
             p.look_at = Some(p.look_at.map_or(t, |l| l.min(t)));
         }
-        if !changed || !p.behind.some() {
+        if !changed || !p.behind.some() || p.behind.film {
             return;
         }
         let frost = self.theme.frost;

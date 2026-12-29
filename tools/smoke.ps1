@@ -49,6 +49,14 @@ public static class Win {
         return false;
     }
     [DllImport("user32.dll")] static extern bool GetWindowDisplayAffinity(IntPtr h, out uint a);
+    [DllImport("user32.dll")] static extern IntPtr GetShellWindow();
+    [DllImport("user32.dll")] static extern IntPtr SetParent(IntPtr h, IntPtr to);
+    [DllImport("user32.dll")] static extern bool IsChild(IntPtr of, IntPtr h);
+    [DllImport("user32.dll", EntryPoint = "GetWindowRect")] static extern bool Bounds(IntPtr h, out RECT r);
+    // Where the programs that animate the wallpaper put their window.
+    public static bool Under(IntPtr h, int w, int t) { SetWindowLong(h, -16, 0x50000000); SetParent(h, GetShellWindow()); SetWindowPos(h, IntPtr.Zero, 0, 0, w, t, 0x0070); return IsChild(GetShellWindow(), h); }
+    // Whether it hides all of a part of the screen, as a game does.
+    public static bool Fills(IntPtr h, int l, int t, int r, int b) { RECT a; return Bounds(h, out a) && a.L <= l && a.T <= t && a.R >= r && a.B >= b; }
     public static bool Hidden(IntPtr h) { uint a; return GetWindowDisplayAffinity(h, out a) && a != 0; }
     [DllImport("user32.dll")] static extern int GetWindowRgnBox(IntPtr h, out RECT r);
     [DllImport("user32.dll")] static extern int SetWindowLong(IntPtr h, int i, int v);
@@ -885,6 +893,28 @@ foreach (`$r in @(200, 0, 1400, 850), @(200, 850, 1400, 230)) {
     Write-Host "        difference the widgets make behind the glass: $([int]($sum / 400))"
     Check 'widgets show through the windows above them' ($sum / 400 -gt 6)
     Send '{ESC}'
+    # An animated wallpaper is a window under the icons, and stands still behind a game: nothing of ours may pass for one.
+    Edit-Config '(\[widgets\]\s*enabled = )false' '${1}true'
+    $desk = [IntPtr]::Zero
+    [void](Until 10 { foreach ($n in 'Desktop', 'Bureau') { $o = [Win]::Ours($n); if ($o -ne [IntPtr]::Zero) { $script:desk = $o } }; $script:desk -ne [IntPtr]::Zero })
+    $area = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+    Check 'the desktop does not pass for a game' ($desk -ne [IntPtr]::Zero -and -not [Win]::Fills($desk, 0, 0, 1920, 1080) -and -not [Win]::Fills($desk, $area.Left, $area.Top, $area.Right, $area.Bottom))
+    [void][Win]::SetCursorPos(960, 500)
+    $rests = Until 8 { [Win]::IsWindowVisible($dock) -and -not [Win]::Hidden($dock) }
+    $film = "Add-Type -AssemblyName System.Windows.Forms; `$f = New-Object Windows.Forms.Form -Property @{ Text = 'Film'; FormBorderStyle = 'None'; StartPosition = 'Manual'; Left = 0; Top = 0; Width = 900; Height = 600 }; `$t = New-Object Windows.Forms.Timer -Property @{ Interval = 30 }; `$n = 0; `$t.add_Tick({ `$script:n += 9; `$f.BackColor = [Drawing.Color]::FromArgb(`$script:n % 256, 90, 160) }); `$t.Start(); [void]`$f.ShowDialog()"
+    $busy = Start-Process powershell.exe -PassThru -WindowStyle Minimized -ArgumentList '-NoProfile', '-EncodedCommand', ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($film)))
+    [void](Until 20 { [Win]::Named('Film') -ne [IntPtr]::Zero }); Start-Sleep 1
+    $h = [Win]::Named('Film'); [void][Win]::ShowWindow($h, 9)
+    $under = [Win]::Under($h, 1920, 1080)
+    $since = [Diagnostics.Stopwatch]::StartNew()
+    $follows = Until 12 { [Win]::Hidden($dock) }
+    Write-Host ("        at rest before: $rests, under the icons: $under, followed after {0:N1} s" -f $since.Elapsed.TotalSeconds)
+    Shot '28-animated-wallpaper'
+    Check 'the glass follows an animated wallpaper' ($rests -and $under -and $follows)
+    Check 'and keeps answering meanwhile' ([Win]::Answers())
+    $busy | Stop-Process -Force -ErrorAction SilentlyContinue
+    Check 'and rests when it is gone' (Until 12 { -not [Win]::Hidden($dock) })
+    Edit-Config '(\[widgets\]\s*enabled = )true' '${1}false'
     # Something keeps the screen from being copied, for a while: panels then look at the windows behind them as those above do.
     Start-Process $Exe -ArgumentList '--quit' -Wait; [void]$p.WaitForExit(5000)
     $env:OEDESS_LIVE = 'held'; Start-Oedess; $env:OEDESS_LIVE = '1'

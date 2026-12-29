@@ -863,7 +863,7 @@ impl Suite {
     /// Shows the pictures of the windows behind once there are some, and whatever Windows can do until then. When others come, what
     /// was seen last does better for a moment than a flash of the desktop.
     fn shine(&mut self, i: usize) {
-        let seen = self.wins[i].behind.as_ref().is_some_and(|b| b.picture.is_some() && b.area.right > b.area.left);
+        let seen = self.wins[i].behind.as_ref().is_some_and(|b| b.picture.is_some() && !b.film && b.area.right > b.area.left);
         let w = &mut self.wins[i];
         let clear = w.clear;
         let target = if clear && !seen { 0.0 } else { 1.0 };
@@ -927,6 +927,9 @@ impl Suite {
         // Without the wallpaper there would be a hole where it belongs.
         let changed = b.take(&p.gfx);
         let whole = b.some() && wall.is_none_or(|w| w.0.is_some());
+        if b.film {
+            return self.shine(i);
+        }
         if let Some(t) = b.doubt() {
             w.look_at = Some(w.look_at.map_or(t, |l| l.min(t)));
         }

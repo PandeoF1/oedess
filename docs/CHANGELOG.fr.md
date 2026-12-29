@@ -9,6 +9,8 @@ Les dates sont celles du travail. Ce qui peut être téléchargé se trouve sur 
 ### Corrigé
 
 - Dans la liste d'Alt+Tab, la vitre de nos fenêtres montrait ce qu'il y avait derrière elles. Elle y montre le fond d'écran.
+- Les fonds d'écran animés, comme ceux de Wallpaper Engine, pouvaient rester figés : la fenêtre de nos widgets couvrait tout l'écran, comme un jeu.
+- Le verre suit un fond d'écran animé au lieu de montrer celui de Windows.
 - Les températures étaient trop loin de leur niveau dans la barre.
 - Le téléphone de la barre ressemble à un téléphone.
 
