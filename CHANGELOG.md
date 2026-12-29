@@ -4,7 +4,7 @@ What changed for the people who use oedess, version by version. [En français](d
 
 The dates are those of the work. What can be downloaded is on the [releases page](https://github.com/PandeoF1/oedess/releases).
 
-## Next
+## 0.6.0 - 2026-12-29
 
 Your Spotify, in glass.
 
@@ -19,7 +19,8 @@ Your Spotify, in glass.
 - **Sign in, and it plays**: the sound comes from the web player of Spotify, that nobody sees and that is only there while there is something to play. Soloist, a much lighter player, is there for those who are willing to get a key for it.
 - Playlists, albums and artists are put in order by hand, in the list on the side. The library, the lists and the covers are there at once the next time.
 - The volume is as fine at the bottom as at the top, for music in the background.
-- One song gives way to the next: cover, name, light and controls change together.
+- One song gives way to the next, at each frame of the screen: cover, name, light and controls change together.
+- Shuffle has its color on the page of a list too, and is remembered until the player is there.
 - Emojis have their colors, everywhere in oedess.
 
 ### Better

@@ -1,6 +1,6 @@
 <p align="center"><img src="assets/logo.png" width="112" alt=""></p>
 <h1 align="center">Œdess</h1>
-<p align="center">A liquid glass desktop for Windows 11: dock, menu bar, launcher, terminal, files and music.<br>One 3.1 MB program written in Rust, without a web view, WinUI or a background service.</p>
+<p align="center">A liquid glass desktop for Windows 11: dock, menu bar, launcher, terminal, files and music.<br>One 3.9 MB program written in Rust, without WinUI or a background service. Only the music borrows a web view, while it plays.</p>
 <p align="center">
   <a href="https://oedess.pandeo.fr">Website</a> ·
   <a href="https://github.com/PandeoF1/oedess/releases">Download</a> ·

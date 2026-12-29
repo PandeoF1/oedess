@@ -478,6 +478,17 @@ fn one_can_listen_to_music() {
     hears(&heard, r#""command":"pause""#);
     hand.click("Shuffle");
     hears(&heard, r#""command":"set_shuffle","enabled":true"#);
+    // The one of the list has the same colour, and what the player said before it heard of it changes nothing.
+    says.send(state("spotify:track:t2", "Song 2", 2)).unwrap();
+    says.send(r#"{"type":"playback_changed","status":"paused"}"#.into()).unwrap();
+    hand.until("the pause", |p| p.m.now.status == Status::Paused);
+    hand.rest();
+    let lit: Vec<_> = hand.s.wins[0].s.nodes.iter().filter(|n| n.label == "Shuffle").map(|n| n.checked).collect();
+    assert_eq!(lit, [Some(true), Some(true)]);
+    hand.keep("shuffled");
+    // To play the list is to play any song of it.
+    let songs = hand.s.player(0).unwrap().m.lists[&Place::Open("spotify:playlist:playlist1".into())].songs.len();
+    assert!(songs > 1 && !hand.s.player(0).unwrap().any_of("spotify:playlist:playlist1").is_empty());
     hand.click("Next");
     hears(&heard, r#""command":"skip_next""#);
     let (x, y) = hand.spot("Volume");
@@ -570,11 +581,15 @@ fn one_can_listen_to_music() {
     hand.until("another song", |p| p.m.now.song.as_ref().is_some_and(|s| s.name == "Song 0"));
     // One gives way to the other, and does not take its place at once.
     let m = &hand.s.player(0).unwrap().m;
-    assert!(m.last.as_ref().is_some_and(|s| s.name != "Song 0") && m.turn.value < 1.0);
+    assert!(m.last.as_ref().is_some_and(|s| s.name != "Song 0") && m.turn.value < 1.0 && m.face.value < 1.0);
     if let (Some(to), Some(i)) = (std::env::var_os("OEDESS_SEEN"), SEEN.take()) {
         crate::gfx::image::save_png(&i, &PathBuf::from(to).join("between.png")).unwrap();
     }
+    // Each frame of the screen has one of ours.
+    assert!(hand.s.wins[0].s.moving && hand.s.sleep().0 == 0);
     hand.rest();
+    let p = hand.s.player(0).unwrap();
+    assert!(p.m.face.settled() && p.m.face.target == 1.0 && p.faceless.is_none());
     hand.s.still = true;
     hand.click("Full view");
     hand.until("the large cover", |p| p.covers.all[2].values().any(|s| s.id.is_some()));

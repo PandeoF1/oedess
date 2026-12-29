@@ -1229,7 +1229,9 @@ impl Suite {
     /// How long there is nothing to do, and the folders to watch meanwhile.
     fn sleep(&self) -> (u32, Vec<HANDLE>) {
         let now = Instant::now();
-        let frames = self.wins.iter().filter(|w| w.s.dirty && !w.hidden).map(|w| w.not_before.unwrap_or(now));
+        // What moves is drawn at each frame of the screen, whatever its pace: `next_frame` waits for it.
+        let frames = self.wins.iter().filter(|w| w.s.dirty && !w.hidden);
+        let frames = frames.map(|w| if w.s.moving { now } else { w.not_before.unwrap_or(now) });
         let next = frames.chain(self.rest_at).chain(self.reload_at).chain(self.front_at).chain(self.floods.iter().map(|f| f.1));
         let next = next
             .chain(self.wins.iter().flat_map(|w| w.look_at.into_iter().chain(w.take_at)))

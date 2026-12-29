@@ -33,6 +33,8 @@ const TICK: Duration = Duration::from_millis(500);
 const SILENCE: Duration = Duration::from_secs(5 * 60);
 /// The web player usually takes two seconds.
 const LATE: Duration = Duration::from_secs(40);
+/// How long the last cover stays while the next one is on its way.
+const FACELESS: Duration = Duration::from_millis(900);
 /// Between two looks at what plays on another device.
 const FAR: Duration = Duration::from_secs(5);
 const FAR_AND_QUIET: Duration = Duration::from_secs(30);
@@ -108,6 +110,12 @@ impl Covers {
         }
     }
 
+    /// Whether there is something to show for it, in the size of the bar where it plays at least, or there never will be.
+    fn there(&self, c: &Cover) -> bool {
+        let all = [&c.small, &c.medium, &c.large];
+        all.iter().all(|u| u.is_empty()) || all.iter().zip(&self.all).any(|(u, all)| all.get(u.as_str()).is_some_and(|s| s.id.is_some()))
+    }
+
     fn tones(&self, c: &Cover) -> Option<[Color; 2]> {
         [&c.small, &c.medium, &c.large].iter().zip(&self.all).find_map(|(url, all)| all.get(url.as_str())?.tones)
     }
@@ -120,6 +128,13 @@ impl Covers {
             }
         }
     }
+}
+
+/// Shuffled or not, as one wants it. The player only takes that once it plays: until it says the same, this is what counts.
+struct Mix {
+    on: bool,
+    told: Option<Instant>,
+    tries: u8,
 }
 
 /// A slider that is held: where it is, how far it goes, and what it does.
@@ -153,8 +168,11 @@ pub(super) struct Player {
     unsaved: Vec<(String, Option<Value>)>,
     /// To be done as soon as one knows on what.
     wish: Option<Order>,
+    mix: Option<Mix>,
     /// Another device was chosen by hand.
     away: Option<String>,
+    /// Since when the song on display has been without its cover.
+    faceless: Option<Instant>,
     search_at: Option<Instant>,
     poll_at: Option<Instant>,
     /// When to ask again for what one keeps.
@@ -188,7 +206,9 @@ impl Player {
             renewed: false,
             unsaved: vec![],
             wish: None,
+            mix: None,
             away: None,
+            faceless: None,
             search_at: None,
             poll_at: None,
             again_at: None,
@@ -436,6 +456,36 @@ impl Player {
         }
     }
 
+    /// Has our player shuffle as one wants it, if it does not yet and plays.
+    fn mixes(&mut self) {
+        let Some(mut m) = self.mix.take() else { return };
+        if self.m.now.here && m.tries > 0 && self.m.now.shuffle == m.on {
+            return;
+        }
+        // Asked for three times, and it still says otherwise: it knows better.
+        if m.tries == 3 {
+            return;
+        }
+        self.m.now.shuffle = m.on;
+        let ready = self.m.now.here && self.m.now.song.is_some() && self.m.now.status != Status::Buffering;
+        if ready && m.told.is_none_or(|t| t.elapsed() > Duration::from_secs(2)) && self.say("set_shuffle", &[("enabled", Json::Bool(m.on))])
+        {
+            (m.told, m.tries) = (Some(Instant::now()), m.tries + 1);
+        }
+        self.mix = Some(m);
+    }
+
+    /// Any song of a list that is to be shuffled: what it starts with should not always be the same.
+    fn any_of(&self, uri: &str) -> String {
+        let songs = self.m.lists.get(&Place::Open(uri.into())).map_or(&[][..], |l| &l.songs);
+        let songs: Vec<&Song> = songs.iter().filter(|s| s.uri.starts_with("spotify:track:")).collect();
+        if songs.is_empty() || says::kind(uri) == "artist" {
+            String::new()
+        } else {
+            songs[spotify::now() as usize % songs.len()].uri.clone()
+        }
+    }
+
     /// Goes on, stops, skips... on the device that has the music.
     fn control(&mut self, t: &Tune) {
         let now = spotify::now();
@@ -463,7 +513,13 @@ impl Player {
             Tune::Shuffle => {
                 let v = !self.m.now.shuffle;
                 self.m.now.shuffle = v;
-                if ours { self.sing("set_shuffle", &[("enabled", Json::Bool(v))]) } else { far(self, "shuffle", "state", v.to_string()) }
+                if ours {
+                    self.mix = Some(Mix { on: v, told: None, tries: 0 });
+                    self.mixes();
+                } else {
+                    self.mix = None;
+                    far(self, "shuffle", "state", v.to_string())
+                }
             }
             Tune::Again => {
                 let v = self.m.now.again.next();
@@ -785,7 +841,11 @@ impl Suite {
                     crate::log(&format!("the player of Spotify: {why}"));
                 }
                 let before = p.m.now.song.as_ref().map(|s| s.uri.clone());
+                let turned = matches!(s, Said::State(_) | Said::Options(..) | Said::Status(..));
                 p.m.now.hear(s);
+                if turned {
+                    p.mixes();
+                }
                 if let Some(s) = p.m.now.song.clone().filter(|s| Some(&s.uri) != before.as_ref()) {
                     p.hearts(&[s]);
                 }
@@ -863,6 +923,7 @@ impl Suite {
             p.m.sleep,
             p.m.toast.map(|t| t.1),
             p.silent.map(|t| t + SILENCE),
+            p.faceless.map(|t| t + FACELESS),
         ];
         all.into_iter().flatten().min()
     }
@@ -892,6 +953,11 @@ impl Suite {
             (p.wish, p.m.now.status) = (None, Status::Paused);
             p.rest();
             p.toast(S::MusicNoSound);
+            dirty = true;
+        }
+        if p.faceless.is_some_and(|t| t + FACELESS <= now) {
+            // It will do without.
+            (p.m.face.target, p.faceless) = (1.0, None);
             dirty = true;
         }
         if due(&mut p.poll_at) {
@@ -928,6 +994,15 @@ impl Suite {
             p.m.last = std::mem::replace(&mut p.m.shown, p.m.now.song.clone());
             p.m.turn.jump(0.0);
             p.m.turn.target = 1.0;
+            let same = matches!((&p.m.shown, &p.m.last), (Some(a), Some(b)) if a.cover == b.cover);
+            if !same {
+                p.m.face.jump(0.0);
+                p.faceless = Some(Instant::now());
+            }
+        }
+        let there = |p: &Player| p.m.shown.as_ref().is_none_or(|s| p.covers.there(&s.cover));
+        if p.faceless.is_some_and(|t| t.elapsed() > FACELESS || there(p)) {
+            (p.m.face.target, p.faceless) = (1.0, None);
         }
         let l = layout(size, &wishes, p.m.open());
         let (page, side) = p.m.depth.get();
@@ -940,10 +1015,13 @@ impl Suite {
             p.m.side_scroll.jump(p.m.side_scroll.target);
             p.m.dawn.jump(1.0);
             p.m.turn.jump(1.0);
+            p.m.face.jump(1.0);
+            p.faceless = None;
         }
         p.m.scroll.step(dt);
         p.m.side_scroll.step(dt);
         p.m.turn.step(dt);
+        p.m.face.step(dt);
         // The light and the controls change together.
         if p.m.dawn.step(dt) {
             if wishes.accent == "cover" {
@@ -955,7 +1033,7 @@ impl Suite {
 
     pub(super) fn music_moves(&self, i: usize) -> bool {
         let Tabs::Music(p) = &self.wins[i].tabs else { return false };
-        !p.m.scroll.settled() || !p.m.side_scroll.settled() || !p.m.dawn.settled() || !p.m.turn.settled()
+        !p.m.scroll.settled() || !p.m.side_scroll.settled() || !p.m.dawn.settled() || !p.m.turn.settled() || !p.m.face.settled()
     }
 
     /// After a frame: what it lacked, and what one will want to see next.
@@ -1359,10 +1437,12 @@ impl Suite {
                     p.control(&Tune::Shuffle);
                 }
                 if uri.is_empty() {
-                    let songs = p.m.songs(From::Page).iter().take(100).map(|s| s.uri.clone()).collect();
-                    p.start_these(songs, 0);
+                    let songs: Vec<String> = p.m.songs(From::Page).iter().take(100).map(|s| s.uri.clone()).collect();
+                    let at = if shuffle { spotify::now() as usize % songs.len().max(1) } else { 0 };
+                    p.start_these(songs, at);
                 } else {
-                    p.start(uri, String::new());
+                    let first = if shuffle { p.any_of(&uri) } else { String::new() };
+                    p.start(uri, first);
                 }
                 self.music_plays(i);
             }

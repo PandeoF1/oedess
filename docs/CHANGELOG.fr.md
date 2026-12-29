@@ -4,7 +4,7 @@ Ce qui change pour ceux qui utilisent oedess, version par version. [In English](
 
 Les dates sont celles du travail. Ce qui peut être téléchargé se trouve sur la [page des versions](https://github.com/PandeoF1/oedess/releases).
 
-## Prochaine version
+## 0.6.0 - 2026-12-29
 
 Votre Spotify, en verre.
 
@@ -21,6 +21,7 @@ Votre Spotify, en verre.
 - Le volume est aussi précis en bas qu'en haut, pour la musique de fond.
 - Un titre laisse la place au suivant : pochette, nom, lumière et boutons changent ensemble.
 - Les emojis ont leurs couleurs, partout dans Œdess.
+- L’aléatoire a sa couleur sur la page d’une liste aussi, et il est retenu jusqu’à ce que le lecteur soit là.
 
 ### Mieux
 
