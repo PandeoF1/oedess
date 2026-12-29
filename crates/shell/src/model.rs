@@ -14,6 +14,7 @@ use oedess_core::tiling::Tile;
 use crate::gfx::icons::IconId;
 use crate::sys::gpu::Card;
 use crate::sys::player::Track;
+use crate::views::music::Tune;
 
 pub const SAMPLES: usize = 48;
 
@@ -391,6 +392,8 @@ pub enum Do {
     More,
     /// Hidden files too.
     Hidden(bool),
+
+    Music(Tune),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -732,6 +735,8 @@ pub enum Hit {
 
 #[derive(Clone, Debug, Default)]
 pub struct Launcher {
+    /// The program on its way to the dock, by its target, and the pointer that takes it there.
+    pub held: Option<(String, (f32, f32))>,
     pub query: String,
     /// All of it is selected: what is typed next takes its place.
     pub selected: bool,

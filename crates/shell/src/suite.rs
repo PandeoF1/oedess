@@ -1,10 +1,11 @@
-//! The process of the terminal and of the files.
+//! The process of the terminal, of the files and of the music.
 //!
 //! One graphics device, one loop and one set of letters for all of their windows. It is meant to cost nothing while nothing
 //! happens: no timer, no animation left running, and no frame for a window that cannot be seen, be it minimised or behind a
 //! game that fills the screen.
 
 mod files;
+mod music;
 mod terminal;
 
 use std::cell::RefCell;
@@ -41,6 +42,7 @@ use crate::sys::{config_dir, look, wallpaper};
 use crate::ui::{Role, id};
 use crate::views::files::Place;
 use crate::views::frame::{self, Choice, Frame, Pop, STRIP};
+use crate::views::music::MusicView;
 use crate::views::terminal::cell_px;
 use crate::window::*;
 use files::{Icons, Pane, Reading};
@@ -50,6 +52,8 @@ use terminal::Session;
 const WM_PTY: u32 = WM_APP + 30;
 /// A folder has been read, or the places have.
 const WM_READ: u32 = WM_APP + 31;
+/// Spotify has said something.
+const WM_MUSIC: u32 = WM_APP + 41;
 
 /// Between two frames that nobody asked for: text that scrolls by faster than one can read.
 const LAZY: Duration = Duration::from_millis(16);
@@ -70,6 +74,7 @@ struct Wall {
 enum Tabs {
     Terminal(Vec<Session>),
     Files(Vec<Pane>),
+    Music(Box<music::Player>),
 }
 
 impl Tabs {
@@ -77,6 +82,7 @@ impl Tabs {
         match self {
             Self::Terminal(v) => v.len(),
             Self::Files(v) => v.len(),
+            Self::Music(_) => 1,
         }
     }
 
@@ -84,6 +90,7 @@ impl Tabs {
         match self {
             Self::Terminal(_) => Kind::Terminal,
             Self::Files(_) => Kind::Files,
+            Self::Music(_) => Kind::Music,
         }
     }
 }
@@ -160,6 +167,10 @@ pub struct Suite {
     cfg: Config,
     sys: System,
     theme: Theme,
+    /// That of the music, when it is there.
+    music: Option<Theme>,
+    /// How much the wallpapers are blurred.
+    frost: f32,
     lang: Lang,
     still: bool,
     /// Font size of the terminals, and size of a character.
@@ -300,7 +311,9 @@ pub fn run(kind: Kind, folder: &str) -> Result<()> {
             next_frame();
         }
     }
-    // The windows are gone. What remains is not worth the time it takes to put away.
+    // The windows are gone. What remains is not worth the time it takes to put away, and must not be: once a program ends, the
+    // graphics driver is already on its way out, and whoever still calls it falls.
+    std::mem::forget(SUITE.take());
     std::process::exit(0);
 }
 
@@ -314,6 +327,8 @@ impl Suite {
         let (tx, rx) = channel();
         let mut me = Self {
             theme: Theme::resolve(&cfg, &sys),
+            music: None,
+            frost: f32::NAN,
             lang: Lang::pick(&cfg.language, &look::language()),
             still: false,
             size: cfg.terminal.size,
@@ -360,12 +375,9 @@ impl Suite {
 
     /// Draws what the settings say from now on.
     fn settle(&mut self) -> Result<()> {
-        let frost = std::mem::replace(&mut self.theme, Theme::resolve(&self.cfg, &self.sys)).window.frost;
-        if frost != self.theme.window.frost {
-            for b in self.walls.iter().filter_map(|w| w.picture.as_ref()) {
-                b.blur(&self.p.gfx, self.theme.window.frost, Rect::new(0.0, 0.0, 1.0, 1.0))?;
-            }
-        }
+        self.theme = Theme::resolve(&self.cfg, &self.sys);
+        self.restyle();
+        self.refrost();
         self.lang = Lang::pick(&self.cfg.language, &look::language());
         self.still = match self.cfg.motion.mode {
             Motion::Auto => !self.sys.animations,
@@ -381,6 +393,22 @@ impl Suite {
         }
         (0..self.wins.len()).for_each(|i| self.glaze(i));
         Ok(())
+    }
+
+    /// The wallpapers are blurred once for every window. The music has a say when it is alone.
+    fn refrost(&mut self) {
+        let alone = self.wins.iter().all(|w| w.tabs.kind() == Kind::Music) && !self.wins.is_empty();
+        let frost = self.music.as_ref().filter(|_| alone).unwrap_or(&self.theme).window.frost;
+        if frost == self.frost {
+            return;
+        }
+        self.frost = frost;
+        for b in self.walls.iter().filter_map(|w| w.picture.as_ref()) {
+            if let Err(e) = b.blur(&self.p.gfx, frost, Rect::new(0.0, 0.0, 1.0, 1.0)) {
+                crate::log(&format!("windows: {e}"));
+            }
+        }
+        self.wins.iter_mut().for_each(|w| (w.s.dirty, w.s.stale) = (true, true));
     }
 
     fn set_font(&mut self) -> Result<()> {
@@ -412,6 +440,10 @@ impl Suite {
     // -- windows
 
     fn open(&mut self, kind: Kind, folder: &str) -> Result<()> {
+        // One pair of ears, one window.
+        if kind == Kind::Music && self.music_returns() {
+            return Ok(());
+        }
         let mut p = POINT::default();
         let _ = unsafe { GetCursorPos(&mut p) };
         let monitor = unsafe { MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST) };
@@ -419,7 +451,11 @@ impl Suite {
         let (mut dx, mut dy) = (96, 96);
         let _ = unsafe { GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dx, &mut dy) };
         let k = dx as f32 / 96.0;
-        let (w, h) = remembered(kind).unwrap_or(if kind == Kind::Terminal { (960.0, 600.0) } else { (1040.0, 680.0) });
+        let (w, h) = remembered(kind).unwrap_or(match kind {
+            Kind::Terminal => (960.0, 600.0),
+            Kind::Files => (1040.0, 680.0),
+            Kind::Music => (1180.0, 760.0),
+        });
         let (room_w, room_h) = (area.right - area.left, area.bottom - area.top);
         let (w, h) = (((w * k) as i32).min(room_w - 40), ((h * k) as i32).min(room_h - 40));
         // Each a little lower than the one before.
@@ -435,12 +471,14 @@ impl Suite {
             s.accept_files();
         }
         let now = Instant::now();
+        let tabs = match kind {
+            Kind::Terminal => Tabs::Terminal(vec![]),
+            Kind::Files => Tabs::Files(vec![]),
+            Kind::Music => Tabs::Music(Box::new(music::Player::new(s.hwnd, self.host))),
+        };
         self.wins.push(Win {
             s,
-            tabs: match kind {
-                Kind::Terminal => Tabs::Terminal(vec![]),
-                Kind::Files => Tabs::Files(vec![]),
-            },
+            tabs,
             at: 0,
             front: true,
             zoomed: false,
@@ -464,7 +502,13 @@ impl Suite {
             taken: now,
         });
         let i = self.wins.len() - 1;
-        self.new_tab(i, folder, None);
+        if kind == Kind::Music {
+            self.music_begins(i);
+            self.name(i);
+        } else {
+            self.new_tab(i, folder, None);
+        }
+        self.refrost();
         self.glaze(i);
         // The first frame is there when the window appears.
         self.draw(i)?;
@@ -497,6 +541,7 @@ impl Suite {
                 self.go(i, folder.to_owned(), true);
                 n
             }
+            Tabs::Music(_) => return,
         };
         self.choose(i, n);
     }
@@ -518,8 +563,9 @@ impl Suite {
         match &mut w.tabs {
             Tabs::Terminal(v) => drop(v.remove(n)),
             Tabs::Files(v) => drop(v.remove(n)),
+            Tabs::Music(_) => w.closing = true,
         }
-        if w.tabs.len() == 0 {
+        if w.closing || w.tabs.len() == 0 {
             w.closing = true;
         } else {
             let at = if w.at > n { w.at - 1 } else { w.at };
@@ -531,7 +577,7 @@ impl Suite {
     fn busy(&self, i: usize, tab: Option<usize>) -> bool {
         match &self.wins[i].tabs {
             Tabs::Terminal(v) => v.iter().enumerate().any(|(n, s)| tab.is_none_or(|t| t == n) && s.busy()),
-            Tabs::Files(_) => false,
+            Tabs::Files(_) | Tabs::Music(_) => false,
         }
     }
 
@@ -553,7 +599,7 @@ impl Suite {
         self.wins[i].doubt = None;
         match d {
             Doubt::CloseTab(n) => self.close_tab(i, n),
-            Doubt::CloseWindow => self.wins[i].closing = true,
+            Doubt::CloseWindow => self.wins[i].closing = !self.music_hides(i),
             Doubt::Paste => self.paste_for_good(i),
         }
     }
@@ -565,6 +611,7 @@ impl Suite {
         let title = match &w.tabs {
             Tabs::Terminal(v) => v.get(w.at).map(|s| s.title().to_owned()),
             Tabs::Files(v) => v.get(w.at).map(|p| p.folder.title(home)),
+            Tabs::Music(p) => Some(p.title(self.lang)),
         };
         if let Some(t) = title.filter(|t| *t != w.title && !t.is_empty()) {
             let _ = unsafe { SetWindowTextW(w.s.hwnd, &HSTRING::from(&t)) };
@@ -591,6 +638,7 @@ impl Suite {
                 door::unmark(w.s.hwnd);
             }
             self.wins.retain(|w| !w.closing);
+            self.refrost();
         }
     }
 
@@ -701,6 +749,7 @@ impl Suite {
             WM_PTY if lp == 0 && self.flooded(wp) => {}
             WM_PTY => self.heard(wp, lp != 0),
             WM_READ => self.answers(),
+            WM_MUSIC => self.music_told(),
             WM_LOADED => self.loaded(),
             WM_SETTINGCHANGE if wp as u32 == SPI_SETDESKWALLPAPER.0 => {
                 self.walls.clear();
@@ -729,7 +778,12 @@ impl Suite {
             crate::log(&format!("windows: {e}"));
         }
         w.quick = true;
+        if modal() {
+            // The right moment is now, see `app_proc`.
+            w.not_before = None;
+        }
         self.glaze(i);
+        self.music_plays(i);
         if hidden {
             self.p.gfx.trim();
         } else {
@@ -797,9 +851,10 @@ impl Suite {
         self.shine(i);
     }
 
-    /// Takes the pictures of the windows behind if they are all there, whatever Windows can do meanwhile, or the wallpaper.
+    /// Shows the pictures of the windows behind once there are some, and whatever Windows can do until then. When others come, what
+    /// was seen last does better for a moment than a flash of the desktop.
     fn shine(&mut self, i: usize) {
-        let seen = self.wins[i].behind.as_ref().is_some_and(|b| b.ready() && b.area.right > b.area.left);
+        let seen = self.wins[i].behind.as_ref().is_some_and(|b| b.picture.is_some() && b.area.right > b.area.left);
         let w = &mut self.wins[i];
         let clear = w.clear;
         let target = if clear && !seen { 0.0 } else { 1.0 };
@@ -823,12 +878,24 @@ impl Suite {
         (area, (m.right - m.left).min(m.bottom - m.top) as u32)
     }
 
+    /// Where to look for windows. One that is being carried looks at the whole monitor: it takes a window a moment to show itself, and
+    /// then it would already be behind the glass.
+    fn sight(&self, i: usize) -> RECT {
+        let area = self.seen(i).0;
+        if !modal() {
+            return area;
+        }
+        let m = monitor_info(unsafe { MonitorFromWindow(self.wins[i].s.hwnd, MONITOR_DEFAULTTONEAREST) }).rcMonitor;
+        RECT { left: area.left.min(m.left), top: area.top.min(m.top), right: area.right.max(m.right), bottom: area.bottom.max(m.bottom) }
+    }
+
     /// Lists the windows behind this one.
     fn look(&mut self, i: usize) {
-        let area = self.seen(i).0;
+        let area = self.sight(i);
         let own = self.wins[i].s.screen_rect();
         let w = &mut self.wins[i];
         let Some(b) = &mut w.behind else { return };
+        b.wide = modal();
         if let Err(e) = b.look(w.s.hwnd, own, area) {
             crate::log(&format!("the windows behind cannot be seen, Windows blurs instead: {e}"));
             self.blind = true;
@@ -842,14 +909,19 @@ impl Suite {
         let (area, short) = self.seen(i);
         let open = self.wins[i].behind.as_ref().is_some_and(|b| b.open);
         let wall = open.then(|| self.wall(i));
-        let Self { p, wins, walls, theme, .. } = self;
+        let Self { p, wins, walls, theme, music, .. } = self;
         let w = &mut wins[i];
+        let theme = music.as_ref().filter(|_| w.tabs.kind() == Kind::Music).unwrap_or(theme);
         w.taken = Instant::now();
         let Some(b) = w.behind.as_mut().filter(|b| !b.resting) else { return };
         let wall = wall.map(|n| (walls[n].picture.as_ref(), walls[n].rect));
         // Without the wallpaper there would be a hole where it belongs.
-        let whole = b.ready() && wall.is_none_or(|w| w.0.is_some());
-        if b.take(&p.gfx) && whole {
+        let changed = b.take(&p.gfx);
+        let whole = b.some() && wall.is_none_or(|w| w.0.is_some());
+        if let Some(t) = b.doubt() {
+            w.look_at = Some(w.look_at.map_or(t, |l| l.min(t)));
+        }
+        if changed && whole {
             let wall = wall.and_then(|w| Some((w.0?, w.1)));
             if let Err(e) = b.compose(&p.gfx, wall, area, short, theme.window.frost) {
                 crate::log(&format!("the windows behind: {e}"));
@@ -878,7 +950,7 @@ impl Suite {
         while let Ok(d) = self.loader.rx.try_recv() {
             match d {
                 Done::Wallpaper { image, screens } => {
-                    let frost = self.theme.window.frost;
+                    let frost = self.frost;
                     for w in self.walls.iter_mut().filter(|w| screens.contains(&w.monitor)) {
                         w.picture = Backdrop::from_image(&self.p.gfx, &image, frost).ok();
                     }
@@ -925,6 +997,7 @@ impl Suite {
             match w.tabs {
                 Tabs::Terminal(_) => self.terminal_moved(i, at),
                 Tabs::Files(_) => self.files_moved(i, at),
+                Tabs::Music(_) => self.music_moved(i, at),
             }
         }
     }
@@ -954,6 +1027,7 @@ impl Suite {
         match w.tabs {
             Tabs::Terminal(_) if hit.is_none() => self.terminal_pressed(i, at, right),
             Tabs::Files(_) => self.files_pressed(i, at, right),
+            Tabs::Music(_) => self.music_pressed(i, at, right),
             _ => {}
         }
     }
@@ -967,6 +1041,7 @@ impl Suite {
         let hit = w.s.nodes.iter().rev().find(|n| Some(n.id) == pressed && n.rect.contains(at.0, at.1));
         let action = hit.and_then(|n| n.action.clone());
         let free = w.pop.is_none() && w.doubt.is_none();
+        self.music_released(i);
         match (action, right) {
             // Files answer when the button goes down.
             (Some(Action::Suite(Do::Pick(_))), _) if free => self.files_released(i, at),
@@ -975,6 +1050,7 @@ impl Suite {
             _ => match self.wins[i].tabs {
                 Tabs::Terminal(_) => self.terminal_released(i, at, right, down),
                 Tabs::Files(_) => self.files_released(i, at),
+                Tabs::Music(_) => {}
             },
         }
     }
@@ -986,6 +1062,7 @@ impl Suite {
         match self.wins[i].tabs {
             Tabs::Terminal(_) => self.terminal_wheel(i, d),
             Tabs::Files(_) => self.files_wheel(i, d),
+            Tabs::Music(_) => self.music_wheel(i, d),
         }
     }
 
@@ -1002,7 +1079,15 @@ impl Suite {
                 }
             }
             Request::Focus(n) => w.s.input.focus = Some(n),
-            _ => {}
+            Request::Set(n, v) => drop(self.music_slides(i, n, |_| v)),
+            Request::Step(n, d) => drop(self.music_slides(i, n, |v| v.value + (v.max - v.min) * 0.05 * d.signum())),
+            Request::Menu(n) => {
+                let at = w.s.nodes.iter().find(|x| x.id == n).map(|x| (x.rect.center(), x.alt.clone()));
+                if let Some((at, Some(Action::Suite(d)))) = at {
+                    w.s.input.pointer = Some(at);
+                    self.act(i, d);
+                }
+            }
         }
     }
 
@@ -1058,13 +1143,14 @@ impl Suite {
         match w.tabs {
             Tabs::Terminal(_) => self.terminal_key(i, vk, m),
             Tabs::Files(_) => self.files_key(i, vk, m),
+            Tabs::Music(_) => self.music_key(i, vk, m),
         }
     }
 
     /// Moves the focus to the next control of these kinds.
     fn wander(&mut self, i: usize, back: bool, of: fn(Role) -> bool) {
         let input = &mut self.wins[i].s;
-        let all: Vec<u64> = input.nodes.iter().filter(|n| of(n.role) && n.action.is_some()).map(|n| n.id).collect();
+        let all: Vec<u64> = input.nodes.iter().filter(|n| of(n.role) && (n.action.is_some() || n.range.is_some())).map(|n| n.id).collect();
         if all.is_empty() {
             return;
         }
@@ -1085,6 +1171,7 @@ impl Suite {
         match self.wins[i].tabs {
             Tabs::Terminal(_) => self.terminal_typed(i, c),
             Tabs::Files(_) => self.files_typed(i, c),
+            Tabs::Music(_) => self.music_typed(i, c),
         }
     }
 
@@ -1121,8 +1208,9 @@ impl Suite {
                 }
             }
             Do::Sure(false) => w.doubt = None,
+            Do::Music(t) => self.music_act(i, t),
             d => match w.tabs {
-                Tabs::Terminal(_) => {}
+                Tabs::Terminal(_) | Tabs::Music(_) => {}
                 Tabs::Files(_) => self.files_act(i, d),
             },
         }
@@ -1131,7 +1219,7 @@ impl Suite {
     /// The folder a new tab starts in.
     fn here(&self, i: usize) -> String {
         match &self.wins[i].tabs {
-            Tabs::Terminal(_) => String::new(),
+            Tabs::Terminal(_) | Tabs::Music(_) => String::new(),
             Tabs::Files(v) => v.get(self.wins[i].at).map(|p| p.folder.path.clone()).unwrap_or_default(),
         }
     }
@@ -1141,9 +1229,15 @@ impl Suite {
     /// How long there is nothing to do, and the folders to watch meanwhile.
     fn sleep(&self) -> (u32, Vec<HANDLE>) {
         let now = Instant::now();
-        let frames = self.wins.iter().filter(|w| w.s.dirty && !w.hidden).map(|w| w.not_before.unwrap_or(now));
+        // What moves is drawn at each frame of the screen, whatever its pace: `next_frame` waits for it.
+        let frames = self.wins.iter().filter(|w| w.s.dirty && !w.hidden);
+        let frames = frames.map(|w| if w.s.moving { now } else { w.not_before.unwrap_or(now) });
         let next = frames.chain(self.rest_at).chain(self.reload_at).chain(self.front_at).chain(self.floods.iter().map(|f| f.1));
-        let next = next.chain(self.wins.iter().flat_map(|w| w.look_at.into_iter().chain(w.take_at))).chain(self.next_reading()).min();
+        let next = next
+            .chain(self.wins.iter().flat_map(|w| w.look_at.into_iter().chain(w.take_at)))
+            .chain(self.next_reading())
+            .chain(self.music_next())
+            .min();
         let ms = next.map_or(INFINITE, |t| (t.saturating_duration_since(now).as_micros() as u32).div_ceil(1000));
         // Windows waits for 63 things at most, and for its own messages.
         (ms, self.watched().take(60).collect())
@@ -1191,6 +1285,7 @@ impl Suite {
             self.reload();
         }
         self.read_again(now);
+        self.music_timers(now);
     }
 
     /// A window that has the whole screen for itself stands before this one.
@@ -1246,6 +1341,11 @@ impl Suite {
     fn revive(&mut self) -> Result<()> {
         self.p = Painter::new(&self.cfg.font, look::text_scale())?;
         self.icons = Icons::default();
+        for w in &mut self.wins {
+            if let Tabs::Music(p) = &mut w.tabs {
+                p.covers = music::Covers::default();
+            }
+        }
         self.walls.clear();
         for w in &mut self.wins {
             w.behind = None;
@@ -1260,9 +1360,18 @@ impl Suite {
         let wall = (self.wins[i].s.picture.target > 0.0).then(|| self.wall(i));
         self.want_icons(i);
         let (area, short) = self.seen(i);
+        // Before it is drawn there, not after: another window may have come into view.
+        if self.wins[i].behind.as_ref().is_some_and(|b| !b.resting && !crate::behind::holds(&b.looked, &area)) {
+            self.look(i);
+        }
         let now = Instant::now();
-        let Self { p, wins, walls, theme, lang, cfg, icons, places, cut, cell, still, .. } = self;
+        let dt = now.duration_since(self.wins[i].last).as_secs_f32().min(1.0 / 50.0);
+        self.music_steps(i, dt);
+        let sliding = self.music_moves(i);
+        let Self { p, wins, walls, theme, music, lang, cfg, icons, places, cut, cell, still, .. } = self;
         let w = &mut wins[i];
+        let own = &*theme;
+        let theme = music.as_ref().filter(|_| w.tabs.kind() == Kind::Music).unwrap_or(theme);
         let known = wall.map(|n| &walls[n]);
         let body = w.body();
         let mut screen = known.map_or(w.s.screen_rect(), |w| w.rect);
@@ -1272,12 +1381,12 @@ impl Suite {
         {
             // It may have moved since.
             let wall = known.and_then(|w| Some((w.picture.as_ref()?, w.rect)));
-            if !b.open || wall.is_some() {
+            if b.some() && !b.resting && (!b.open || wall.is_some()) {
                 b.compose(&p.gfx, wall, area, short, theme.window.frost)?;
             }
             (screen, backdrop) = (b.area, b.picture.as_ref());
         }
-        let env = SurfaceEnv { backdrop, theme, lang: *lang, dt: now.duration_since(w.last).as_secs_f32().min(1.0 / 50.0), still: *still };
+        let env = SurfaceEnv { backdrop, theme, lang: *lang, dt, still: *still };
         w.last = now;
         let size = w.s.size();
         let kind = w.tabs.kind();
@@ -1286,6 +1395,7 @@ impl Suite {
         let names: Vec<String> = match &w.tabs {
             Tabs::Terminal(v) => v.iter().map(|s| s.title().to_owned()).collect(),
             Tabs::Files(v) => v.iter().map(|p| p.folder.title(home)).collect(),
+            Tabs::Music(_) => vec![],
         };
         let frame = Frame {
             tabs: names.iter().map(String::as_str).collect(),
@@ -1305,11 +1415,29 @@ impl Suite {
         }
         let tabs = &*tabs;
         let scrolling = matches!(tabs, Tabs::Files(v) if v.get(at).is_some_and(|p| !p.folder.scroll.settled()));
+        let song = |p: &music::Player, ui: &mut crate::ui::Ui, under: bool| {
+            let art = |c: &oedess_core::spotify::Cover, px: f32| p.covers.find(c, px);
+            let v = MusicView {
+                m: &p.m,
+                c: &cfg.music,
+                glass: &cfg.glass,
+                own,
+                art: &art,
+                now: crate::sys::spotify::now(),
+                hour: look::hour(),
+                zoomed,
+                front,
+            };
+            if under { v.ground(ui, size) } else { v.draw(ui, size) }
+        };
         w.s.paint_app(
             p,
             screen,
             env,
-            |ui| frame::ground(ui, size, zoomed, veil),
+            |ui| match tabs {
+                Tabs::Music(p) => song(p, ui, true),
+                _ => frame::ground(ui, size, zoomed, veil),
+            },
             |ui| {
                 match tabs {
                     Tabs::Terminal(v) => {
@@ -1322,8 +1450,11 @@ impl Suite {
                             p.view(icons, places, cut).draw(ui, size);
                         }
                     }
+                    Tabs::Music(p) => song(p, ui, false),
                 }
-                frame::strip(ui, &frame, size.0);
+                if kind != Kind::Music {
+                    frame::strip(ui, &frame, size.0);
+                }
                 if let Some(p) = pop {
                     frame::pop(ui, p, size);
                 }
@@ -1336,12 +1467,13 @@ impl Suite {
                     let (hint, yes) = (ui.tr(b), ui.tr(c));
                     frame::question(ui, &title, hint, yes, d != Doubt::Paste, size);
                 }
-                ui.moving |= scrolling;
+                ui.moving |= scrolling || sliding;
             },
         )?;
         w.s.title(STRIP);
         w.s.dirty = w.s.moving;
         w.not_before = Some(now + if std::mem::take(&mut w.quick) { QUICK } else { LAZY });
+        self.music_drawn(i);
         Ok(())
     }
 }
@@ -1428,7 +1560,7 @@ fn dress(h: HWND, kind: Kind) {
 }
 
 fn sizes_file() -> Option<std::path::PathBuf> {
-    Some(std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("oedess").join("windows.txt"))
+    Some(crate::sys::local_dir().join("windows.txt"))
 }
 
 /// The size the last window of this kind had when it was closed.

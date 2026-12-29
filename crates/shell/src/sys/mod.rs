@@ -29,11 +29,13 @@ pub mod places;
 pub mod player;
 pub mod prism;
 pub mod pty;
+pub mod spotify;
 pub mod stats;
 pub mod suite;
 pub mod taskbar;
 pub mod thermometer;
 pub mod title;
+pub mod transport;
 pub mod tray;
 pub mod update;
 pub mod wallpaper;
@@ -54,5 +56,18 @@ pub fn wide(s: impl AsRef<std::ffi::OsStr>) -> HSTRING {
 
 /// `%APPDATA%\oedess`
 pub fn config_dir() -> std::path::PathBuf {
-    std::path::PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("oedess")
+    own("APPDATA")
+}
+
+/// `%LOCALAPPDATA%\oedess`: what is worth nothing on another computer.
+pub fn local_dir() -> std::path::PathBuf {
+    own("LOCALAPPDATA")
+}
+
+/// The tests have folders of their own: those of whoever runs them are none of their business.
+fn own(folder: &str) -> std::path::PathBuf {
+    if cfg!(test) {
+        return std::env::temp_dir().join(format!("oedess-home-{}", std::process::id())).join(folder);
+    }
+    std::path::PathBuf::from(std::env::var_os(folder).unwrap_or_default()).join("oedess")
 }

@@ -4,6 +4,39 @@ What changed for the people who use oedess, version by version. [En français](d
 
 The dates are those of the work. What can be downloaded is on the [releases page](https://github.com/PandeoF1/oedess/releases).
 
+## 0.6.0 - 2026-12-29
+
+Your Spotify, in glass.
+
+### New
+
+- **Files on every monitor.** Those that Windows had on another monitor stay there, and icons can be carried from one to the other.
+- A program can be carried from the launcher to the dock.
+- **Music**: your Spotify account in a window of glass, for Spotify Premium. Home page, search, liked songs, playlists, albums and artists, queue, devices, a full view, likes, playlists to fill and to create, a sleep timer. Type `music` in the launcher.
+- **The light of the window comes from the cover** that plays. Nine styles, or your own: light, accent, glass, layout, size of the covers, order of the home page.
+- **The style Œdess follows the settings**: accent color, glass, light or dark, as the terminal and the folders do, and at once.
+- **It goes on when its window is closed**, and gives back the memory that the window needed. The keys of the keyboard, the lock screen and the bar drive it.
+- **Sign in, and it plays**: the sound comes from the web player of Spotify, that nobody sees and that is only there while there is something to play. Soloist, a much lighter player, is there for those who are willing to get a key for it.
+- Playlists, albums and artists are put in order by hand, in the list on the side. The library, the lists and the covers are there at once the next time.
+- The volume is as fine at the bottom as at the top, for music in the background.
+- One song gives way to the next, at each frame of the screen: cover, name, light and controls change together.
+- Shuffle has its color on the page of a list too, and is remembered until the player is there.
+- Emojis have their colors, everywhere in oedess.
+
+### Better
+
+- A window of ours that is dragged moves at every frame, and the light in its glass no longer trembles.
+- Music: whether it goes on once the window is closed is the first line of Appearance. The hidden player weighs a little less.
+- The glass of the music, the terminal and the folders no longer flashes when a window comes or goes behind it, nor when it is carried over others.
+- Our programs go by their own name: Files, Music and Settings, without Œdess in front.
+
+### Fixed
+
+- An icon moved in the dock could jump back to where it was, until some window changed. Pinning could be as late.
+- The files of the desktop were all brought to the main monitor.
+- A mouse whose battery is not known yet had the icon of its program in the bar, instead of ours.
+- The process of the terminal and of the files could crash when its last window was closed. Nothing showed, but Windows kept a report each time.
+
 ## 0.5.1 - 2026-12-28
 
 A crash less.

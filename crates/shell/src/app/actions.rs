@@ -200,7 +200,9 @@ impl App {
             }
             Action::TidyDesk => {
                 self.close_popup(false);
-                self.places.clear();
+                // Each stays on its monitor.
+                self.places.of.retain(|k, p| k.contains('\\') && !p.screen.is_empty());
+                self.places.of.values_mut().for_each(|p| p.at = None);
                 desktop::save_places(&self.places);
                 self.arrange_desk();
                 return Ok(());

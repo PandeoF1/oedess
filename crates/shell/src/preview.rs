@@ -3,12 +3,16 @@
 //! It runs the exact code that draws the real thing, on made-up data. The pictures of the README come from here, and so do
 //! the visual checks in CI.
 
+mod music;
+
 use std::f32::consts::{PI, TAU};
 use std::path::PathBuf;
 
 use oedess_core::calendar::Date;
 use oedess_core::color::Color;
-use oedess_core::config::{Appearance, City, Config, Edge, GlassMode, IconLook, Island, Mirror, Shape, Spot, Style, Wide, Widget};
+use oedess_core::config::{
+    Appearance, City, Config, Edge, GlassMode, IconLook, Island, LOOKS, Mirror, Set, Shape, Spot, Style, Wide, Widget,
+};
 use oedess_core::geom::Rect;
 use oedess_core::listing::Item;
 use oedess_core::smbios::MemoryModule;
@@ -35,6 +39,7 @@ use crate::views::dock::DockView;
 use crate::views::files::{FilesView, Folder, Place, State};
 use crate::views::frame::{self, Frame, STRIP};
 use crate::views::menu::Space;
+use crate::views::music::MusicView;
 use crate::views::notices::{self, Bubble};
 use crate::views::settings::SettingsView;
 use crate::views::switcher::{self, Switcher};
@@ -136,6 +141,16 @@ fn parse(args: &[String]) -> std::result::Result<Args, String> {
             "--opening" => a.opening = Some(number()?),
             "--merged" => a.config.bar.merge_titles = v == "on",
             "--widgets" => a.config.widgets.enabled = v == "on",
+            // One of the themes of the music.
+            "--look" => {
+                let l = LOOKS.iter().find(|l| l.name.eq_ignore_ascii_case(v)).ok_or("unknown look")?;
+                let sets = l.sets.iter().filter_map(|(k, v)| Some((k, (*v)?)));
+                let src = sets.fold(String::new(), |s, (k, v)| match v {
+                    Set::Number(n) => format!("{s}music.{k} = {n:?}\n"),
+                    Set::Text(t) => format!("{s}music.{k} = \"{t}\"\n"),
+                });
+                a.config.music = Config::parse(&src)?.music;
+            }
             "--font" => a.config.font = v.clone(),
             "--lang" => a.lang = Lang::pick(v, ""),
             "--style" => a.config.style = *Style::ALL.iter().find(|s| s.key() == v).ok_or("unknown style")?,
@@ -184,7 +199,8 @@ fn draw(a: &Args) -> Result<()> {
         shown.zip(pictures).for_each(|(p, icon)| p.cover = Some(icon));
     }
     let (w, h) = ((a.size.0 * a.scale) as u32, (a.size.1 * a.scale) as u32);
-    let theme = Theme::resolve(&a.config, &System { accent: Color::hex(0x3d8bff), ..Default::default() });
+    let sys = System { accent: Color::hex(0x3d8bff), ..Default::default() };
+    let theme = Theme::resolve(&a.config, &sys);
 
     let night = Theme::resolve(
         &Config { appearance: Appearance::Dark, ..a.config.clone() },
@@ -283,7 +299,7 @@ fn draw(a: &Args) -> Result<()> {
             Edge::Right => Rect::new(0.0, top, a.size.0 - side, a.size.1 - top),
         };
         let mut desk = DeskView::default();
-        desk.arrange(Widget::ALL, &model.files, &Default::default(), area);
+        desk.arrange(Widget::ALL, &model.files, &|_| Some(None), area);
         shot.surface(Rect::new(0.0, 0.0, a.size.0, a.size.1), Input::default(), |ui| desk.draw(ui, &model, Layer::Lying))?;
         if a.scene == "band" {
             let (from, to) = ((a.size.0 * 0.22, a.size.1 * 0.24), (a.size.0 * 0.56, a.size.1 * 0.72));
@@ -423,6 +439,35 @@ fn draw(a: &Args) -> Result<()> {
                 frame::ground(ui, s, false, 0.25);
                 view.draw(ui, s);
                 frame::strip(ui, &tabs, s.0);
+            })?;
+        }
+        // The window of the music: its first page, a list, what plays, its settings, and how to begin.
+        s if s.starts_with("songs") => {
+            let s = (a.size.0.min(1180.0), a.size.1.min(760.0));
+            let demo = music::demo(shot.p, &a.scene, a.lang);
+            let own = &Theme::resolve(&a.config, &sys);
+            let theme = demo.theme(&a.config, &sys);
+            let mut shot = Shot { p: &mut *shot.p, theme: &theme, ..shot };
+            shot.backdrop.blur(&shot.p.gfx, theme.window.frost, Rect::new(0.0, 0.0, 1.0, 1.0))?;
+            let art = |c: &oedess_core::spotify::Cover, px: f32| {
+                let n = if px <= 72.0 { 0 } else { 1 + (px > 380.0) as usize };
+                Some(demo.covers[c.small.parse::<usize>().ok()?][n])
+            };
+            let view = MusicView {
+                m: &demo.m,
+                c: &a.config.music,
+                glass: &a.config.glass,
+                own,
+                art: &art,
+                now: 0.0,
+                hour: 19,
+                zoomed: false,
+                front: true,
+            };
+            let r = Rect::new((a.size.0 - s.0) * 0.5, (a.size.1 - s.1) * 0.5, s.0, s.1);
+            shot.settle(r, Input { pointer: a.over, ..Default::default() }, |ui| {
+                view.ground(ui, s);
+                view.draw(ui, s);
             })?;
         }
         "tasks" => {
@@ -750,11 +795,31 @@ fn say(en: &'static str, lang: Lang) -> &'static str {
 }
 
 /// The cover of a record that does not exist: a moon over the sea, or lights in the north.
-fn cover(which: usize) -> Vec<u8> {
-    let mut px = Vec::with_capacity(SIDE * SIDE * 4);
-    for i in 0..SIDE * SIDE {
-        let (x, y) = ((i % SIDE) as f32 / SIDE as f32, (i / SIDE) as f32 / SIDE as f32);
-        let c = if which == 0 {
+pub(crate) fn cover(which: usize, side: usize) -> Vec<u8> {
+    let mut px = Vec::with_capacity(side * side * 4);
+    for i in 0..side * side {
+        let (x, y) = ((i % side) as f32 / side as f32, (i / side) as f32 / side as f32);
+        let c = if which > 1 {
+            let pairs = [
+                [0xffd84d, 0xd8436b],
+                [0x0b3d3a, 0x7fe0c0],
+                [0xf4efe6, 0xe4572e],
+                [0x101828, 0x3d7bff],
+                [0xffb1c8, 0x6a2c70],
+                [0x1f2a14, 0xb7d968],
+                [0x2b0f3a, 0xff7ac6],
+                [0xe9f1f7, 0x274690],
+            ];
+            let [a, b] = pairs[which % pairs.len()].map(Color::hex);
+            let far = ((x - 0.5).powi(2) + (y - 0.5).powi(2)).sqrt();
+            let k = match which % 4 {
+                0 => ((far * 34.0).sin() * 4.0 + 0.5).clamp(0.0, 1.0) * (1.0 - far),
+                1 => ((x + y + (y * 9.0).sin() * 0.12) * 5.0).fract().powi(3),
+                2 => ((0.30 - far) * 80.0).clamp(0.0, 1.0) * (0.55 + 0.45 * (y * 26.0).sin().signum()),
+                _ => ((y - 0.5 - 0.2 * (x * 12.0).sin() * (1.0 - x)) * 40.0).clamp(0.0, 1.0),
+            };
+            a.mix(b, k)
+        } else if which == 0 {
             let sky = Color::hex(0x2b2a6e).mix(Color::hex(0xf08a5d), (y / 0.62).powi(2).min(1.0));
             let moon = ((0.17 - ((x - 0.62).powi(2) + (y - 0.36).powi(2)).sqrt()) * 60.0).clamp(0.0, 1.0);
             let waves = (y * 130.0 + (x * 9.0).sin() * 2.0).sin() * 0.5 + 0.5;
@@ -819,7 +884,7 @@ fn demo(p: &mut Painter, lang: Lang) -> Result<Model> {
         let icon = p.icons.insert(&p.gfx, &image::read_back(&p.gfx, &tex.tex)?.px)?;
         dock.push(DockItem { key: name.into(), name: name.into(), icon: Some(icon), kind: ItemKind::App, pinned, running, active: i == 2 });
     }
-    let covers = [0, 1].map(|i| p.icons.insert(&p.gfx, &cover(i)).ok());
+    let covers = [0, 1].map(|i| p.icons.insert(&p.gfx, &cover(i, SIDE)).ok());
     let icon = |i: usize| dock[i].icon;
     let notices: Vec<Notice> = [
         (3, "Messages", "Camille", "The seedlings have arrived! Shall we plant them on Saturday morning, if it does not rain?", 0),

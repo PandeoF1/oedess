@@ -1,0 +1,19 @@
+<!doctype html><script>
+const say = (m) => chrome.webview.postMessage(JSON.stringify({ type: "error", message: String(m) }));
+say("visibility " + document.visibilityState);
+(async () => {
+  // A silent-ish tone, through the same road as a player: MSE is not needed to know whether the clock runs.
+  const c = new AudioContext(); const o = c.createOscillator(), g = c.createGain(); g.gain.value = 0.0005; o.connect(g).connect(c.destination); o.start();
+  setInterval(() => say("context " + c.state + " " + c.currentTime.toFixed(1)), 2000);
+  const n = 44100 * 20, b = new DataView(new ArrayBuffer(44 + n * 2)); const w = (o, s) => [...s].forEach((ch, i) => b.setUint8(o + i, ch.charCodeAt(0)));
+  w(0, "RIFF"); b.setUint32(4, 36 + n * 2, true); w(8, "WAVEfmt "); b.setUint32(16, 16, true); b.setUint16(20, 1, true); b.setUint16(22, 1, true); b.setUint32(24, 44100, true); b.setUint32(28, 88200, true); b.setUint16(32, 2, true); b.setUint16(34, 16, true); w(36, "data"); b.setUint32(40, n * 2, true);
+  for (let i = 0; i < n; i++) b.setInt16(44 + i * 2, Math.sin(i / 20) * 12, true);
+  const a = new Audio(URL.createObjectURL(new Blob([b.buffer], { type: "audio/wav" })));
+  a.play().then(() => say("audio plays"), (e) => say("audio refused: " + e));
+  setInterval(() => say("audio " + a.currentTime.toFixed(1)), 2000);
+  try {
+    const k = await navigator.requestMediaKeySystemAccess("com.widevine.alpha", [{ initDataTypes: ["cenc"], audioCapabilities: [{ contentType: 'audio/mp4; codecs="mp4a.40.2"', robustness: "SW_SECURE_CRYPTO" }] }]);
+    await k.createMediaKeys(); say("widevine ok");
+  } catch (e) { say("widevine: " + e); }
+})();
+</script>

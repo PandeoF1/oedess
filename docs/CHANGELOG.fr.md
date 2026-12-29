@@ -4,6 +4,39 @@ Ce qui change pour ceux qui utilisent oedess, version par version. [In English](
 
 Les dates sont celles du travail. Ce qui peut être téléchargé se trouve sur la [page des versions](https://github.com/PandeoF1/oedess/releases).
 
+## 0.6.0 - 2026-12-29
+
+Votre Spotify, en verre.
+
+### Nouveau
+
+- **Les fichiers sur chaque écran.** Ceux que Windows avait sur un autre écran y restent, et les icônes se déplacent d'un écran à l'autre.
+- Une appli se glisse du lanceur vers le dock.
+- **Musique** : votre compte Spotify dans une fenêtre de verre, pour Spotify Premium. Accueil, recherche, titres likés, playlists, albums et artistes, file d'attente, appareils, vue plein cadre, j'aime, playlists à remplir et à créer, minuterie. Tapez `musique` dans le lanceur.
+- **La lumière de la fenêtre vient de la pochette** en cours. Neuf styles, ou le vôtre : lumière, accent, verre, disposition, taille des pochettes, ordre de l'accueil.
+- **Le style Œdess suit les réglages** : couleur d'accent, verre, clair ou sombre, comme le terminal et les dossiers, et tout de suite.
+- **La musique continue fenêtre fermée**, et rend la mémoire dont la fenêtre avait besoin. Les touches du clavier, l'écran verrouillé et la barre la commandent.
+- **Connectez-vous, et ça joue** : le son vient du lecteur web de Spotify, qui reste caché et n'est là que quand il y a quelque chose à jouer. Soloist, un lecteur bien plus léger, reste proposé à qui veut bien lui chercher une clé.
+- Playlists, albums et artistes se rangent à la main, dans la liste de côté. La bibliothèque, les listes et les pochettes sont là tout de suite la fois suivante.
+- Le volume est aussi précis en bas qu'en haut, pour la musique de fond.
+- Un titre laisse la place au suivant : pochette, nom, lumière et boutons changent ensemble.
+- Les emojis ont leurs couleurs, partout dans Œdess.
+- L’aléatoire a sa couleur sur la page d’une liste aussi, et il est retenu jusqu’à ce que le lecteur soit là.
+
+### Mieux
+
+- Une fenêtre que l'on glisse avance à chaque image, et la lumière dans sa vitre ne tremble plus.
+- Musique : continuer ou non une fois la fenêtre fermée est la première ligne de la page Apparence. Le lecteur caché pèse un peu moins.
+- La vitre de la musique, du terminal et des dossiers ne clignote plus quand une fenêtre arrive ou part derrière elle, ni quand on la glisse au-dessus des autres.
+- Nos applis portent leur nom, sans Œdess devant : Fichiers, Musique et Réglages.
+
+### Corrigé
+
+- Une icône déplacée dans le dock pouvait revenir à sa place, jusqu'au prochain changement de fenêtre. Épingler pouvait prendre le même retard.
+- Les fichiers du bureau étaient tous ramenés sur l'écran principal.
+- Une souris dont la batterie n'est pas encore connue avait dans la barre l'icône de son programme, au lieu de la nôtre.
+- Le processus du terminal et des fichiers pouvait planter à la fermeture de sa dernière fenêtre. Rien ne se voyait, mais Windows gardait un rapport à chaque fois.
+
 ## 0.5.1 - 2026-12-28
 
 Un plantage de moins.

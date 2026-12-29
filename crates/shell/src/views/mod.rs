@@ -11,6 +11,7 @@ pub mod files;
 pub mod frame;
 pub mod launcher;
 pub mod menu;
+pub mod music;
 pub mod network;
 pub mod notices;
 pub mod panel;
@@ -139,11 +140,18 @@ impl Reveal {
     }
 }
 
+/// Drawn again, with the pixels they never had. A mouse that sleeps does not say how charged it is, and stays the same mouse.
+fn redrawn(t: &TrayIcon) -> Option<Glyph> {
+    let mouse = |tip| oedess_core::icon::is_mouse(&t.program, tip);
+    match t.level {
+        Some(_) => Some(if mouse(&t.tip) { Glyph::Mouse } else { Glyph::Bolt }),
+        None => mouse("").then_some(Glyph::Mouse),
+    }
+}
+
 /// The notification icon of an application, over something that `ink` reads well on.
 fn tray_icon(ui: &mut Ui, t: &TrayIcon, r: Rect, ink: Color, opacity: f32) {
-    // Drawn again, with the pixels they never had.
-    if t.level.is_some() {
-        let glyph = if oedess_core::icon::is_mouse(&t.program, &t.tip) { Glyph::Mouse } else { Glyph::Bolt };
+    if let Some(glyph) = redrawn(t) {
         return ui.d.glyph(glyph, r.inset(-1.0), ink.fade(opacity));
     }
     let Some(id) = t.icon else { return ui.d.glyph(Glyph::App, r, ink.alpha(ink.a * opacity * 0.7)) };
@@ -153,4 +161,19 @@ fn tray_icon(ui: &mut Ui, t: &TrayIcon, r: Rect, ink: Color, opacity: f32) {
     // They are drawn pixel by pixel: half a pixel off, and they blur.
     let rect = ui.d.snap(if t.fine { Rect { w: r.w + 1.0, h: r.h + 1.0, ..r } } else { r });
     ui.d.icon(IconDraw { id, rect, radius: 0.0, glyph, ink, opacity });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_mouse_stays_the_same_while_it_sleeps() {
+        let icon = |program: &str, tip: &str, level| TrayIcon { program: program.into(), tip: tip.into(), level, ..TrayIcon::default() };
+        assert!(redrawn(&icon("openmouse-bridge", "OpenMouse", None)) == Some(Glyph::Mouse));
+        assert!(redrawn(&icon("openmouse-bridge", "66%", Some(0.66))) == Some(Glyph::Mouse));
+        assert!(redrawn(&icon("headset", "5 %", Some(0.05))) == Some(Glyph::Bolt));
+        // Another program may only be talking about one.
+        assert!(redrawn(&icon("steam", "Mouse settings", None)).is_none());
+    }
 }

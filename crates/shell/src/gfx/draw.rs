@@ -47,6 +47,9 @@ pub struct Pane {
     pub opacity: f32,
 }
 
+/// Which shader, how many instances, and what they do not go past, in pixels.
+pub(super) type Run = (Pass, u32, Option<[i32; 4]>);
+
 pub struct Target<'a> {
     pub rtv: &'a ID3D11RenderTargetView,
     /// Viewport size, pixels.
@@ -100,7 +103,9 @@ pub struct Draw<'a> {
     pub icons: &'a Icons,
     pub scale: f32,
     insts: Vec<Inst>,
-    runs: Vec<(Pass, u32)>,
+    runs: Vec<Run>,
+    /// What is drawn from now on does not go past this.
+    pub clip: Option<Rect>,
     /// Glass bodies whose background is left to the system: rectangle and radius in pixels, and how visible it must be.
     pub panes: Vec<Pane>,
     /// Multiplies the opacity of everything that follows.
@@ -145,6 +150,7 @@ impl<'a> Draw<'a> {
             scale,
             insts: Vec::with_capacity(128),
             runs: Vec::new(),
+            clip: None,
             panes: Vec::new(),
             opacity: 1.0,
             offset: (0.0, 0.0),
@@ -175,9 +181,13 @@ impl<'a> Draw<'a> {
 
     fn push(&mut self, pass: Pass, i: Inst) {
         self.insts.push(i);
+        let clip = self.clip.map(|r| {
+            let [x, y, w, h] = self.px(r);
+            [x.round(), y.round(), (x + w).round(), (y + h).round()].map(|v| v as i32)
+        });
         match self.runs.last_mut() {
-            Some((p, n)) if *p == pass => *n += 1,
-            _ => self.runs.push((pass, 1)),
+            Some((p, n, c)) if *p == pass && *c == clip => *n += 1,
+            _ => self.runs.push((pass, 1, clip)),
         }
     }
 
@@ -230,6 +240,12 @@ impl<'a> Draw<'a> {
         self.push(Pass::Ui, i);
     }
 
+    /// A light that fills `r` and has no edge.
+    pub fn glow(&mut self, r: Rect, c: Color) {
+        let i = Inst { rect: self.px(r), c0: c.fade(self.opacity).array(), q: [1.0, 0.0, 0.0, SHADOW], ..Default::default() };
+        self.push(Pass::Ui, i);
+    }
+
     pub fn glass(&mut self, g: GlassSpec) {
         let s = self.scale;
         if g.shadow > 0.0 {
@@ -265,14 +281,15 @@ impl<'a> Draw<'a> {
             c0: d.ink.alpha(d.opacity * self.opacity).array(),
             c1: [e.r, e.g, e.b, if info.full_bleed { 1.0 } else { 0.0 }],
             p: [d.radius * self.scale, d.glyph, 0.0, 0.0],
-            q: [d.id.0 as f32, 0.0, 0.0, ICON],
+            // Where it is, in which array, and how many of its pixels go into one of the screen.
+            q: [d.id.place() as f32, d.id.shelf() as f32, self.icons.side(d.id) as f32 / (d.rect.w * self.scale).max(1.0), ICON],
         };
         self.push(Pass::Ui, i);
     }
 
     /// A picture out of focus that fills `r`, for text of the theme to be written on.
     pub fn ground(&mut self, id: IconId, r: Rect, radius: f32, dark: bool) {
-        let Some(info) = self.icons.info(id) else { return };
+        let Some(info) = self.icons.info(id).filter(|_| id.shelf() == 0) else { return };
         let i = Inst {
             rect: self.px(r),
             aux: info.crop,
@@ -331,7 +348,11 @@ impl<'a> Draw<'a> {
             Align::Center => r.x + (r.w - e.advance) * 0.5,
             Align::Right => r.right() - e.advance,
         };
-        self.sprite(e, x, r.y + (r.h - e.height) * 0.5, c);
+        let y = r.y + (r.h - e.height) * 0.5;
+        self.sprite(e, x, y, c);
+        if e.emoji {
+            self.pictures(text, style, (x, y), r.w, false, c);
+        }
         e.advance
     }
 
@@ -358,7 +379,19 @@ impl<'a> Draw<'a> {
     pub fn paragraph(&mut self, text: &str, style: TextStyle, x: f32, y: f32, width: f32, c: Color) -> f32 {
         let Some(e) = self.atlas.paragraph(self.gfx, text, style, self.scale, width) else { return 0.0 };
         self.sprite(e, x, y, c);
+        if e.emoji {
+            self.pictures(text, style, (x, y), width, true, c);
+        }
         e.height
+    }
+
+    /// What has colours of its own only takes how faint the letters are.
+    fn pictures(&mut self, text: &str, style: TextStyle, (x, y): (f32, f32), max: f32, wrap: bool, c: Color) {
+        let Some(e) = self.atlas.emoji(self.gfx, text, style, self.scale, max, wrap) else { return };
+        self.sprite(e, x, y, c);
+        if let Some(i) = self.insts.last_mut() {
+            i.q[0] = 1.0;
+        }
     }
 
     /// Of a paragraph, without drawing it.
@@ -490,9 +523,10 @@ impl<'a> Draw<'a> {
 
     pub fn finish(self, target: &Target, backdrop: Option<&Backdrop>) -> Result<()> {
         let of = |t: fn(&Backdrop) -> &Texture| backdrop.map(|b| t(b).srv.clone());
-        let views = [of(|b| &b.sharp), of(|b| &b.soft), Some(self.atlas.srv()), self.icons.srv(), of(|b| &b.mid)];
+        let [icons, cards, large] = self.icons.views();
+        let views = [of(|b| &b.sharp), of(|b| &b.soft), Some(self.atlas.srv()), icons, of(|b| &b.mid)];
         let ([x, y, strength], a) = (self.lamp, self.accent);
         let light = [x * self.scale, y * self.scale, strength, self.mirror as u8 as f32, a.r, a.g, a.b, 0.0];
-        self.gfx.submit(target, light, &self.insts, &self.runs, views)
+        self.gfx.submit(target, light, &self.insts, &self.runs, views, [cards, large])
     }
 }

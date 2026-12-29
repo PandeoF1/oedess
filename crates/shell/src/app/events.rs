@@ -260,10 +260,25 @@ impl App {
                 {
                     let grab = v.along(s.size(), rect.center()) - v.along(s.size(), from);
                     let pinned = v.is_pinned(key);
-                    v.drag = Some(Drag { key: key.clone(), x, up, grab, pinned });
+                    v.drag = Some(Drag { key: key.clone(), x, up, grab, pinned, away: false });
                 }
                 return Ok(());
             }
+        }
+        if let Gesture::Fetch { surface, .. } = self.gesture {
+            if surface == h {
+                self.fetch(at);
+            }
+            return Ok(());
+        }
+        if self.panel() == Some(PanelKind::Launcher)
+            && let Some((_, id)) = gesture.filter(|(from, _)| (at.0 - from.0).hypot(at.1 - from.1) > 8.0)
+            && let Some(p) = self.popup.as_ref().filter(|p| p.surface.hwnd.0 as isize == h)
+            && let Some(Action::Pin(target, _)) = p.surface.nodes.iter().find(|n| n.id == id).and_then(|n| n.alt.clone())
+            && self.start_fetch(h, target)
+        {
+            self.fetch(at);
+            return Ok(());
         }
         if self.panel() == Some(PanelKind::Tray)
             && let Some((_, id)) = gesture.filter(|(from, _)| (at.0 - from.0).hypot(at.1 - from.1) > 7.0)
@@ -306,7 +321,7 @@ impl App {
             if let Some((from, _)) = gesture.filter(|(from, _)| (at.0 - from.0).hypot(at.1 - from.1) > 6.0) {
                 self.start_drag(h, from, at);
             }
-            if let Gesture::Carry { surface } | Gesture::Band { surface, .. } = &self.gesture
+            if let Gesture::Carry { surface, .. } | Gesture::Band { surface, .. } = &self.gesture
                 && *surface == h
             {
                 self.drag_desk(h, at);
@@ -409,6 +424,11 @@ impl App {
         s.input.pressed = None;
         s.dirty = true;
         let at = s.input.pointer.unwrap_or_default();
+        if matches!(gesture, Gesture::Fetch { .. }) {
+            self.gesture = gesture;
+            self.end_fetch(true);
+            return Ok(());
+        }
         if let Gesture::Pull { program, .. } = gesture {
             self.model.pulled = None;
             let mut p = POINT::default();
@@ -509,6 +529,66 @@ impl App {
             self.extras.sort_by_key(|e| order.iter().position(|k| k == e));
         }
         self.save_pins();
+        // Put back where it was, nothing has changed, but the icon is still in the air.
+        self.sync_dock();
+    }
+
+    /// A program of the launcher is taken in hand: the dock below makes room for it at once. Returns whether there is one.
+    fn start_fetch(&mut self, surface: isize, target: String) -> bool {
+        let Some(screen) = self.popup.as_ref().map(|p| p.screen).filter(|i| self.screens[*i].dock.is_some()) else { return false };
+        let Some(pin) = apps::resolve(&target) else { return false };
+        let key = pin.key.clone();
+        let new = !self.pins.iter().any(|p| p.key == key);
+        if new {
+            if let Some(n) = &pin.name {
+                self.windows.set_name(&key, n.clone());
+            }
+            self.pins.push(pin);
+            self.refresh();
+        }
+        self.screens[screen].dock_view.drag = Some(Drag { key: key.clone(), x: 0.0, up: f32::MAX, grab: 0.0, pinned: false, away: true });
+        self.gesture = Gesture::Fetch { surface, screen, target, key, new };
+        true
+    }
+
+    /// It follows the pointer, on the launcher and then on the dock.
+    fn fetch(&mut self, at: (f32, f32)) {
+        let Gesture::Fetch { screen, target, .. } = &self.gesture else { return };
+        let mut p = POINT::default();
+        let _ = unsafe { GetCursorPos(&mut p) };
+        let mut held = Some((target.clone(), at));
+        if let Some(Screen { dock: Some(s), dock_view: v, .. }) = self.screens.get_mut(*screen) {
+            let on = ((p.x - s.pos.0) as f32 / s.scale, (p.y - s.pos.1) as f32 / s.scale);
+            let (x, up, away) = (v.along(s.size(), on), v.away(s.size(), on), v.pulled(s.size(), on));
+            if let Some(d) = &mut v.drag {
+                (d.x, d.up, d.away) = (x, up, away);
+            }
+            if !away {
+                v.shown.target = 1.0;
+                held = None;
+            }
+            s.dirty = true;
+        }
+        self.model.launcher.held = held;
+        self.redraw_popup();
+    }
+
+    /// Let go of, or lost with the launcher. Anywhere else than on the dock, nothing has happened.
+    pub(super) fn end_fetch(&mut self, dropped: bool) {
+        let Gesture::Fetch { screen, key, new, .. } = std::mem::replace(&mut self.gesture, Gesture::None) else { return };
+        self.model.launcher.held = None;
+        self.redraw_popup();
+        let Some(v) = self.screens.get_mut(screen).map(|s| &mut s.dock_view) else { return };
+        let landing = v.landing();
+        let on = dropped && v.drag.take().is_some_and(|d| !d.away);
+        v.drag = None;
+        if let Some(landing) = landing.filter(|_| on) {
+            return self.drop_icon(&key, landing, false);
+        }
+        if new {
+            self.pins.retain(|p| p.key != key);
+        }
+        self.refresh();
         self.sync_dock();
     }
 
@@ -756,7 +836,10 @@ impl App {
             t.get_or_insert(Instant::now() + Duration::from_millis(ms));
         };
         match m {
-            WM_CLOSE => self.quit = true,
+            WM_CLOSE => {
+                self.quit = true;
+                crate::sys::suite::hush();
+            }
             WM_LOADED => {
                 while let Ok(d) = self.loader.rx.try_recv() {
                     match d {
@@ -875,6 +958,7 @@ impl App {
             WM_SHOT => self.photograph(),
             WM_PLAYER => self.track_came()?,
             WM_WEATHER => self.weather_came(),
+            WM_EXPLORER => self.explorer_said(),
             WM_UPDATE => self.update_came()?,
             WM_AGENDA => {
                 self.agenda_came()?;

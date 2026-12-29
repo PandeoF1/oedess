@@ -39,6 +39,45 @@ impl Json {
     pub fn text(&self) -> Option<&str> {
         if let Self::Text(s) = self { Some(s) } else { None }
     }
+
+    /// Nothing, when it is no list.
+    pub fn list(&self) -> &[Json] {
+        if let Self::List(l) = self { l } else { &[] }
+    }
+}
+
+/// As it is written, on one line.
+impl std::fmt::Display for Json {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        let mut each = |ends: [char; 2], n: usize, one: &mut dyn FnMut(&mut std::fmt::Formatter, usize) -> std::fmt::Result| {
+            write!(f, "{}", ends[0])?;
+            for i in 0..n {
+                if i > 0 {
+                    write!(f, ",")?;
+                }
+                one(f, i)?;
+            }
+            write!(f, "{}", ends[1])
+        };
+        match self {
+            Self::List(l) => each(['[', ']'], l.len(), &mut |f, i| write!(f, "{}", l[i])),
+            Self::Object(o) => each(['{', '}'], o.len(), &mut |f, i| write!(f, "{}:{}", Self::Text(o[i].0.clone()), o[i].1)),
+            Self::Null => write!(f, "null"),
+            Self::Bool(b) => write!(f, "{b}"),
+            Self::Number(n) => write!(f, "{n}"),
+            Self::Text(s) => {
+                write!(f, "\"")?;
+                for c in s.chars() {
+                    match c {
+                        '"' | '\\' => write!(f, "\\{c}")?,
+                        c if (c as u32) < 32 => write!(f, "\\u{:04x}", c as u32)?,
+                        c => write!(f, "{c}")?,
+                    }
+                }
+                write!(f, "\"")
+            }
+        }
+    }
 }
 
 struct Parser<'a> {
@@ -182,5 +221,14 @@ mod tests {
             assert!(Json::parse(s).is_none(), "{s}");
         }
         assert!(Json::parse(&"[".repeat(100_000)).is_none());
+    }
+
+    #[test]
+    fn what_is_written_can_be_read_back() {
+        let v = Json::Object(vec![
+            ("a \"b\" \\".into(), Json::List(vec![Json::Null, Json::Bool(true), Json::Number(-2.5), Json::Number(30000.0)])),
+            ("é\n\u{1}".into(), Json::Object(vec![])),
+        ]);
+        assert_eq!(Json::parse(&v.to_string()), Some(v));
     }
 }

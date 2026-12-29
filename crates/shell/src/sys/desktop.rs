@@ -4,17 +4,20 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::os::windows::fs::MetadataExt;
 use std::path::PathBuf;
+use std::sync::mpsc::{Receiver, channel};
 
 use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_SYSTEM};
-use windows::Win32::System::Com::CoTaskMemFree;
+use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance, CoTaskMemFree, IServiceProvider};
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
 use windows::Win32::System::Ole::OleInitialize;
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
 use windows::Win32::System::Threading::GetCurrentProcessId;
+use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{BOOL, GUID, Interface, PCSTR, PCWSTR, Result, w};
+use windows::core::{BOOL, Error, GUID, Interface, PCSTR, PCWSTR, Result, w};
 
 use super::{config_dir, wide};
 use crate::model::DeskFile;
@@ -49,27 +52,104 @@ pub fn files() -> Vec<DeskFile> {
     out.into_iter().map(|f| f.1).collect()
 }
 
-pub type Places = HashMap<String, (f32, f32)>;
+/// Where something was put.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Put {
+    /// Left and top, on that monitor. `None`: wherever there is room.
+    pub at: Option<(f32, f32)>,
+    /// See `displays::identity`. Empty for the main monitor, whichever it is.
+    pub screen: String,
+}
+
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Places {
+    pub of: HashMap<String, Put>,
+    /// What Explorer had on the other monitors has been taken over. That happens once.
+    pub taken: bool,
+}
+
+const TAKEN: &str = "# taken over from Explorer";
 
 fn store() -> PathBuf {
     config_dir().join("desktop.txt")
 }
 
-/// One line each: left, top, and what is there.
 pub fn load_places() -> Places {
-    let line = |l: &str| {
-        let mut p = l.splitn(3, '\t');
-        let (x, y) = (p.next()?.parse::<f32>().ok()?, p.next()?.parse::<f32>().ok()?);
-        (x.is_finite() && y.is_finite()).then_some((p.next()?.to_owned(), (x, y)))
-    };
-    std::fs::read_to_string(store()).unwrap_or_default().lines().filter_map(line).collect()
+    read_places(&std::fs::read_to_string(store()).unwrap_or_default())
 }
 
 pub fn save_places(places: &Places) {
-    let mut all: Vec<_> = places.iter().collect();
+    let _ = std::fs::write(store(), write_places(places));
+}
+
+/// One line each: left, top, what is there, and the monitor unless it is the main one.
+fn read_places(text: &str) -> Places {
+    let line = |l: &str| {
+        let mut p = l.split('\t');
+        let (x, y, key) = (p.next()?, p.next()?, p.next()?);
+        let screen = p.next().unwrap_or_default().to_owned();
+        let number = |v: &str| v.parse::<f32>().ok().filter(|v| v.is_finite());
+        let at = number(x).zip(number(y));
+        (at.is_some() || x == "-" && !screen.is_empty()).then(|| (key.to_owned(), Put { at, screen }))
+    };
+    Places { of: text.lines().filter_map(line).collect(), taken: text.lines().any(|l| l == TAKEN) }
+}
+
+fn write_places(places: &Places) -> String {
+    let mut all: Vec<_> = places.of.iter().collect();
     all.sort_by(|a, b| a.0.cmp(b.0));
-    let text: String = all.into_iter().map(|(k, (x, y))| format!("{x:.0}\t{y:.0}\t{k}\n")).collect();
-    let _ = std::fs::write(store(), text);
+    let mut text = if places.taken { format!("{TAKEN}\n") } else { String::new() };
+    for (k, p) in all {
+        text += &p.at.map_or("-\t-".into(), |(x, y)| format!("{x:.0}\t{y:.0}"));
+        text += &format!("\t{k}");
+        if !p.screen.is_empty() {
+            text += &format!("\t{}", p.screen);
+        }
+        text.push('\n');
+    }
+    text
+}
+
+/// A file, and the top left corner of its icon in pixels of the desktop.
+pub type Lying = (String, POINT);
+
+/// Asks Explorer where its own icons are, shown or not. It may take its time: not for the thread that draws.
+pub fn ask_explorer(window: HWND, message: u32) -> Receiver<Option<Vec<Lying>>> {
+    let (tx, rx) = channel();
+    let window = window.0 as isize;
+    std::thread::spawn(move || {
+        let _ = tx.send(explorers().ok());
+        let _ = unsafe { PostMessageW(Some(HWND(window as _)), message, WPARAM(0), LPARAM(0)) };
+    });
+    rx
+}
+
+fn explorers() -> Result<Vec<Lying>> {
+    unsafe {
+        let _ = OleInitialize(None);
+        let list = list().ok_or_else(|| Error::from(E_FAIL))?;
+        let windows: IShellWindows = CoCreateInstance(&ShellWindows, None, CLSCTX_ALL)?;
+        let mut h = 0;
+        let desk =
+            windows.FindWindowSW(&VARIANT::from(CSIDL_DESKTOP as i32), &VARIANT::default(), SWC_DESKTOP, &mut h, SWFO_NEEDDISPATCH)?;
+        let browser: IShellBrowser = desk.cast::<IServiceProvider>()?.QueryService(&SID_STopLevelBrowser)?;
+        let view: IFolderView2 = browser.QueryActiveShellView()?.cast()?;
+        let mut out = Vec::new();
+        for i in 0..view.ItemCount(SVGIO_ALLVIEW)? {
+            // The bin and its kind are no files.
+            let Ok(name) = view.GetItem::<IShellItem>(i).and_then(|f| f.GetDisplayName(SIGDN_FILESYSPATH)) else { continue };
+            let path = name.to_string();
+            CoTaskMemFree(Some(name.0.cast()));
+            let Ok(item) = view.Item(i) else { continue };
+            let at = view.GetItemPosition(item);
+            CoTaskMemFree(Some(item.cast()));
+            if let (Ok(path), Ok(mut p)) = (path, at) {
+                let _ = ClientToScreen(list, &mut p);
+                out.push((path, p));
+            }
+        }
+        Ok(out)
+    }
 }
 
 /// The list Explorer draws its own icons in.
@@ -228,5 +308,35 @@ pub(super) unsafe fn linger() {
             let _ = EnumWindows(Some(each), LPARAM(&raw mut open as isize));
             quiet = if open { 0 } else { quiet + 1 };
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn places_are_kept_with_their_monitor() {
+        // The way it was written until now.
+        let old = read_places("12\t40\tC:\\a b.txt\nnan\t1\tx\n\n5\t6\n-\t-\tC:\\lost\n");
+        assert_eq!(old.of.len(), 1);
+        assert_eq!(old.of["C:\\a b.txt"], Put { at: Some((12.0, 40.0)), screen: String::new() });
+        assert!(!old.taken);
+        let mut new = Places { taken: true, ..old };
+        new.of.insert("C:\\b".into(), Put { at: Some((1.0, 2.0)), screen: "DISPLAY#X#1".into() });
+        new.of.insert("C:\\c".into(), Put { at: None, screen: "DISPLAY#X#1".into() });
+        assert_eq!(read_places(&write_places(&new)), new);
+    }
+
+    /// Only reads, but needs a desktop with Explorer on it.
+    #[test]
+    #[ignore]
+    fn explorer_says_where_its_icons_are() {
+        let all = explorers().unwrap();
+        for s in crate::screen::places() {
+            let on = all.iter().filter(|(_, p)| p.x >= s.rect.left && p.x < s.rect.right && p.y >= s.rect.top && p.y < s.rect.bottom);
+            println!("{} main={} files={}", crate::sys::displays::identity(s.monitor), s.primary, on.count());
+        }
+        println!("{} files", all.len());
     }
 }

@@ -169,6 +169,7 @@ impl App {
 
     /// `refocus`: give the keyboard back to the application the menu was opened from.
     pub(super) fn close_popup(&mut self, refocus: bool) {
+        self.end_fetch(false);
         let Some(mut p) = self.popup.take() else { return };
         p.reveal.close();
         if let Content::Switch(_, thumbs) = &mut p.content {
@@ -546,7 +547,10 @@ impl App {
     /// The line being written on this surface, and the flag that has it drawn again.
     fn field(&mut self, h: isize) -> Option<(&mut Field, &mut bool)> {
         if let Some(i) = self.screens.iter().position(|s| s.widgets.as_ref().is_some_and(|w| w.hwnd.0 as isize == h)) {
-            let i = if self.screens[i].at.primary { i } else { return None };
+            let named = |n: &(String, Field)| self.screens[i].desk.holds(&n.0);
+            if !self.model.naming.as_ref().is_some_and(named) {
+                return None;
+            }
             let dirty = &mut self.screens[i].widgets.as_mut()?.dirty;
             return self.model.naming.as_mut().map(|n| (&mut n.1, dirty));
         }

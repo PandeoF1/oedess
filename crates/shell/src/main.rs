@@ -62,6 +62,7 @@ mod imp {
   oedess --quit              stop, and put the Windows taskbar back
   oedess --open terminal     a terminal made of glass; a folder may follow
   oedess --open files        a file window; a folder may follow
+  oedess --open music        Spotify in a window of glass
   oedess --update            look for a newer version on GitHub, and put it in place
   oedess --restore           put the Windows taskbar back, nothing else
   oedess --preview FILE.png  draw the interface into a picture
@@ -76,6 +77,10 @@ mod imp {
 
     /// Appends to `%LOCALAPPDATA%\\oedess\\oedess.log`. Used for problems only, so the file stays tiny.
     pub fn log(message: &str) {
+        // What a test provokes is no problem of whoever uses this computer.
+        if cfg!(test) {
+            return eprintln!("{message}");
+        }
         let Some(file) = log_file() else { return };
         let _ = file.parent().map(std::fs::create_dir_all);
         if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(file) {

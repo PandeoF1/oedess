@@ -15,7 +15,8 @@ const inline = s => escape(s).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/`(
 /** The few forms our changelogs are written in. Anything else stops the build rather than coming out wrong. */
 function history(file, lang) {
   const day = d => new Date(`${d}T12:00:00Z`).toLocaleDateString(lang, { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
-  const versions = read(file).split(/^## /m).slice(1);
+  // What has no number yet cannot be downloaded: the site says nothing of it.
+  const versions = read(file).split(/^## /m).slice(1).filter(v => !/^(Next|Prochaine version)\n/.test(v));
   return versions.map((v, i) => {
     const [head, ...lines] = v.trim().split('\n');
     const [, number, date] = head.match(/^(\d+\.\d+\.\d+) - (\d{4}-\d\d-\d\d)$/) ?? (() => { throw new Error(`${file}: ${head}`); })();

@@ -17,6 +17,8 @@ Texture2D<float4> t_blur : register(t1);
 Texture2D<float4> t_atlas : register(t2);
 Texture2DArray<float4> t_icons : register(t3);
 Texture2D<float4> t_mid : register(t4);
+Texture2DArray<float4> t_cards : register(t7);
+Texture2DArray<float4> t_large : register(t8);
 SamplerState s_linear : register(s0);
 
 // See `Light` in style.rs.
@@ -182,7 +184,17 @@ float4 ps_ui(Varying i) : SV_Target
     {
         float2 uv = i.aux.xy + (i.px - i.rect.xy) / i.rect.zw * i.aux.zw;
         // The quad is one pixel larger than the glyphs; the atlas keeps a gutter of the same size.
-        return premul(i.c0, t_atlas.SampleLevel(s_linear, uv, 0).a);
+        float4 s = t_atlas.SampleLevel(s_linear, uv, 0);
+        // An emoji keeps its colours.
+        return i.q.x > 0 ? s * i.c0.a : premul(i.c0, s.a);
+    }
+    if (kind == KIND_SHADOW && i.q.x > 0)
+    {
+        // A light without an edge. The noise keeps so slow a slope from showing its steps.
+        float2 v = (i.px - i.rect.xy) / i.rect.zw * 2 - 1;
+        float k = saturate(1 - dot(v, v));
+        float noise = frac(52.9829189 * frac(dot(i.px, float2(0.06711056, 0.00583715)))) - 0.5;
+        return premul(i.c0, saturate(k * k * (3 - 2 * k) + noise / 90 * k));
     }
     if (kind == KIND_SHADOW)
     {
@@ -198,6 +210,18 @@ float4 ps_ui(Varying i) : SV_Target
     float cover = saturate(0.5 - d);
     if (kind == KIND_STROKE)
         return premul(i.c0, saturate(cover - saturate(0.5 - d - i.p.y)));
+    if (kind == KIND_ICON && i.q.y > 0)
+    {
+        // The cover of a record, as it is. q: slice, which array, its pixels in one of the screen.
+        float3 at = float3((i.px - i.rect.xy) / i.rect.zw, i.q.x);
+        float level = max(log2(i.q.z) - 0.35, 0);
+        float4 c;
+        [branch] if (i.q.y > 1)
+            c = t_large.SampleLevel(s_linear, at, level);
+        else
+            c = t_cards.SampleLevel(s_linear, at, level);
+        return c * (i.c0.a * cover);
+    }
     if (kind == KIND_ICON && i.p.z != 0)
         return premul(float4(ground(i), 1), cover * i.c0.a);
     if (kind == KIND_ICON)

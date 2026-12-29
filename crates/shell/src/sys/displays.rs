@@ -5,10 +5,12 @@
 
 use windows::Win32::Devices::Display::*;
 use windows::Win32::Foundation::*;
-use windows::Win32::Graphics::Gdi::{BLACK_BRUSH, GetMonitorInfoW, GetStockObject, HBRUSH, HMONITOR, MONITORINFOEXW};
+use windows::Win32::Graphics::Gdi::{
+    BLACK_BRUSH, DISPLAY_DEVICEW, EnumDisplayDevicesW, GetMonitorInfoW, GetStockObject, HBRUSH, HMONITOR, MONITORINFOEXW,
+};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{Error, Result, w};
+use windows::core::{Error, PCWSTR, Result, w};
 
 use super::from_wide;
 use crate::window::WM_DAWN;
@@ -19,6 +21,19 @@ pub fn device(monitor: isize) -> String {
     i.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
     let known = unsafe { GetMonitorInfoW(HMONITOR(monitor as _), (&mut i as *mut MONITORINFOEXW).cast()) }.as_bool();
     if known { from_wide(&i.szDevice) } else { String::new() }
+}
+
+/// What tells a monitor from the others, whatever the order Windows finds them in: its model and where it is plugged in.
+pub fn identity(monitor: isize) -> String {
+    let name = super::wide(device(monitor));
+    let mut d = DISPLAY_DEVICEW { cb: size_of::<DISPLAY_DEVICEW>() as u32, ..Default::default() };
+    if unsafe { EnumDisplayDevicesW(PCWSTR(name.as_ptr()), 0, &mut d, EDD_GET_DEVICE_INTERFACE_NAME) }.as_bool() {
+        let id = from_wide(&d.DeviceID);
+        // The end is the same for all monitors in the world.
+        return id.rsplit_once('#').map_or(id.as_str(), |i| i.0).to_owned();
+    }
+    // Only in tests, which make their monitors up.
+    format!("monitor {monitor}")
 }
 
 /// A black window over a whole monitor. A click on it asks for the light.

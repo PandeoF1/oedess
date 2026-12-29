@@ -49,6 +49,34 @@ choice!(
     }
 );
 choice!(
+    /// The light that lies on the window of the music.
+    Ambience {
+        /// The colours of the cover, from two corners.
+        Cover = "cover",
+        /// That of the controls.
+        Accent = "accent",
+        /// The glass alone.
+        None = "none",
+    }
+);
+choice!(
+    /// What stands on the left of the music.
+    Side { Wide = "wide", Slim = "slim", Off = "off" }
+);
+choice!(
+    /// What plays the music: the player that Spotify makes for pages, which only wants the account, or Soloist, which weighs next to
+    /// nothing and wants a key.
+    Sound { Web = "web", Soloist = "soloist" }
+);
+choice!(
+    /// Where the buttons of the music are.
+    Deck { Bottom = "bottom", Top = "top" }
+);
+choice!(
+    /// What the first page of the music shows, in the order of the file.
+    Row { Recent = "recent", Playlists = "playlists", Songs = "songs", Artists = "artists", Albums = "albums" }
+);
+choice!(
     /// Where the glass is.
     Spot { All = "all", Dock = "dock", Bar = "bar", Panels = "panels", Windows = "windows", Music = "music", Desktop = "desktop" }
 );
@@ -244,6 +272,7 @@ pub struct Config {
     pub monitor: Monitor,
     pub apps: Apps,
     pub terminal: Terminal,
+    pub music: Music,
     pub displays: Displays,
     pub plugins: Plugins,
     pub power: Power,
@@ -317,6 +346,20 @@ impl Lens {
             Knob::Shine => self.shine,
             Knob::Vivid => self.vivid,
             Knob::TintColor => None,
+        }
+    }
+
+    /// What this one says, and else the other.
+    pub fn over(&self, other: &Self) -> Self {
+        Self {
+            refraction: self.refraction.or(other.refraction),
+            blur: self.blur.or(other.blur),
+            tint: self.tint.or(other.tint),
+            tint_color: self.tint_color.clone().or(other.tint_color.clone()),
+            dispersion: self.dispersion.or(other.dispersion),
+            edge: self.edge.or(other.edge),
+            shine: self.shine.or(other.shine),
+            vivid: self.vivid.or(other.vivid),
         }
     }
 
@@ -568,6 +611,137 @@ impl Default for Terminal {
     }
 }
 
+/// The window of the music: an account at Spotify, seen through our glass.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Music {
+    /// Of the application one has declared at Spotify, which wants one per person. No secret.
+    pub client_id: String,
+    pub sound: Sound,
+    pub ambience: Ambience,
+    /// How strong that light is, 0..=1.
+    pub strength: f32,
+    /// Colour of the controls: `cover`, `auto` for the one of oedess, or `#rrggbb`.
+    pub accent: String,
+    pub side: Side,
+    pub player: Deck,
+    /// How wide the covers are.
+    pub covers: f32,
+    /// More songs in sight.
+    pub compact: bool,
+    pub rows: Vec<Row>,
+    /// The music goes on when the window is closed.
+    pub background: bool,
+    /// Its own glass. What is not there follows that of the other windows.
+    pub glass: Lens,
+}
+
+impl Default for Music {
+    fn default() -> Self {
+        Self {
+            client_id: String::new(),
+            sound: Sound::Web,
+            ambience: Ambience::Cover,
+            strength: 0.5,
+            accent: "cover".into(),
+            side: Side::Wide,
+            player: Deck::Bottom,
+            covers: 150.0,
+            compact: false,
+            rows: Row::ALL.to_vec(),
+            background: true,
+            glass: Lens::default(),
+        }
+    }
+}
+
+/// Several settings of the music at once.
+pub struct Look {
+    pub name: &'static str,
+    /// Its colours, for its picture in the settings.
+    pub ends: [u32; 2],
+    /// What it writes, after `music.`. Nothing: back to what the style wants.
+    pub sets: &'static [(&'static str, Option<Set>)],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Set {
+    Number(f32),
+    Text(&'static str),
+}
+
+const fn n(v: f32) -> Option<Set> {
+    Some(Set::Number(v))
+}
+
+const fn t(v: &'static str) -> Option<Set> {
+    Some(Set::Text(v))
+}
+
+/// Each says everything that another may have changed.
+macro_rules! look {
+    ($name:literal, $ends:expr, $ambience:literal, $strength:literal, $accent:literal, $refraction:expr, $blur:expr, $tint:expr, $color:expr, $shine:expr) => {
+        Look {
+            name: $name,
+            ends: $ends,
+            sets: &[
+                ("ambience", t($ambience)),
+                ("strength", n($strength)),
+                ("accent", t($accent)),
+                ("glass.refraction", $refraction),
+                ("glass.blur", $blur),
+                ("glass.tint", $tint),
+                ("glass.tint_color", $color),
+                ("glass.shine", $shine),
+                ("glass.dispersion", None),
+                ("glass.edge", None),
+                ("glass.vivid", None),
+            ],
+        }
+    };
+}
+
+/// The first is that of oedess: it sets nothing of its own, and follows the settings as the terminal and the folders do.
+/// The others are named after things one sees outside, the same in every language, and not as a `Style` is.
+pub const LOOKS: [Look; 9] = [
+    look!("Œdess", [0x5b8cff, 0x1b2436], "none", 0.5, "auto", None, None, None, None, None),
+    look!("Prisma", [0xf08a5d, 0x6a4bd8], "cover", 0.5, "cover", None, None, None, None, None),
+    look!("Glacier", [0xdff3ff, 0x7fb6d6], "none", 0.5, "cover", n(0.75), n(0.12), n(0.06), None, n(0.8)),
+    look!("Lagoon", [0x2fe0a0, 0x7a5cff], "accent", 0.7, "#35e0a8", n(0.6), n(0.45), n(0.30), t("#0b1a2c"), n(0.7)),
+    look!("Neon", [0xff3d9a, 0x3d7bff], "accent", 0.8, "#ff4fa3", n(0.6), n(0.5), n(0.45), t("#12081f"), n(1.0)),
+    look!("Midnight", [0x6f8cff, 0x0a0f24], "accent", 0.35, "#7c9cff", n(0.4), n(0.6), n(0.72), t("#070b1a"), n(0.4)),
+    look!("Sunset", [0xffb35c, 0xd8436b], "accent", 0.7, "#ff9d5c", n(0.55), n(0.5), n(0.38), t("#2a0f1c"), n(0.6)),
+    look!("Forest", [0x9bdc7a, 0x17452f], "accent", 0.5, "#8fd873", n(0.5), n(0.5), n(0.42), t("#0b1f16"), n(0.5)),
+    look!("Ink", [0x3a3d44, 0x0c0d10], "none", 0.5, "#f2f4f8", n(0.2), n(0.8), n(0.88), t("#0b0c0f"), n(0.2)),
+];
+
+impl Music {
+    /// Whether this is what one sees, whatever else is set.
+    pub fn wears(&self, look: &Look) -> bool {
+        let same = |a: Option<f32>, b: Option<Set>| match (a, b) {
+            (Some(a), Some(Set::Number(b))) => (a - b).abs() < 0.005,
+            (None, None) => true,
+            _ => false,
+        };
+        look.sets.iter().all(|(key, v)| match (*key, v) {
+            ("ambience", Some(Set::Text(v))) => self.ambience.key() == *v,
+            ("accent", Some(Set::Text(v))) => self.accent == *v,
+            ("strength", v) => same(Some(self.strength), *v),
+            ("glass.tint_color", v) => {
+                self.glass.tint_color.as_deref() == v.and_then(|v| if let Set::Text(v) = v { Some(v) } else { None })
+            }
+            ("glass.refraction", v) => same(self.glass.refraction, *v),
+            ("glass.blur", v) => same(self.glass.blur, *v),
+            ("glass.tint", v) => same(self.glass.tint, *v),
+            ("glass.shine", v) => same(self.glass.shine, *v),
+            ("glass.dispersion", v) => same(self.glass.dispersion, *v),
+            ("glass.edge", v) => same(self.glass.edge, *v),
+            ("glass.vivid", v) => same(self.glass.vivid, *v),
+            _ => false,
+        })
+    }
+}
+
 /// What oedess can do with other programs, when they are there.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(default)]
@@ -611,6 +785,7 @@ impl Default for Config {
             monitor: Monitor::default(),
             apps: Apps::default(),
             terminal: Terminal::default(),
+            music: Music::default(),
             displays: Displays::default(),
             plugins: Plugins::default(),
             power: Power::default(),
@@ -734,6 +909,9 @@ impl Config {
         c.terminal.size = within(c.terminal.size, 7.0, 40.0, 13.0);
         c.terminal.opacity = within(c.terminal.opacity, 0.0, 1.0, 0.35);
         c.terminal.scrollback = c.terminal.scrollback.min(100_000);
+        let m = &mut c.music;
+        (m.strength, m.covers) = (within(m.strength, 0.0, 1.0, 0.5), within(m.covers, 110.0, 230.0, 150.0));
+        m.glass.tidy();
         c.power.countdown = c.power.countdown.min(120);
         let s = &mut c.snow;
         (s.amount, s.size) = (within(s.amount, 0.1, 2.0, 1.0), within(s.size, 0.5, 2.0, 1.0));
@@ -886,6 +1064,36 @@ mod tests {
             assert_eq!(g.at(*spot).tint_color.as_deref(), Some("#102030"));
         }
         assert!(src.contains("# a fog"));
+    }
+
+    #[test]
+    fn a_look_can_be_put_on_and_taken_off() {
+        let mut src = "# mine\n[music]\ncovers = 180 # large\n".to_owned();
+        let worn = |src: &str| LOOKS.iter().find(|l| Config::parse(src).unwrap().music.wears(l)).map(|l| l.name);
+        assert_eq!(worn(&src), Some("Prisma"));
+        for (i, look) in LOOKS.iter().enumerate().rev() {
+            for (key, v) in look.sets {
+                let v = v.map(|v| match v {
+                    Set::Number(n) => (n as f64).into(),
+                    Set::Text(t) => t.into(),
+                });
+                src = edit(&src, &format!("music.{key}"), v).unwrap();
+            }
+            let m = Config::parse(&src).unwrap().music;
+            // One at a time, and it leaves the rest alone.
+            assert_eq!(LOOKS.iter().position(|l| m.wears(l)), Some(i), "{}", look.name);
+            assert!(m.covers == 180.0 && src.contains("# large"));
+            // The first is that of the other windows, whatever they are set to.
+            assert_eq!(i == 0, m.glass == Lens::default() && m.accent == "auto" && m.ambience == Ambience::None);
+            assert!(["cover", "auto"].contains(&m.accent.as_str()) || crate::color::Color::parse(&m.accent).is_some());
+        }
+    }
+
+    #[test]
+    fn the_music_has_a_glass_of_its_own() {
+        let c = Config::parse("[glass.windows]\nblur = 0.2\ntint = 0.3\n[music]\nstrength = 7\nglass.blur = 0.9").unwrap();
+        let g = c.music.glass.over(&c.glass.windows);
+        assert_eq!((g.blur, g.tint, c.music.strength), (Some(0.9), Some(0.3), 1.0));
     }
 
     #[test]

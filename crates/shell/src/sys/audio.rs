@@ -81,6 +81,8 @@ fn speaks_for(program: &str, source: &str) -> bool {
     let source = source.to_lowercase();
     // Firefox goes by a number.
     let source = if source.starts_with("308046b0af4a39cb") { "firefox".into() } else { source };
+    // Our own music comes out of another program. See `spotify/soloist.rs`.
+    let source = if source.contains("oedess") { "soloist".into() } else { source };
     !program.is_empty() && source.contains(&program.to_lowercase())
 }
 
@@ -187,6 +189,7 @@ mod tests {
         assert!(speaks_for("Spotify", "SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify"));
         assert!(speaks_for("Spotify", "Spotify.exe"));
         assert!(speaks_for("firefox", "308046B0AF4A39CB"));
+        assert!(speaks_for("soloist", "oedess.exe"));
         assert!(!speaks_for("discord", "Spotify.exe") && !speaks_for("", "Spotify.exe"));
     }
 }

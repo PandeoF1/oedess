@@ -55,6 +55,8 @@ pub const WM_LAYOUT: u32 = WM_APP + 11;
 /// What is playing has changed.
 pub const WM_PLAYER: u32 = WM_APP + 12;
 pub const WM_WEATHER: u32 = WM_APP + 13;
+/// Explorer has said where its icons are.
+pub const WM_EXPLORER: u32 = WM_APP + 42;
 /// GitHub has answered, or not.
 pub const WM_UPDATE: u32 = WM_APP + 23;
 /// The calendar of the user has been read, or not.
@@ -100,6 +102,10 @@ pub enum Event {
     /// Anything else, for the controller.
     Message(u32, usize, isize),
 }
+
+// The last frame of any window, for the tests to look at.
+#[cfg(test)]
+thread_local!(pub static SEEN: RefCell<Option<crate::gfx::image::Image>> = const { RefCell::new(None) });
 
 thread_local!(static QUEUE: RefCell<VecDeque<Event>> = RefCell::default());
 
@@ -341,6 +347,12 @@ unsafe extern "system" fn app_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
             }
             WM_SIZE | WM_MOVE => {
                 push(Event::Placed(id, IsIconic(h).as_bool()));
+                // While one carries it: the compositor takes the place of a window at the start of a frame, and what is in it at the
+                // end. Drawn right after that start, both come together. Drawn at any other time, its glass would be a frame late
+                // now and then, and all light in it would tremble.
+                if m == WM_MOVE && MODAL.get() {
+                    let _ = DwmFlush();
+                }
                 LRESULT(0)
             }
             WM_DPICHANGED => {
@@ -715,6 +727,16 @@ impl Surface {
         }
         let (w, h) = if on { self.px } else { (1, 1) };
         let swap = swap_chain(gfx, w, h)?;
+        // From now on it is what the main one is, for the glass above it as well.
+        self.exclude_from_capture(false);
+        self.desk = on;
+        unsafe {
+            if on {
+                let _ = SetPropW(self.hwnd, crate::behind::DESKTOP, Some(HANDLE(1 as _)));
+            } else {
+                let _ = RemovePropW(self.hwnd, crate::behind::DESKTOP);
+            }
+        }
         (self.rtv, self.under, self.kept) = (None, None, None);
         (self.swap, self.bare, self.dirty, self.moving) = (swap, !on, on, false);
         self.bind()
@@ -1061,6 +1083,8 @@ impl Surface {
             picture,
         };
         let f = p.paint(&target, e, view)?;
+        #[cfg(test)]
+        SEEN.with_borrow_mut(|s| *s = crate::gfx::image::read_back(&p.gfx, &back).ok());
         self.ground = Some(tex);
         self.moving = f.moving || !self.picture.settled();
         unsafe {

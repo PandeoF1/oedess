@@ -37,6 +37,8 @@ pub const WINDOW: PCWSTR = w!("oedess.window");
 pub const DESKTOP: PCWSTR = w!("oedess.desktop");
 /// Past so many windows, whatever is still to be seen is left out.
 const DEEP: usize = 5;
+/// The same for a whole monitor, while a window is being carried over it.
+const DEEP_AND_WIDE: usize = 9;
 /// Some windows never show anything, whatever Windows says about them. They are not waited for any longer than this.
 const PATIENCE: Duration = Duration::from_millis(400);
 const FORMAT: DirectXPixelFormat = DirectXPixelFormat::B8G8R8A8UIntNormalized;
@@ -52,6 +54,8 @@ pub struct Behind {
     pub picture: Option<Backdrop>,
     /// The wallpaper shows somewhere.
     pub open: bool,
+    /// It looks further than it shows: it is about to be there.
+    pub wide: bool,
     /// Another window hides ours: nothing is worth looking at.
     pub resting: bool,
     /// The picture is not the one of what we know by now.
@@ -100,7 +104,7 @@ fn bounds(h: HWND) -> Option<RECT> {
     (r.right > r.left && r.bottom > r.top).then_some(r)
 }
 
-fn holds(a: &RECT, b: &RECT) -> bool {
+pub fn holds(a: &RECT, b: &RECT) -> bool {
     a.left <= b.left && a.top <= b.top && a.right >= b.right && a.bottom >= b.bottom
 }
 
@@ -163,6 +167,7 @@ impl Behind {
             looked: RECT::default(),
             picture: None,
             open: true,
+            wide: false,
             resting: false,
             stale: true,
             pending: Arc::default(),
@@ -222,7 +227,7 @@ impl Behind {
                             self.open = false;
                             break;
                         }
-                        if found.len() == DEEP {
+                        if found.len() == if self.wide { DEEP_AND_WIDE } else { DEEP } {
                             break;
                         }
                     }
@@ -261,11 +266,6 @@ impl Behind {
             self.stale |= l.take(gfx, &self.device, &self.area).unwrap_or(false);
         }
         self.stale
-    }
-
-    /// Every window has shown itself.
-    pub fn ready(&self) -> bool {
-        self.layers.iter().all(|l| l.frame.is_some())
     }
 
     /// There is something to show: one window at least, or nothing but the wallpaper. The others may still be on their way.

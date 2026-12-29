@@ -172,7 +172,12 @@ impl Ui<'_> {
         self.input.pointer.is_some_and(|(x, y)| r.contains(x, y))
     }
 
-    pub fn node(&mut self, n: Node) -> Touch {
+    pub fn node(&mut self, mut n: Node) -> Touch {
+        // What is cut off cannot be clicked either.
+        if let Some(c) = self.d.clip {
+            let (x, y) = (n.rect.x.max(c.x), n.rect.y.max(c.y));
+            n.rect = Rect::new(x, y, (n.rect.right().min(c.right()) - x).max(0.0), (n.rect.bottom().min(c.bottom()) - y).max(0.0));
+        }
         let id = n.id;
         // A press keeps the control lit even if the pointer slides off it a little.
         let over = self.input.pressed.map_or_else(|| self.hovered(n.rect), |p| p == id);

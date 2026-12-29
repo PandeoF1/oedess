@@ -99,6 +99,11 @@ pub fn next_tick(time: &str) -> u64 {
     if time.contains('s') { 1000 - t.wMilliseconds as u64 } else { 60_000 - into.min(59_999) }
 }
 
+/// Of the day.
+pub fn hour() -> u32 {
+    unsafe { GetLocalTime() }.wHour as u32
+}
+
 pub fn today() -> Date {
     let t = unsafe { GetLocalTime() };
     Date::new(t.wYear as i32, t.wMonth as u32, t.wDay as u32)

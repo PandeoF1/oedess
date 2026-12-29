@@ -20,15 +20,17 @@ pub const SCHEME: &str = "oedess:";
 pub enum Kind {
     Terminal,
     Files,
+    Music,
 }
 
 impl Kind {
-    pub const ALL: [Self; 2] = [Self::Terminal, Self::Files];
+    pub const ALL: [Self; 3] = [Self::Terminal, Self::Files, Self::Music];
 
     pub fn key(self) -> &'static str {
         match self {
             Self::Terminal => "terminal",
             Self::Files => "files",
+            Self::Music => "music",
         }
     }
 
@@ -45,6 +47,7 @@ impl Kind {
         match self {
             Self::Terminal => S::OwnTerminal,
             Self::Files => S::OwnFiles,
+            Self::Music => S::OwnMusic,
         }
         .get(l)
     }
@@ -111,11 +114,34 @@ pub fn ask(h: HWND, kind: Kind, folder: &str) -> bool {
     unsafe { SendMessageTimeoutW(h, WM_COPYDATA, WPARAM(0), lp, SMTO_ABORTIFHUNG, 2000, Some(&mut r)).0 != 0 && r != 0 }
 }
 
+/// Shows the settings of oedess. Nothing, when only one of our windows was started.
+pub fn settings() {
+    if let Ok(h) = unsafe { FindWindowW(w!("oedess.controller"), None) } {
+        let mut pid = 0;
+        unsafe {
+            GetWindowThreadProcessId(h, Some(&mut pid));
+            let _ = AllowSetForegroundWindow(pid);
+            let _ = PostMessageW(Some(h), crate::OPEN_SETTINGS, WPARAM(0), LPARAM(0));
+        }
+    }
+}
+
 /// The settings have changed.
 pub fn reload() {
     if let Some(h) = host() {
         let _ = unsafe { PostMessageW(Some(h), WM_RELOAD, WPARAM(0), LPARAM(0)) };
     }
+}
+
+/// Oedess goes: the music that goes on behind a closed window would have nobody left to stop it.
+pub fn hush() {
+    unsafe extern "system" fn each(h: HWND, _: LPARAM) -> windows::core::BOOL {
+        if kind_of(h) == Some(Kind::Music) && !unsafe { IsWindowVisible(h) }.as_bool() {
+            let _ = unsafe { PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+        }
+        true.into()
+    }
+    let _ = unsafe { EnumWindows(Some(each), LPARAM(0)) };
 }
 
 /// Marks a window, for the dock to know what it is.

@@ -133,7 +133,7 @@ task_manager = true         # false: the menus open the one of Windows
 switcher = true             # false: Alt+Tab opens the one of Windows
 switcher_screen = "primary" # primary: always on the main display, pointer: on the one with the mouse
 title_menu = true           # a right click on any title bar: keep on top, tile, close. With Shift, the one of Windows
-files = true                # folders opened from here, and Win+E, in Œdess Files. false: in the Explorer of Windows
+files = true                # folders opened from here, and Win+E, in our Files. false: in the Explorer of Windows
 
 [terminal]
 shell = ""                  # command to start; empty: PowerShell 7 if it is there, or the one of Windows
@@ -141,6 +141,22 @@ font = ""                   # empty: Cascadia Mono
 size = 13.0
 opacity = 0.35              # 0: as clear as the other panels, 1: plain
 scrollback = 5000           # lines that are remembered
+
+[music]                     # your Spotify, in a window of glass: "Music" in the launcher
+client_id = ""              # of the application you declare at developer.spotify.com, no secret: the window tells how
+sound = "web"               # web: the account is all it wants | soloist: much lighter, but wants a key
+ambience = "cover"          # cover | accent | none: the light that lies on the window
+strength = 0.5              # 0..1: how strong it is
+accent = "cover"            # colour of the controls: cover | auto (the one of oedess) | "#rrggbb"
+side = "wide"               # wide | slim (covers only) | off
+player = "bottom"           # bottom | top
+covers = 150.0              # 110..230: how wide they are
+compact = false             # true: more songs in sight
+rows = ["recent", "playlists", "songs", "artists", "albums"]   # the first page, in this order
+background = true           # the music goes on when the window is closed
+# Its own glass, with the keys of [glass]. What is not there follows [glass.windows].
+[music.glass]
+# blur = 0.4
 
 [snow]                      # also: type "snow" in the launcher
 enabled = false             # never over a game or a film that fills the screen

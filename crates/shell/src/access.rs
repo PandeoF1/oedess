@@ -137,7 +137,9 @@ pub fn detach(hwnd: HWND) {
 pub fn update(hwnd: HWND, nodes: &[Node], focus: Option<Id>, scale: f32) {
     let events = WINDOWS.with_borrow_mut(|w| {
         let e = w.get_mut(&(hwnd.0 as isize))?;
-        e.content.nodes = nodes.to_vec();
+        // Two of the same name would bring the whole program down.
+        let mut seen = std::collections::HashSet::new();
+        e.content.nodes = nodes.iter().filter(|n| seen.insert(n.id)).cloned().collect();
         e.content.focus = focus;
         e.content.scale = scale;
         let c = &e.content;
