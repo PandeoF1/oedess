@@ -504,7 +504,6 @@ strings! {
     MusicQueue: "Up next", "À suivre";
     MusicDevices: "Devices", "Appareils";
     MusicStage: "Full view", "Plein cadre";
-    MusicLook: "Make it yours", "À votre goût";
     MusicMore: "More", "Plus";
     MusicPosition: "Position in the song", "Position dans le titre";
     MusicOpenSpotify: "Open in Spotify", "Ouvrir dans Spotify";
@@ -520,21 +519,21 @@ strings! {
     MusicSleep: "Sleep timer…", "Minuterie…";
     MusicSleepIn: "Stop in {} min", "Arrêter dans {} min";
     MusicSleepOff: "Do not stop", "Ne pas arrêter";
-    MusicThemes: "Themes", "Thèmes";
+    MusicStyles: "Styles", "Styles";
     MusicLight: "Light", "Lumière";
-    MusicFromCover: "Cover", "Pochette";
     MusicFromAccent: "Accent", "Accent";
     MusicStrength: "Strength", "Force";
-    MusicAutoAccent: "As in Œdess", "Comme Œdess";
-    MusicBlur: "Blur", "Flou";
-    MusicOwnGlass: "Glass of this window", "Verre de cette fenêtre";
+    MusicFollowsHint: "What is not changed here follows Windows, in the settings of Œdess.",
+        "Ce qui n’est pas changé ici suit Fenêtres, dans les réglages d’Œdess.";
+    MusicLinked: "Follows the settings of Œdess: accent color, glass, light or dark.",
+        "Suit les réglages d’Œdess : couleur d’accent, verre, clair ou sombre.";
+    MusicSettings: "Settings of Œdess", "Réglages d’Œdess";
     MusicLayout: "Layout", "Disposition";
     MusicLibrary: "Library", "Bibliothèque";
     MusicWide: "Wide", "Large";
     MusicSlim: "Slim", "Fine";
     MusicNone: "None", "Aucune";
     MusicDeck: "Player", "Lecteur";
-    MusicBottom: "Bottom", "En bas";
     MusicAbove: "Top", "En haut";
     MusicCovers: "Size of the covers", "Taille des pochettes";
     MusicCompact: "More songs in sight", "Plus de titres à l’écran";

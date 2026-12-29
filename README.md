@@ -16,7 +16,7 @@
 | ![A glass terminal with two tabs](docs/img/en/terminal.jpg) | ![A folder in a glass window](docs/img/en/files.jpg) |
 | **Launcher** | **Control centre** |
 | ![The launcher and its grid of applications](docs/img/en/launcher.jpg) | ![The control centre, open from the menu bar](docs/img/en/control.jpg) |
-| **Music** | **Its themes** |
+| **Music** | **Its styles** |
 | ![Spotify in a glass window, lit by the cover that plays](docs/img/en/songs.jpg) | ![The page where its look is chosen](docs/img/en/songs-look.jpg) |
 
 <sub>Pictures drawn by `oedess --preview`, with the renderer of the application itself. [Five styles](docs/img/en): `cristal`, `aurore`, `onde`, `cupertino`, `ilots`.</sub>
@@ -30,7 +30,7 @@
 - **Alt+Tab** with live pictures, in the order windows were last used. The cross on a card, or `Delete`, closes the window.
 - **Terminal**: tabs, PowerShell, command prompt, Git Bash and WSL.
 - **Files**: tabs, list or grid, thumbnails, search, drag and drop, recycle bin.
-- **Music**: your Spotify account in a window lit by the cover that plays, with eight themes and everything adjustable. It needs Spotify Premium. See [Music](#music).
+- **Music**: your Spotify account in a window lit by the cover that plays, with nine styles, one of which follows the settings of oedess. It needs Spotify Premium. See [Music](#music).
 - **Desktop**: that of Windows, ours, or without icons. On ours, files and widgets go where you put them.
 - **Notifications**: bubbles of glass below the bar instead of those of Windows, and a bell that lists those that wait. [Picture](docs/img/en/bubbles.jpg).
 - **Panels**: control centre, calendar, network, battery, processor, memory, graphics card, controllers, volume, music.
@@ -60,7 +60,7 @@ The program is not signed yet: SmartScreen warns at the first start, and an anti
 
 Type `music` in the launcher. The window guides you through two steps, once:
 
-1. **Your account.** Spotify wants everyone to declare an application of their own: create one on its [dashboard](https://developer.spotify.com/dashboard) for the Web API, with the redirect address the window gives you, and paste its Client ID. You then sign in in your browser: oedess never sees your password, and Windows encrypts the key it gets.
+1. **Your account.** Spotify only lets a program sign anyone in when a registered company makes it. For the others, an application serves whoever declared it, and [five people they add](https://developer.spotify.com/personal/documentation/web-api/concepts/user-management). So create one on its [dashboard](https://developer.spotify.com/dashboard) for the Web API, with the redirect address the window gives you, and paste its Client ID. You then sign in in your browser: oedess never sees your password, and Windows encrypts the key it gets.
 2. **The sound.** [Soloist](https://developer.spotify.com/personal/documentation/soloist/reference/downloads-and-updates) is the player Spotify makes for personal projects. Download it from Spotify, ask for a key, then choose the device “Oedess” once in the Spotify app. It has to be downloaded again every three months. Without it, oedess drives your phone or any other device.
 
 There are no lyrics, equalizer or crossfade: Spotify gives none of them to other programs. oedess is not made, checked or endorsed by Spotify, and this part of it is for personal use only: see the [terms](https://developer.spotify.com/terms).

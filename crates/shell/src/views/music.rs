@@ -11,11 +11,12 @@ use std::collections::HashMap;
 use std::time::Instant;
 
 use oedess_core::color::Color;
-use oedess_core::config::{Ambience, Deck, Music as Wishes, Row, Side};
+use oedess_core::config::{Ambience, Deck, Glass, Music as Wishes, Row, Side};
 use oedess_core::field::Field;
 use oedess_core::geom::Rect;
 use oedess_core::motion::Spring;
 use oedess_core::spotify::{self as says, Again, Card, Cover, Device, Found, Named, Now, Song};
+use oedess_core::style::Theme;
 use oedess_core::text::S;
 
 use super::frame::{self, STRIP};
@@ -23,7 +24,7 @@ use crate::gfx::atlas::{TextStyle, Weight};
 use crate::gfx::draw::{Align, GlassSpec, IconDraw};
 use crate::gfx::glyphs::Glyph;
 use crate::gfx::icons::IconId;
-use crate::model::{Action, Do};
+use crate::model::{Action, Do, Recipe};
 use crate::sys::spotify::Own;
 use crate::sys::spotify::soloist::Engine;
 use crate::ui::{BODY, BODY_MEDIUM, CAPTION, CAPTION_BOLD, DISPLAY, Node, Range, Role, STRONG, TITLE, Ui, id};
@@ -129,6 +130,9 @@ pub enum Tune {
     Link(String),
     Put(&'static str, Put),
     Theme(usize),
+    /// A whole glass, or that of the other windows.
+    Kind(Option<&'static Recipe>),
+    Settings,
     Row(Row),
 
     Dashboard,
@@ -324,6 +328,9 @@ pub type Art<'a> = &'a dyn Fn(&Cover, f32) -> Option<IconId>;
 pub struct MusicView<'a> {
     pub m: &'a Music,
     pub c: &'a Wishes,
+    /// What the other windows are made of, that this one follows unless it is told otherwise.
+    pub glass: &'a Glass,
+    pub own: &'a Theme,
     pub art: Art<'a>,
     /// By the clock of Spotify.
     pub now: f64,
@@ -959,7 +966,7 @@ impl MusicView<'_> {
             }
         }
         let look = Rect::new(right - 36.0, 9.0, 30.0, 30.0);
-        self.round(ui, look, Glyph::Palette, 18.0, self.m.place == Place::Look, S::MusicLook, Tune::Go(Place::Look));
+        self.round(ui, look, Glyph::Palette, 18.0, self.m.place == Place::Look, S::Appearance, Tune::Go(Place::Look));
         let field = Rect::new(x + 8.0, 7.0, (look.x - x - 60.0).clamp(60.0, 340.0), 34.0);
         self.field(ui, field, Writing::Search, &self.m.words, S::MusicWhat, Some(Glyph::Search));
     }

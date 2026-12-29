@@ -686,21 +686,26 @@ macro_rules! look {
                 ("glass.tint", $tint),
                 ("glass.tint_color", $color),
                 ("glass.shine", $shine),
+                ("glass.dispersion", None),
+                ("glass.edge", None),
+                ("glass.vivid", None),
             ],
         }
     };
 }
 
-/// The names are those of things one sees at night: they are the same in every language.
-pub const LOOKS: [Look; 8] = [
+/// The first is that of oedess: it sets nothing of its own, and follows the settings as the terminal and the folders do.
+/// The others are named after things one sees outside, the same in every language, and not as a `Style` is.
+pub const LOOKS: [Look; 9] = [
+    look!("Œdess", [0x5b8cff, 0x1b2436], "none", 0.5, "auto", None, None, None, None, None),
     look!("Prisma", [0xf08a5d, 0x6a4bd8], "cover", 0.5, "cover", None, None, None, None, None),
-    look!("Cristal", [0xdff3ff, 0x7fb6d6], "none", 0.0, "cover", n(0.75), n(0.12), n(0.06), None, n(0.8)),
-    look!("Aurora", [0x2fe0a0, 0x7a5cff], "accent", 0.7, "#35e0a8", n(0.6), n(0.45), n(0.30), t("#0b1a2c"), n(0.7)),
+    look!("Glacier", [0xdff3ff, 0x7fb6d6], "none", 0.5, "cover", n(0.75), n(0.12), n(0.06), None, n(0.8)),
+    look!("Lagoon", [0x2fe0a0, 0x7a5cff], "accent", 0.7, "#35e0a8", n(0.6), n(0.45), n(0.30), t("#0b1a2c"), n(0.7)),
     look!("Neon", [0xff3d9a, 0x3d7bff], "accent", 0.8, "#ff4fa3", n(0.6), n(0.5), n(0.45), t("#12081f"), n(1.0)),
     look!("Midnight", [0x6f8cff, 0x0a0f24], "accent", 0.35, "#7c9cff", n(0.4), n(0.6), n(0.72), t("#070b1a"), n(0.4)),
     look!("Sunset", [0xffb35c, 0xd8436b], "accent", 0.7, "#ff9d5c", n(0.55), n(0.5), n(0.38), t("#2a0f1c"), n(0.6)),
     look!("Forest", [0x9bdc7a, 0x17452f], "accent", 0.5, "#8fd873", n(0.5), n(0.5), n(0.42), t("#0b1f16"), n(0.5)),
-    look!("Ink", [0x3a3d44, 0x0c0d10], "none", 0.0, "#f2f4f8", n(0.2), n(0.8), n(0.88), t("#0b0c0f"), n(0.2)),
+    look!("Ink", [0x3a3d44, 0x0c0d10], "none", 0.5, "#f2f4f8", n(0.2), n(0.8), n(0.88), t("#0b0c0f"), n(0.2)),
 ];
 
 impl Music {
@@ -722,6 +727,9 @@ impl Music {
             ("glass.blur", v) => same(self.glass.blur, *v),
             ("glass.tint", v) => same(self.glass.tint, *v),
             ("glass.shine", v) => same(self.glass.shine, *v),
+            ("glass.dispersion", v) => same(self.glass.dispersion, *v),
+            ("glass.edge", v) => same(self.glass.edge, *v),
+            ("glass.vivid", v) => same(self.glass.vivid, *v),
             _ => false,
         })
     }
@@ -1054,7 +1062,8 @@ mod tests {
     #[test]
     fn a_look_can_be_put_on_and_taken_off() {
         let mut src = "# mine\n[music]\ncovers = 180 # large\n".to_owned();
-        assert!(Config::parse(&src).unwrap().music.wears(&LOOKS[0]));
+        let worn = |src: &str| LOOKS.iter().find(|l| Config::parse(src).unwrap().music.wears(l)).map(|l| l.name);
+        assert_eq!(worn(&src), Some("Prisma"));
         for (i, look) in LOOKS.iter().enumerate().rev() {
             for (key, v) in look.sets {
                 let v = v.map(|v| match v {
@@ -1067,7 +1076,9 @@ mod tests {
             // One at a time, and it leaves the rest alone.
             assert_eq!(LOOKS.iter().position(|l| m.wears(l)), Some(i), "{}", look.name);
             assert!(m.covers == 180.0 && src.contains("# large"));
-            assert!(m.accent == "cover" || crate::color::Color::parse(&m.accent).is_some());
+            // The first is that of the other windows, whatever they are set to.
+            assert_eq!(i == 0, m.glass == Lens::default() && m.accent == "auto" && m.ambience == Ambience::None);
+            assert!(["cover", "auto"].contains(&m.accent.as_str()) || crate::color::Color::parse(&m.accent).is_some());
         }
     }
 

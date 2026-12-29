@@ -63,7 +63,7 @@ const TABS: [(Tab, Glyph, S); 12] = [
     (Tab::General, Glyph::Gear, S::General),
 ];
 
-const ACCENTS: [(&str, u32); 8] = [
+pub(super) const ACCENTS: [(&str, u32); 8] = [
     ("#3d8bff", 0x3d8bff),
     ("#7a6cff", 0x7a6cff),
     ("#d65cc6", 0xd65cc6),
@@ -463,7 +463,7 @@ fn miniature(ui: &mut Ui, r: Rect, style: Style, c: &Config) {
     }
 }
 
-fn pct(v: f32) -> String {
+pub(super) fn pct(v: f32) -> String {
     format!("{:.0}", v * 100.0)
 }
 
@@ -472,9 +472,9 @@ fn unit(v: f32) -> Range {
 }
 
 /// Whole recipes, besides the one of the style.
-const CLEAR: Recipe = [0.55, 0.10, 0.03, 0.30, 0.60, 0.65, 0.60];
-const FROSTED: Recipe = [0.35, 0.80, 0.14, 0.05, 0.45, 0.45, 0.50];
-const SMOKED: Recipe = [0.55, 0.40, 0.55, 0.20, 0.55, 0.60, 0.45];
+pub(super) const CLEAR: Recipe = [0.55, 0.10, 0.03, 0.30, 0.60, 0.65, 0.60];
+pub(super) const FROSTED: Recipe = [0.35, 0.80, 0.14, 0.05, 0.45, 0.45, 0.50];
+pub(super) const SMOKED: Recipe = [0.55, 0.40, 0.55, 0.20, 0.55, 0.60, 0.45];
 
 fn glass(ui: &mut Ui, p: &mut Page, c: &Config, spot: Spot) {
     let name = |s: &Spot| match s {

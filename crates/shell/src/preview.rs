@@ -445,6 +445,7 @@ fn draw(a: &Args) -> Result<()> {
         s if s.starts_with("songs") => {
             let s = (a.size.0.min(1180.0), a.size.1.min(760.0));
             let demo = music::demo(shot.p, &a.scene, a.lang);
+            let own = &Theme::resolve(&a.config, &sys);
             let theme = demo.theme(&a.config, &sys);
             let mut shot = Shot { p: &mut *shot.p, theme: &theme, ..shot };
             shot.backdrop.blur(&shot.p.gfx, theme.window.frost, Rect::new(0.0, 0.0, 1.0, 1.0))?;
@@ -452,7 +453,17 @@ fn draw(a: &Args) -> Result<()> {
                 let n = if px <= 72.0 { 0 } else { 1 + (px > 380.0) as usize };
                 Some(demo.covers[c.small.parse::<usize>().ok()?][n])
             };
-            let view = MusicView { m: &demo.m, c: &a.config.music, art: &art, now: 0.0, hour: 19, zoomed: false, front: true };
+            let view = MusicView {
+                m: &demo.m,
+                c: &a.config.music,
+                glass: &a.config.glass,
+                own,
+                art: &art,
+                now: 0.0,
+                hour: 19,
+                zoomed: false,
+                front: true,
+            };
             let r = Rect::new((a.size.0 - s.0) * 0.5, (a.size.1 - s.1) * 0.5, s.0, s.1);
             shot.settle(r, Input { pointer: a.over, ..Default::default() }, |ui| {
                 view.ground(ui, s);

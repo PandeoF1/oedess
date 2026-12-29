@@ -1343,6 +1343,7 @@ impl Suite {
         let sliding = self.music_moves(i);
         let Self { p, wins, walls, theme, music, lang, cfg, icons, places, cut, cell, still, .. } = self;
         let w = &mut wins[i];
+        let own = &*theme;
         let theme = music.as_ref().filter(|_| w.tabs.kind() == Kind::Music).unwrap_or(theme);
         let known = wall.map(|n| &walls[n]);
         let body = w.body();
@@ -1389,7 +1390,17 @@ impl Suite {
         let scrolling = matches!(tabs, Tabs::Files(v) if v.get(at).is_some_and(|p| !p.folder.scroll.settled()));
         let song = |p: &music::Player, ui: &mut crate::ui::Ui, under: bool| {
             let art = |c: &oedess_core::spotify::Cover, px: f32| p.covers.find(c, px);
-            let v = MusicView { m: &p.m, c: &cfg.music, art: &art, now: crate::sys::spotify::now(), hour: look::hour(), zoomed, front };
+            let v = MusicView {
+                m: &p.m,
+                c: &cfg.music,
+                glass: &cfg.glass,
+                own,
+                art: &art,
+                now: crate::sys::spotify::now(),
+                hour: look::hour(),
+                zoomed,
+                front,
+            };
             if under { v.ground(ui, size) } else { v.draw(ui, size) }
         };
         w.s.paint_app(

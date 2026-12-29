@@ -114,6 +114,18 @@ pub fn ask(h: HWND, kind: Kind, folder: &str) -> bool {
     unsafe { SendMessageTimeoutW(h, WM_COPYDATA, WPARAM(0), lp, SMTO_ABORTIFHUNG, 2000, Some(&mut r)).0 != 0 && r != 0 }
 }
 
+/// Shows the settings of oedess. Nothing, when only one of our windows was started.
+pub fn settings() {
+    if let Ok(h) = unsafe { FindWindowW(w!("oedess.controller"), None) } {
+        let mut pid = 0;
+        unsafe {
+            GetWindowThreadProcessId(h, Some(&mut pid));
+            let _ = AllowSetForegroundWindow(pid);
+            let _ = PostMessageW(Some(h), crate::OPEN_SETTINGS, WPARAM(0), LPARAM(0));
+        }
+    }
+}
+
 /// The settings have changed.
 pub fn reload() {
     if let Some(h) = host() {

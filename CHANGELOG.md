@@ -11,7 +11,8 @@ Your Spotify, in glass.
 ### New
 
 - **Œdess Music**: your Spotify account in a window of glass, for Spotify Premium. Home page, search, liked songs, playlists, albums and artists, queue, devices, a full view, likes, playlists to fill and to create, a sleep timer. Type `music` in the launcher.
-- **The light of the window comes from the cover** that plays. Eight themes, or your own: light, accent, refraction, blur, tint, layout, size of the covers, order of the home page.
+- **The light of the window comes from the cover** that plays. Nine styles, or your own: light, accent, glass, layout, size of the covers, order of the home page.
+- **The style Œdess follows the settings**: accent color, glass, light or dark, as the terminal and the folders do, and at once.
 - **It goes on when its window is closed**, and gives back the memory that the window needed. The keys of the keyboard, the lock screen and the bar drive it.
 - The sound comes from Soloist, the player that Spotify makes for apps like this one. You get it from Spotify, with a key of your own: the window tells how. Without it, oedess drives your other devices.
 

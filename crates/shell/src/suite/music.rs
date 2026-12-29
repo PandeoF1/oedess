@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use oedess_core::color::Color;
-use oedess_core::config::{self, Ambience, LOOKS, Row, Set};
+use oedess_core::config::{self, Ambience, Knob, LOOKS, Row, Set};
 use oedess_core::json::Json;
 use oedess_core::outlook::Trouble;
 use oedess_core::spotify::{self as says, Again, Card, Cover, Position, Said, Song, Status};
@@ -1294,7 +1294,7 @@ impl Suite {
                 all.push(Choice::new(S::MusicStage.get(lang), "", Do::Music(Tune::Go(Place::Stage))));
                 all.push(Choice::new(S::MusicQueue.get(lang), "", Do::Music(Tune::Go(Place::Queue))));
                 all.push(Choice::new(S::MusicDevices.get(lang), "", Do::Music(Tune::Devices)));
-                all.push(Choice::new(S::MusicLook.get(lang), "", Do::Music(Tune::Go(Place::Look))));
+                all.push(Choice::new(S::Appearance.get(lang), "", Do::Music(Tune::Go(Place::Look))));
                 self.wins[i].pop = Some(Pop { at, choices: all });
             }
             Tune::Sleep(m) => p.m.sleep = (m > 0).then(|| Instant::now() + Duration::from_secs(m as u64 * 60)),
@@ -1319,6 +1319,17 @@ impl Suite {
                 });
                 self.music_put(sets.collect(), true);
             }
+            Tune::Kind(recipe) => {
+                let mut numbers = recipe.into_iter().flatten();
+                // The colour is another matter, unless one goes back to that of the others.
+                let knobs = Knob::ALL.iter().filter(|k| **k != Knob::TintColor || recipe.is_none());
+                let sets = knobs.map(|k| {
+                    let v = if *k == Knob::TintColor { None } else { numbers.next() };
+                    (format!("glass.{}", k.key()), v.map(|v| (f64::from((v * 100.0).round()) / 100.0).into()))
+                });
+                self.music_put(sets.collect(), true);
+            }
+            Tune::Settings => crate::sys::suite::settings(),
             Tune::Row(r) => {
                 let mut rows: Vec<Row> = self.cfg.music.rows.clone();
                 match rows.iter().position(|x| *x == r) {

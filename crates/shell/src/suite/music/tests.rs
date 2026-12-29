@@ -360,11 +360,36 @@ fn one_can_listen_to_music() {
     hears(&asked, r#"POST /playlists/playlist4/items HTTP/1.1 {"uris":["spotify:track:t103"]}"#);
 
     // A theme, a slider: in the file, next to what was there.
-    hand.click("Make it yours");
+    hand.click("Appearance");
     hand.click("Midnight");
     hand.keep("midnight");
     let text = std::fs::read_to_string(&file).unwrap();
     assert!(text.starts_with("# mine") && text.contains("#7c9cff") && text.contains("tint_color"), "{text}");
+    // That of oedess follows the settings, those that change afterwards too.
+    hand.click("Œdess");
+    let same = |s: &Suite| {
+        let (m, t) = (s.music.as_ref().unwrap(), &s.theme);
+        (m.accent, m.window) == (t.accent, t.window)
+    };
+    assert!(same(&hand.s) && !std::fs::read_to_string(&file).unwrap().contains("tint_color"));
+    let (accent, frost) = (hand.s.theme.accent, hand.s.theme.window.frost);
+    let text = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(&file, format!("accent = \"#d65cc6\"\n{text}\n[glass.windows]\nblur = 0.9\n")).unwrap();
+    hand.s.reload();
+    assert!(hand.s.theme.accent != accent && hand.s.theme.window.frost != frost && same(&hand.s));
+    hand.keep("oedess");
+    // A glass of its own, then that of the others again.
+    let at = hand.spot("Strength");
+    hand.put(at);
+    hand.s.event(Event::Wheel(h, -4.0));
+    hand.rest();
+    hand.keep("glass");
+    hand.click("Smoked");
+    assert!(!same(&hand.s));
+    hand.click("Follow");
+    assert!(same(&hand.s));
+    hand.s.event(Event::Wheel(h, 9.0));
+    hand.rest();
     hand.click("Strength");
     assert!(std::fs::read_to_string(&file).unwrap().contains("strength = 0.5"));
 
