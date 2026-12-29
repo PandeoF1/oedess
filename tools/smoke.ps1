@@ -458,8 +458,10 @@ if (Want 'launcher') {
     $pins = @(Pins)
     if ($e -and $explorer) { $x, $y = Middle $e; $tox, $toy = Middle $explorer; Carry $x $y $tox $toy '16-on-its-way' }
     Shot '16-into-the-dock'
-    Write-Host "        from $x, $y ($($e.Current.Name)) to $tox, $toy ($($explorer.Current.Name)); new: $(@(Pins | Where-Object { $_ -notin $pins }) -join ', ')"
-    Check "a program goes from the launcher to the dock ($had before)" ($e -and $explorer -and $had -eq 0 -and (Find '^Dock$' '^(Windows )?PowerShell') -and @(Pins | Where-Object { $_ -notin $pins }).Count -eq 1)
+    # The first change writes the whole list, with what the taskbar had: Explorer, and shortcuts.
+    $new = @(Pins | Where-Object { $_ -notin $pins -and $_ -notmatch 'explorer\.exe|\.lnk' })
+    Write-Host "        from $x, $y ($($e.Current.Name)) to $tox, $toy ($($explorer.Current.Name)); new: $($new -join ', ')"
+    Check "a program goes from the launcher to the dock ($had before)" ($e -and $explorer -and $had -eq 0 -and (Find '^Dock$' '^(Windows )?PowerShell') -and $new.Count -eq 1)
     $old = @(Get-Process powershell, pwsh, WindowsTerminal -ErrorAction SilentlyContinue).Id
     Send '{ENTER}'
     for ($i = 0; $i -lt 10; $i++) {
