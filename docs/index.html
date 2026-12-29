@@ -75,6 +75,8 @@ input[type=range]::-moz-range-thumb{width:28px;height:18px;border:0;border-radiu
 
 .winter .words{display:flex;align-items:end;justify-content:space-between;gap:28px 60px;flex-wrap:wrap}.winter .words>div{flex:1 1 480px}.winter .pill{white-space:nowrap}.winter .pill[aria-pressed=true]{background:var(--ice);color:var(--night)}
 .winter img,.wide img{margin-top:clamp(32px,4vw,56px);width:100%;height:auto;border-radius:20px;box-shadow:0 0 0 1px var(--rim),0 60px 110px -60px rgb(89 182 221/.6)}
+/* So wide that its bar is tiny: rounder corners would eat both ends of it. */
+.wide img{border-radius:9px}
 .more{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:34px 34px;margin-top:clamp(36px,4vw,56px)}.more b{display:block;margin-bottom:5px}.more p{font-size:16px;line-height:1.5}
 
 .history{margin-top:36px}
@@ -194,8 +196,8 @@ footer{padding:32px var(--side) 44px;color:var(--dim);font-size:16px}footer .in{
 
 <section class="band wide" style="padding-top:0"><div class="in">
   <h2><span data-l="en">At home on every monitor</span><span data-l="fr">Chez lui sur chaque écran</span></h2>
-  <p class="lead" data-l="en">Each has its bar, its dock and its scale: a film on one hides nothing on the other. On an ultra-wide screen, the bar can gather in the middle.</p>
-  <p class="lead" data-l="fr">Chacun a sa barre, son dock et son échelle : un film sur l’un ne masque rien sur l’autre. Sur un écran ultra-large, la barre peut se rassembler au milieu.</p>
+  <p class="lead" data-l="en">Each has its bar, its dock and its scale: a film on one hides nothing on the other. On an ultra-wide screen, the bar goes from edge to edge, or gathers in the middle.</p>
+  <p class="lead" data-l="fr">Chacun a sa barre, son dock et son échelle : un film sur l’un ne masque rien sur l’autre. Sur un écran ultra-large, la barre va d’un bord à l’autre, ou se rassemble au milieu.</p>
   <img data-img="ultrawide" data-ledge alt="" loading="lazy" width="2064" height="864">
   <div class="more">
     <div><b>Alt+Tab</b><p data-l="en">Live pictures, in the order of last use, and a cross to close.</p><p data-l="fr">Images en direct, dans l’ordre de dernière utilisation, et une croix pour fermer.</p></div>

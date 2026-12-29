@@ -12,7 +12,7 @@ $desktop = '--size', '1600x900', '--scene', 'none', '--widgets', 'on', '--pointe
 # A smaller screen, drawn larger: panels are what these are about.
 $close = '--size', '1200x675', '--scale', '1.334', '--style', 'cristal'
 $pictures = [ordered]@{
-    ultrawide = '--size', '3440x1440', '--scale', '0.6', '--scene', 'launcher', '--style', 'onde', '--ultrawide', 'center', '--widgets', 'on'
+    ultrawide = '--size', '3440x1440', '--scale', '0.6', '--scene', 'launcher', '--style', 'onde', '--widgets', 'on'
 }
 foreach ($s in 'cristal', 'aurore', 'onde', 'cupertino', 'ilots') { $pictures[$s] = $desktop + ('--style', $s) }
 foreach ($s in 'launcher', 'terminal', 'files', 'music', 'control', 'calendar', 'cpu', 'bubbles') { $pictures[$s] = $close + ('--scene', $s) }
