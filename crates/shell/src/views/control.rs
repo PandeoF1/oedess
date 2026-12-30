@@ -1,6 +1,7 @@
 //! The control center: small panes of glass side by side, for the switches, the sliders and what is playing.
 
 use oedess_core::color::Color;
+use oedess_core::config::Switch;
 use oedess_core::geom::Rect;
 use oedess_core::style::Optics;
 use oedess_core::text::S;
@@ -11,7 +12,7 @@ use super::player;
 use crate::gfx::GlassSpec;
 use crate::gfx::draw::Align;
 use crate::gfx::glyphs::Glyph;
-use crate::model::{Action, Link, MediaOp, Model, PanelKind, RadioKind, SystemOp};
+use crate::model::{Action, Link, MediaOp, Model, PanelKind, RadioKind, Setting, SystemOp, TileOp};
 use crate::ui::{BODY, BODY_MEDIUM, CAPTION, Node, OnSlide, Role, STRONG, Ui, id};
 
 /// Everything lies on a grid of four by this, with a gap between.
@@ -22,15 +23,45 @@ const FOOT: f32 = 32.0;
 const ROUND: f32 = 26.0;
 
 pub fn size(m: &Model) -> (f32, f32) {
-    let sliders = m.bar.sound.is_some() as u8 + m.control.brightness.is_some() as u8;
+    let sliders = m.bar.sound.is_some() as usize + m.control.brightness.is_some() as usize;
+    let mine = m.tiles.len().div_ceil(4);
+    let rows = if m.arranging { mine.max(1) + spare(m).len().div_ceil(4) } else { 2 + mine + sliders };
+    // While they are being arranged, a line above each half says what to do.
+    let lines = if m.arranging { 2.0 * (FOOT + GAP) } else { 0.0 };
     // A panel adds a padding below and above, that these panes do without.
-    (W, (3 + sliders) as f32 * (UNIT + GAP) + FOOT - 2.0 * PAD)
+    (W, rows as f32 * (UNIT + GAP) + lines + FOOT - 2.0 * PAD)
+}
+
+/// The round buttons that are not there.
+fn spare(m: &Model) -> Vec<Switch> {
+    Switch::ALL.iter().copied().filter(|t| !m.tiles.contains(t)).collect()
+}
+
+/// Its picture, its name, whether it is on if it can be, and what it does.
+fn face(s: Switch, m: &Model) -> (Glyph, S, Option<bool>, Action) {
+    let quiet = m.control.focus.unwrap_or(false);
+    match s {
+        Switch::Dark => (Glyph::Moon, S::DarkMode, Some(m.dark), Action::DarkMode(!m.dark)),
+        Switch::Screenshot => (Glyph::Capture, S::Screenshot, None, Action::System(SystemOp::Screenshot)),
+        Switch::Displays => (Glyph::Screens, S::Displays, None, Action::System(SystemOp::Displays)),
+        Switch::ScreensOff => (Glyph::ScreenOff, S::TurnScreens, None, Action::Panel(PanelKind::Displays)),
+        Switch::Focus => (Glyph::Quiet, S::Focus, Some(quiet), Action::Focus),
+        Switch::Record => (Glyph::Record, S::Record, None, Action::Record),
+        Switch::Timer => (Glyph::Timer, S::Timer, m.timer.map(|_| true), Action::Panel(PanelKind::Timer)),
+        Switch::Lock => (Glyph::Padlock, S::DoLock, None, Action::System(SystemOp::Lock)),
+        Switch::Settings => (Glyph::Gear, S::OwnSettings, None, Action::OpenSettings),
+        Switch::Tasks => (Glyph::Processor, S::TaskManager, None, Action::System(SystemOp::TaskManager)),
+        Switch::Snow => (Glyph::Snowman, S::TabSnow, Some(m.snows), Action::Set("snow.enabled", Setting::Flag(!m.snows))),
+    }
 }
 
 /// `sweep`: see `Optics`.
 pub fn draw(ui: &mut Ui, a: Rect, m: &Model, sweep: f32) {
     let c = &m.control;
     ui.mirror();
+    if m.arranging {
+        return arrange(ui, a, m, sweep);
+    }
     // `w` and `h` in units.
     let cell = |x: usize, y: usize, w: usize, h: usize| {
         let at = |i: usize| i as f32 * (UNIT + GAP);
@@ -40,33 +71,29 @@ pub fn draw(ui: &mut Ui, a: Rect, m: &Model, sweep: f32) {
     match c.wifi {
         Some(on) => {
             let action = Action::Radio(RadioKind::Wifi, !on);
-            pill(ui, cell(0, 0, 2, 1), sweep, Glyph::Wifi3, S::Wifi, state(on), Some(on), Some(action));
+            pill(ui, cell(0, 0, 2, 1), sweep, Glyph::Wifi3, S::Wifi, state(on), Some(on), Some(action), Some(PanelKind::Network));
         }
         None => {
             // A desktop computer on a cable: say so, and lead to the details.
             let s = if m.bar.link == Link::Offline { S::Offline } else { S::Connected };
             let action = Action::Panel(PanelKind::Network);
-            pill(ui, cell(0, 0, 2, 1), sweep, link_glyph(m.bar.link), S::Network, s, None, Some(action));
+            pill(ui, cell(0, 0, 2, 1), sweep, link_glyph(m.bar.link), S::Network, s, None, Some(action), None);
         }
     }
     let (s, action) = match c.bluetooth {
         Some(on) => (state(on), Some(Action::Radio(RadioKind::Bluetooth, !on))),
         None => (S::Unavailable, None),
     };
-    pill(ui, cell(0, 1, 2, 1), sweep, Glyph::Bluetooth, S::Bluetooth, s, c.bluetooth, action);
+    let more = c.bluetooth.map(|_| PanelKind::Bluetooth);
+    pill(ui, cell(0, 1, 2, 1), sweep, Glyph::Bluetooth, S::Bluetooth, s, c.bluetooth, action, more);
     media(ui, cell(2, 0, 2, 2), sweep, m);
 
     // They have no room for a name: it shows below while the pointer is on them.
     let mut named = (0.0, "");
-    let buttons = [
-        (Glyph::Moon, S::DarkMode, Some(m.dark), Action::DarkMode(!m.dark)),
-        (Glyph::Capture, S::Screenshot, None, Action::System(SystemOp::Screenshot)),
-        (Glyph::Screens, S::Displays, None, Action::System(SystemOp::Displays)),
-        (Glyph::ScreenOff, S::TurnScreens, None, Action::Panel(PanelKind::Displays)),
-    ];
-    for (i, (glyph, name, on, action)) in buttons.into_iter().enumerate() {
+    for (i, tile) in m.tiles.iter().enumerate() {
+        let (glyph, name, on, action) = face(*tile, m);
         let name = ui.tr(name);
-        let r = cell(i, 2, 1, 1);
+        let r = cell(i % 4, 2 + i / 4, 1, 1);
         let hover = round(ui, r, sweep, glyph, name, on, action);
         let focus = (ui.input.keyboard && ui.input.focus == Some(id(("round", name)))) as u8 as f32;
         if hover.max(focus) > named.0 {
@@ -74,7 +101,7 @@ pub fn draw(ui: &mut Ui, a: Rect, m: &Model, sweep: f32) {
         }
     }
 
-    let mut row = 3;
+    let mut row = 2 + m.tiles.len().div_ceil(4);
     if let Some(v) = c.brightness {
         let r = cell(0, row, 4, 1);
         slab(ui, r, sweep, S::Brightness, Glyph::Sun, Glyph::Sun, v, Action::Brightness);
@@ -90,7 +117,11 @@ pub fn draw(ui: &mut Ui, a: Rect, m: &Model, sweep: f32) {
 
     let label = ui.tr(S::WindowsQuickSettings);
     let y = a.y + row as f32 * (UNIT + GAP);
-    let wide = |ui: &mut Ui, s: &str| ui.d.measure(s, BODY, W) + 32.0;
+    let s = ui.tr(S::EditTiles);
+    let r = Rect::new(a.right() - FOOT, y, FOOT, FOOT);
+    lens(ui, r, FOOT * 0.5, sweep, 0.0);
+    ui.icon_button(id("edit-tiles"), r, Glyph::Pencil, 16.0, s, Action::Tiles(TileOp::Edit(true)));
+    let wide = |ui: &mut Ui, s: &str| (ui.d.measure(s, BODY, W) + 32.0).min(W - 2.0 * (FOOT + 6.0));
     let (own, other) = (wide(ui, label), wide(ui, named.1));
     let w = if named.1.is_empty() { own } else { own + (other - own) * named.0 };
     let r = Rect::new(a.x + (a.w - w) * 0.5, y, w, FOOT);
@@ -104,7 +135,82 @@ pub fn draw(ui: &mut Ui, a: Rect, m: &Model, sweep: f32) {
     ui.focus_ring(nid, r, FOOT * 0.5);
 }
 
+/// The buttons themselves, larger than life: those that are there, then those that are not.
+fn arrange(ui: &mut Ui, a: Rect, m: &Model, sweep: f32) {
+    let mut named = [(0.0, ""); 2];
+    let mut held = None;
+    let mut y = a.y;
+    let mut lines = [0.0; 2];
+    for (half, list) in [m.tiles.clone(), spare(m)].into_iter().enumerate() {
+        if half == 1 && list.is_empty() {
+            break;
+        }
+        lines[half] = y;
+        y += FOOT + GAP;
+        for (i, tile) in list.iter().enumerate() {
+            let (glyph, name, ..) = face(*tile, m);
+            let name = ui.tr(name);
+            let r = Rect::new(a.x + (i % 4) as f32 * (UNIT + GAP), y + (i / 4) as f32 * (UNIT + GAP), UNIT, UNIT);
+            let (s, op) = if half == 0 { (S::RemoveTile, TileOp::Take(*tile)) } else { (S::AddTile, TileOp::Add(*tile)) };
+            let label = format!("{}{name}", ui.tr(s));
+            if m.held == Some(*tile) {
+                // Its place waits for it.
+                ui.d.stroke(r.inset(6.0), UNIT * 0.5 - 6.0, 1.5, ui.t.text.alpha(0.35));
+                ui.button(id(("round", &label[..])), r, &label, Action::Tiles(op));
+                held = Some(glyph);
+                continue;
+            }
+            let was = ui.d.opacity;
+            if half == 1 {
+                ui.d.opacity *= 0.78;
+            }
+            let hover = round(ui, r, sweep, glyph, &label, None, Action::Tiles(op));
+            ui.d.opacity = was;
+            // What a click does to it, in its corner.
+            let (sign, ink) = if half == 0 { (Glyph::Minus, Color::hex(0xe5484d)) } else { (Glyph::Plus, Color::hex(0x2fa84f)) };
+            let dot = Rect::new(r.x + 1.0, r.y + 1.0, 19.0, 19.0);
+            ui.d.fill(dot, 9.5, ink);
+            ui.d.glyph(sign, dot.inset(3.5), Color::WHITE);
+            if hover > named[half].0 {
+                named[half] = (hover, name);
+            }
+        }
+        y += list.len().div_ceil(4).max(1 - half) as f32 * (UNIT + GAP);
+    }
+    for (half, s) in [S::TilesHint, S::TilesMore].into_iter().enumerate() {
+        if lines[half] == 0.0 {
+            continue;
+        }
+        let s = ui.tr(s);
+        let r = Rect::new(a.x, lines[half], a.w, FOOT);
+        lens(ui, r, FOOT * 0.5, sweep, 0.0);
+        let (k, name) = named[half];
+        ui.d.text(s, CAPTION, r.inset_xy(12.0, 0.0), Align::Center, ui.t.text.fade((1.0 - 2.0 * k).max(0.0)));
+        ui.d.text(name, BODY, r.inset_xy(12.0, 0.0), Align::Center, ui.t.text.fade((2.0 * k - 1.0).max(0.0)));
+        ui.label(id(("half", half)), r, s.into());
+    }
+    let s = ui.tr(S::TilesDone);
+    let w = ui.d.measure(s, STRONG, W) + 44.0;
+    let r = Rect::new(a.x + (a.w - w) * 0.5, y, w, FOOT);
+    lens(ui, r, FOOT * 0.5, sweep, 0.0);
+    let nid = id("tiles-done");
+    let touch = ui.button(nid, r, s, Action::Tiles(TileOp::Edit(false)));
+    ui.wash(r, FOOT * 0.5, touch, ui.t.text);
+    ui.d.text(s, STRONG, r, Align::Center, ui.t.text);
+    ui.focus_ring(nid, r, FOOT * 0.5);
+    if let (Some(glyph), Some((x, y))) = (held, ui.input.pointer) {
+        let r = Rect::new(x - UNIT * 0.5, y - UNIT * 0.5, UNIT, UNIT).inset(-3.0);
+        lens(ui, r, r.h * 0.5, 1.0, ui.t.hollow);
+        ui.d.glyph(glyph, r.inset(24.0), ui.t.text);
+    }
+}
+
 fn glass(ui: &mut Ui, r: Rect, radius: f32, sweep: f32) {
+    lens(ui, r, radius, sweep, 0.0);
+}
+
+/// A small piece of glass. `hollow`: see `Optics`.
+pub(super) fn lens(ui: &mut Ui, r: Rect, radius: f32, sweep: f32, hollow: f32) {
     let t = ui.t;
     // A small lens is curved nearly to its middle, and that is what makes it one.
     let bezel = t.panel.bezel.min(r.h.min(r.w) * 0.36);
@@ -113,7 +219,7 @@ fn glass(ui: &mut Ui, r: Rect, radius: f32, sweep: f32) {
         second: None,
         radius,
         reach: 0.0,
-        optics: Optics { sweep, bezel, ..t.panel },
+        optics: Optics { sweep, bezel, hollow, ..t.panel },
         picture: ui.picture,
         calm: 1.0,
         shadow: t.shadow * 0.8,
@@ -124,28 +230,37 @@ fn glass(ui: &mut Ui, r: Rect, radius: f32, sweep: f32) {
     }
 }
 
-/// `on`: lit when true, and announced as a switch. `None` for what only opens something.
+/// `on`: lit when true, and announced as a switch. `None` for what only opens something. `more`: what there is to see beyond the
+/// switch, which is then only its disc.
 #[allow(clippy::too_many_arguments)]
-fn pill(ui: &mut Ui, r: Rect, sweep: f32, g: Glyph, name: S, state: S, on: Option<bool>, action: Option<Action>) {
+fn pill(ui: &mut Ui, r: Rect, sweep: f32, g: Glyph, name: S, state: S, on: Option<bool>, action: Option<Action>, more: Option<PanelKind>) {
     let (name, state) = (ui.tr(name), ui.tr(state));
     let t = ui.t;
     let usable = action.is_some();
     let nid = id(("tile", name));
     let radius = r.h * 0.5;
     glass(ui, r, radius, sweep);
+    let c = Rect::new(r.x + 13.0, r.y + (r.h - 38.0) * 0.5, 38.0, 38.0);
     let touch = ui.node(Node {
         id: nid,
-        rect: r,
+        rect: if more.is_some() { Rect { w: c.right() + 4.0 - r.x, ..r } } else { r },
         role: if on.is_some() { Role::Toggle } else { Role::Button },
         label: if on.is_some() { name.into() } else { format!("{name}, {state}") },
         action,
-        alt: None,
+        alt: more.map(Action::Panel),
         checked: on,
         range: None,
     });
-    ui.wash(r, radius, touch, t.text);
+    let all = more.map(|k| {
+        let nid = id(("more", name));
+        (nid, ui.button(nid, r, &format!("{name}, {}", ui.tr(S::Devices)), Action::Panel(k)))
+    });
+    if let Some((_, touch)) = all {
+        ui.wash(r, radius, touch, t.text);
+    } else {
+        ui.wash(r, radius, touch, t.text);
+    }
     let lit = on == Some(true);
-    let c = Rect::new(r.x + 13.0, r.y + (r.h - 38.0) * 0.5, 38.0, 38.0);
     ui.d.fill(c, 19.0, if lit { t.accent } else { t.track });
     let ink = if lit { t.on_accent } else { t.text.fade(if usable { 1.0 } else { 0.5 }) };
     ui.d.glyph(g, c.inset(9.0), ink);
@@ -153,6 +268,11 @@ fn pill(ui: &mut Ui, r: Rect, sweep: f32, g: Glyph, name: S, state: S, on: Optio
     let w = r.right() - x - 10.0;
     ui.d.text(name, STRONG, Rect::new(x, r.y + 15.0, w, 18.0), Align::Left, t.text);
     ui.d.text(state, CAPTION, Rect::new(x, r.y + 33.0, w, 16.0), Align::Left, t.text_dim);
+    if let Some((more, _)) = all {
+        ui.wash(c, 19.0, touch, ink);
+        ui.focus_ring(nid, c, 19.0);
+        return ui.focus_ring(more, r, radius);
+    }
     ui.focus_ring(nid, r, radius);
 }
 
@@ -161,7 +281,7 @@ fn round(ui: &mut Ui, r: Rect, sweep: f32, g: Glyph, name: &str, on: Option<bool
     let t = ui.t;
     let nid = id(("round", name));
     let radius = r.h * 0.5;
-    glass(ui, r, radius, sweep);
+    lens(ui, r, radius, sweep, t.hollow);
     let touch = ui.node(Node {
         id: nid,
         rect: r,

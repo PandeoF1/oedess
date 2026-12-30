@@ -26,14 +26,15 @@
 - **Dock** at the bottom, on the left or on the right: continuous magnification, pinning, reordering, open windows, recycle bin.
 - **Menu bar**: the menus of the active application, music, memory, processor, graphics card, temperatures, controllers, phone, volume, network, battery and clock. Everything can be moved with the mouse or hidden. The icons of applications live there too.
 - **Phone**: plugged in with a cable, its battery, its free space, its files and its photos. Phone Link is one click away when it is installed.
-- **Launcher**: favorites and recent apps first, then all of them, filtered as you type (`vsc` finds Visual Studio Code). It also finds actions (`shut down`, `dark`, `screenshot`) and works out sums (`12.5 * 8 + 20%`). The star of an app makes it a favorite, a right click keeps it in the dock.
+- **Launcher**: favorites and recent apps first, then all of them, filtered as you type (`vsc` finds Visual Studio Code). It also finds files, actions (`shut down`, `dark`, `screenshot`) and the web, works out sums (`12.5 * 8 + 20%`) and starts timers (`timer 10`). [Picture](docs/img/en/search.jpg). The star of an app makes it a favorite, a right click keeps it in the dock.
 - **Alt+Tab** with live pictures, in the order windows were last used. The cross on a card, or `Delete`, closes the window.
 - **Terminal**: tabs, PowerShell, command prompt, Git Bash and WSL.
 - **Files**: tabs, list or grid, thumbnails, search, drag and drop, recycle bin.
 - **Music**: your Spotify account in a window lit by the cover that plays, with nine styles, one of which follows the settings of oedess. It needs Spotify Premium. See [Music](#music).
 - **Desktop**: that of Windows, ours, or without icons. On ours, files and widgets go where you put them, and each widget has a look of its own.
 - **Notifications**: bubbles of glass below the bar instead of those of Windows, and a bell that lists those that wait. [Picture](docs/img/en/bubbles.jpg).
-- **Panels**: control centre, calendar, network, battery, processor, memory, graphics card, controllers, volume, music.
+- **Beside the dock**: the time a timer has left, and the call that goes on, with its microphone and its volume. [Picture](docs/img/en/going.jpg).
+- **Panels**: control centre with the buttons [you choose](docs/img/en/arrange.jpg), calendar, network, Bluetooth, battery, processor, memory, graphics card, controllers, volume, music.
 - **Task manager** made of glass.
 - **Shutting down** is asked over the whole screen, with what is still open. Or with a second click, or not at all. [Picture](docs/img/en/leaving.jpg).
 - **Keep on top**: right click on any title bar, or `Ctrl+Alt+T`. With `Shift`, the menu of Windows opens instead.
@@ -119,7 +120,7 @@ In full screen, bar and dock are gone entirely. The Windows key brings them back
 
 ## Privacy
 
-Once a day, the list of versions is read on GitHub, which learns what any visitor of the page tells: `updates.mode = "off"` stops that. Nothing else is sent anywhere, with three exceptions that you turn on: the weather asks [open-meteo.com](https://open-meteo.com) about the city you wrote, the calendar reads the private iCal address you gave, and it asks Microsoft for your meetings once you have signed in. The password is typed in your browser; Windows keeps the key to the calendar encrypted, outside the settings, and signing out deletes it. No account of ours, no telemetry.
+Once a day, the list of versions is read on GitHub, which learns what any visitor of the page tells: `updates.mode = "off"` stops that. Nothing else is sent anywhere, with three exceptions that you turn on: the weather asks [open-meteo.com](https://open-meteo.com) about the city you wrote, the calendar reads the private iCal address you gave, and it asks Microsoft for your meetings once you have signed in. The password is typed in your browser; Windows keeps the key to the calendar encrypted, outside the settings, and signing out deletes it. A search on the web opens in your browser, once you ask for it. No account of ours, no telemetry.
 
 ## Limits
 

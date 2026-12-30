@@ -104,7 +104,56 @@ choice!(
         Islands = "islands",
     }
 );
-choice!(IconLook { Tile = "tile", Natural = "natural", Mono = "mono", Tinted = "tinted" });
+choice!(IconLook {
+    Tile = "tile",
+    Natural = "natural",
+    Mono = "mono",
+    Tinted = "tinted",
+    /// Each on a small lens of its own.
+    Lens = "lens",
+});
+choice!(
+    /// The round buttons of the control centre, as they come.
+    Switch {
+        Dark = "dark-mode", Screenshot = "screenshot", Displays = "displays", ScreensOff = "screens-off", Focus = "focus",
+        Record = "record", Timer = "timer", Lock = "lock", Settings = "settings", Tasks = "task-manager", Snow = "snow",
+    }
+);
+choice!(
+    /// Who is asked when one looks for something on the web. Nothing is sent before that.
+    Engine {
+        Google = "google", DuckDuckGo = "duckduckgo", Bing = "bing", Qwant = "qwant", Ecosia = "ecosia",
+        None = "none",
+    }
+);
+
+impl Engine {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Google => "Google",
+            Self::DuckDuckGo => "DuckDuckGo",
+            Self::Bing => "Bing",
+            Self::Qwant => "Qwant",
+            Self::Ecosia => "Ecosia",
+            Self::None => "",
+        }
+    }
+
+    /// The page that answers `query`.
+    pub fn page(self, query: &str) -> Option<String> {
+        let page = match self {
+            Self::Google => "https://www.google.com/search?q=",
+            Self::DuckDuckGo => "https://duckduckgo.com/?q=",
+            Self::Bing => "https://www.bing.com/search?q=",
+            Self::Qwant => "https://www.qwant.com/?q=",
+            Self::Ecosia => "https://www.ecosia.org/search?q=",
+            Self::None => return None,
+        };
+        let plain = |b: u8| b.is_ascii_alphanumeric() || b"-_.~".contains(&b);
+        let query = query.trim().bytes().map(|b| if plain(b) { (b as char).to_string() } else { format!("%{b:02X}") });
+        Some(query.fold(page.to_owned(), |all, c| all + &c))
+    }
+}
 choice!(
     Visibility {
         /// There, until a window needs the place. Comes back when the pointer touches the edge.
@@ -275,6 +324,7 @@ pub struct Config {
     pub dock: Dock,
     pub bar: Bar,
     pub launcher: Launcher,
+    pub control: Control,
     pub desktop: Desktop,
     pub widgets: Widgets,
     pub weather: Weather,
@@ -298,6 +348,8 @@ pub struct Glass {
     /// Come out of hiding while a screenshot is taken.
     pub screenshots: bool,
     pub mirror: Mirror,
+    /// How hollow the middle of the small buttons is, 0..=1.
+    pub hollow: f32,
     /// Everywhere, unless one of the following has its own say.
     #[serde(flatten)]
     pub all: Lens,
@@ -461,6 +513,22 @@ pub struct Launcher {
     pub commands: bool,
     /// It also does sums.
     pub sums: bool,
+    /// The files that Windows knows are among the answers.
+    pub files: bool,
+    pub web: Engine,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Control {
+    /// Its round buttons, in order.
+    pub tiles: Vec<Switch>,
+}
+
+impl Default for Control {
+    fn default() -> Self {
+        Self { tiles: Switch::ALL[..8].to_vec() }
+    }
 }
 
 /// Before the computer goes out.
@@ -543,6 +611,8 @@ pub struct Notifications {
     pub bubbles: bool,
     /// Also while a game or a film fills the screen.
     pub games: bool,
+    /// A card beside the dock while one is on a call.
+    pub calls: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
@@ -826,6 +896,7 @@ impl Default for Config {
             dock: Dock::default(),
             bar: Bar::default(),
             launcher: Launcher::default(),
+            control: Control::default(),
             desktop: Desktop::default(),
             widgets: Widgets::default(),
             weather: Weather::default(),
@@ -851,6 +922,7 @@ impl Default for Glass {
             mode: GlassMode::Live,
             screenshots: true,
             mirror: Mirror::Control,
+            hollow: 0.5,
             all: own(),
             dock: own(),
             bar: own(),
@@ -918,13 +990,22 @@ impl Default for Bar {
 
 impl Default for Notifications {
     fn default() -> Self {
-        Self { bubbles: true, games: false }
+        Self { bubbles: true, games: false, calls: true }
     }
 }
 
 impl Default for Launcher {
     fn default() -> Self {
-        Self { windows_key: true, recent: true, favorites: Vec::new(), buttons: true, commands: true, sums: true }
+        Self {
+            windows_key: true,
+            recent: true,
+            favorites: Vec::new(),
+            buttons: true,
+            commands: true,
+            sums: true,
+            files: true,
+            web: Engine::Google,
+        }
     }
 }
 
@@ -960,6 +1041,14 @@ impl Config {
         clamp(&mut c.dock.magnification, 1.0, 2.2);
         clamp(&mut c.bar.height, 22.0, 48.0);
         let within = |v: f32, lo: f32, hi: f32, or: f32| if v.is_finite() { v.clamp(lo, hi) } else { or };
+        c.glass.hollow = within(c.glass.hollow, 0.0, 1.0, 0.5);
+        let mut seen = Vec::new();
+        c.control.tiles.retain(|t| {
+            !seen.contains(t) && {
+                seen.push(*t);
+                true
+            }
+        });
         c.terminal.size = within(c.terminal.size, 7.0, 40.0, 13.0);
         c.terminal.opacity = within(c.terminal.opacity, 0.0, 1.0, 0.35);
         c.terminal.scrollback = c.terminal.scrollback.min(100_000);
@@ -1165,6 +1254,20 @@ mod tests {
         let c = Config::parse("[glass.windows]\nblur = 0.2\ntint = 0.3\n[music]\nstrength = 7\nglass.blur = 0.9").unwrap();
         let g = c.music.glass.over(&c.glass.windows);
         assert_eq!((g.blur, g.tint, c.music.strength), (Some(0.9), Some(0.3), 1.0));
+    }
+
+    #[test]
+    fn a_button_is_there_once_and_there_may_be_none() {
+        let tiles = |s: &str| Config::parse(&format!("[control]\ntiles = {s}")).unwrap().control.tiles;
+        assert_eq!(tiles("[\"timer\", \"lock\", \"timer\"]"), [Switch::Timer, Switch::Lock]);
+        assert!(tiles("[]").is_empty());
+    }
+
+    #[test]
+    fn what_one_looks_for_does_not_break_the_address() {
+        assert_eq!(Engine::DuckDuckGo.page(" été & co? ").unwrap(), "https://duckduckgo.com/?q=%C3%A9t%C3%A9%20%26%20co%3F");
+        assert_eq!(Engine::None.page("x"), None);
+        assert!(Engine::ALL.iter().all(|e| (*e == Engine::None) == e.name().is_empty()));
     }
 
     #[test]

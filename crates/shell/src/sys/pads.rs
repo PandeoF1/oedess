@@ -1,11 +1,9 @@
 //! Game controllers that are plugged in or paired: their names, how long their batteries will last, and how to send them away.
 
 use oedess_core::pads;
-use windows::Win32::Devices::Bluetooth::{BLUETOOTH_FIND_RADIO_PARAMS, BluetoothFindFirstRadio, BluetoothFindRadioClose};
 use windows::Win32::Devices::DeviceAndDriverInstallation::*;
 use windows::Win32::Devices::Properties::*;
-use windows::Win32::Foundation::{CloseHandle, DEVPROPKEY, HANDLE};
-use windows::Win32::System::IO::DeviceIoControl;
+use windows::Win32::Foundation::{DEVPROPKEY, HANDLE};
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
 use windows::Win32::UI::Input::XboxController::*;
 use windows::Win32::UI::Input::*;
@@ -189,18 +187,8 @@ pub fn shake(p: &Pad) {
 pub fn disconnect(p: &Pad) -> bool {
     type Off = unsafe extern "system" fn(u32) -> u32;
     unsafe {
-        if let Some(address) = p.radio {
-            let (mut radio, mut done) = (HANDLE::default(), false);
-            let how = BLUETOOTH_FIND_RADIO_PARAMS { dwSize: size_of::<BLUETOOTH_FIND_RADIO_PARAMS>() as u32 };
-            if let Ok(f) = BluetoothFindFirstRadio(&how, &mut radio) {
-                // IOCTL_BTH_DISCONNECT_DEVICE
-                done = DeviceIoControl(radio, 0x41000c, Some((&raw const address).cast()), 8, None, 0, None, None).is_ok();
-                let _ = CloseHandle(radio);
-                let _ = BluetoothFindRadioClose(f);
-            }
-            if done {
-                return true;
-            }
+        if super::bluetooth::hang_up(p.radio) {
+            return true;
         }
         match (p.seat, unnamed(103)) {
             (Some(seat), Some(f)) => std::mem::transmute::<unsafe extern "system" fn() -> isize, Off>(f)(seat as u32 - 1) == 0,

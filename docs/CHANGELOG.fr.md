@@ -4,6 +4,18 @@ Ce qui change pour ceux qui utilisent oedess, version par version. [In English](
 
 Les dates sont celles du travail. Ce qui peut être téléchargé se trouve sur la [page des versions](https://github.com/PandeoF1/oedess/releases).
 
+## À venir
+
+### Ajouté
+
+- **Minuteur** : depuis le centre de contrôle ou le lanceur (`minuteur 10`, `minuteur 1h30`). Le temps restant s'affiche à côté du dock, où un clic permet de le mettre en pause, d'ajouter une minute ou de l'arrêter. Il survit à un redémarrage d'oedess.
+- **Bluetooth** : un panneau avec les appareils déjà associés et leur batterie. Un clic connecte ou déconnecte un casque ou une enceinte. Il s'ouvre depuis le centre de contrôle.
+- **Lanceur** : il trouve aussi les fichiers, par l'index de Windows, et propose de chercher sur le web. Tout, Applis, Fichiers, Actions et Web trient les réponses, et Tab écrit la fin du nom. Le moteur de recherche se choisit ; rien ne lui est envoyé avant que vous le demandiez.
+- **Centre de contrôle** : ses boutons ronds se choisissent et se rangent, avec le crayon. Nouveaux : ne pas déranger, enregistrer l'écran, minuteur, verrouiller, réglages, gestionnaire des tâches, neige.
+- **Appels** : tant qu'un programme comme Discord utilise le micro et joue du son, une carte à côté du dock dit depuis combien de temps. Elle coupe le micro, règle le volume de l'appel et y ramène. C'est Windows qui coupe : le programme lui-même ne l'affiche pas. Se désactive dans Réglages, Notifications.
+- **Pastilles**, une apparence pour les icônes du dock : chacune dans une goutte de verre.
+- Les boutons ronds du centre de contrôle sont creusés. Réglages, Verre dit de combien, jusqu'à pas du tout.
+
 ## 0.7.0 - 2026-12-30
 
 ### Ajouté

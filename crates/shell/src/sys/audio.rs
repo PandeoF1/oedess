@@ -71,6 +71,16 @@ impl Voice {
         }
     }
 
+    pub fn mute(&self, on: bool) {
+        for v in &self.volumes {
+            let _ = unsafe { v.SetMute(on, std::ptr::null()) };
+        }
+    }
+
+    pub fn muted(&self) -> bool {
+        self.volumes.iter().any(|v| unsafe { v.GetMute() }.is_ok_and(|m| m.as_bool()))
+    }
+
     pub fn peak(&self) -> f32 {
         self.meters.iter().filter_map(|m| unsafe { m.GetPeakValue() }.ok()).fold(0.0, f32::max)
     }
@@ -171,6 +181,36 @@ impl Audio {
         let volumes: Vec<_> = mine.iter().filter_map(|a| a.2.cast().ok()).collect();
         let meters = mine.iter().filter_map(|a| a.2.cast().ok()).collect();
         (!volumes.is_empty()).then_some(Voice { volumes, meters })
+    }
+
+    /// The programs that hear or speak right now, through any device, and their sound there.
+    pub fn users(&self, listening: bool) -> Vec<(std::path::PathBuf, Voice)> {
+        let mut all: Vec<(std::path::PathBuf, Voice)> = Vec::new();
+        let mut each = || -> Result<()> {
+            unsafe {
+                let ends = self.devices.EnumAudioEndpoints(if listening { eCapture } else { eRender }, DEVICE_STATE_ACTIVE)?;
+                for i in 0..ends.GetCount()? {
+                    let list = ends.Item(i).and_then(|d| d.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None));
+                    let Ok(list) = list.and_then(|m| m.GetSessionEnumerator()) else { continue };
+                    for n in 0..list.GetCount()? {
+                        let Ok(s) = list.GetSession(n).and_then(|s| s.cast::<IAudioSessionControl2>()) else { continue };
+                        if s.GetState().is_ok_and(|s| s != AudioSessionStateActive) {
+                            continue;
+                        }
+                        let pid = s.GetProcessId().unwrap_or(0);
+                        let Some(exe) = (pid != 0).then(|| super::apps::exe_of(pid)).flatten() else { continue };
+                        let Ok(volume) = s.cast::<ISimpleAudioVolume>() else { continue };
+                        match all.iter_mut().find(|a| a.0 == exe) {
+                            Some(a) => a.1.volumes.push(volume),
+                            None => all.push((exe, Voice { volumes: vec![volume], meters: Vec::new() })),
+                        }
+                    }
+                }
+            }
+            Ok(())
+        };
+        let _ = each();
+        all
     }
 
     pub fn toggle_mute(&self) {

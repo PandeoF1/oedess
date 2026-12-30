@@ -15,15 +15,16 @@ use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 use windows::core::Result;
 
 use super::brightness::Screen;
-use super::net;
 use super::wlan::{Listing, Wlan};
-use crate::model::{Connection, Control, Media, MediaOp, RadioKind};
+use super::{bluetooth, net, quiet};
+use crate::model::{Connection, Control, Device, Media, MediaOp, RadioKind};
 
 pub enum Ask {
     Radio(RadioKind, bool),
     Brightness(f32),
     Media(MediaOp),
     Connect(String),
+    Link(Device, bool),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -31,16 +32,19 @@ pub enum Topic {
     /// The control center, for this monitor.
     Control(isize),
     Network,
+    Bluetooth,
 }
 
 pub enum Answer {
     Control(Control),
     Connection(Connection),
+    /// Whether Bluetooth is on, and what is paired.
+    Devices(Option<bool>, Vec<Device>),
 }
 
 /// What was true last time, for a panel to open with: a monitor may take half a second to say how bright it is.
 static LAST: Mutex<(Control, Vec<Known>)> =
-    Mutex::new((Control { wifi: None, bluetooth: None, brightness: None, media: None }, Vec::new()));
+    Mutex::new((Control { wifi: None, bluetooth: None, brightness: None, media: None, focus: None }, Vec::new()));
 
 /// A monitor, and how bright it is.
 type Known = (isize, Option<f32>);
@@ -51,6 +55,7 @@ pub fn warm(monitors: Vec<isize>) {
         let com = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
         let mut state = Control::default();
         switches(&radios(), &mut state);
+        state.focus = quiet::state();
         LAST.lock().unwrap().0 = state;
         for m in monitors {
             remember(m, Screen::open(m).map(|s| s.1));
@@ -98,6 +103,7 @@ impl Helper {
             match topic {
                 Topic::Control(monitor) => control(monitor, &asked, send),
                 Topic::Network => network(&asked, send),
+                Topic::Bluetooth => devices(&asked, send),
             }
             if com {
                 unsafe { CoUninitialize() };
@@ -146,12 +152,49 @@ fn radios() -> Vec<(RadioKind, Radio)> {
     .unwrap_or_default()
 }
 
+fn turn(radios: &[(RadioKind, Radio)], kind: RadioKind, on: bool) {
+    if let Some((_, r)) = radios.iter().find(|r| r.0 == kind) {
+        let _ = Radio::RequestAccessAsync().and_then(|o| o.join());
+        let _ = r.SetStateAsync(if on { RadioState::On } else { RadioState::Off }).and_then(|o| o.join());
+    }
+}
+
+/// How long a device may take to come.
+const PATIENCE: Duration = Duration::from_secs(12);
+
+fn devices(asked: &Receiver<Ask>, send: impl Fn(Answer) -> bool) {
+    let radios = radios();
+    // What was asked of whom, and until when it is worth waiting.
+    let mut waits: Vec<(String, bool, Instant)> = Vec::new();
+    loop {
+        let mut list = bluetooth::list();
+        waits.retain(|w| w.2 > Instant::now() && list.iter().any(|d| d.id == w.0 && d.on != w.1));
+        list.iter_mut().for_each(|d| d.waits = waits.iter().any(|w| w.0 == d.id));
+        let on = radios.iter().find(|r| r.0 == RadioKind::Bluetooth).and_then(|r| Some(r.1.State().ok()? == RadioState::On));
+        if !send(Answer::Devices(on, list)) {
+            return;
+        }
+        let Some(all) = requests(asked, Duration::from_millis(if waits.is_empty() { 1500 } else { 500 })) else { return };
+        for a in all {
+            match a {
+                Ask::Radio(kind, on) => turn(&radios, kind, on),
+                Ask::Link(d, on) if bluetooth::link(&d, on) => {
+                    waits.retain(|w| w.0 != d.id);
+                    waits.push((d.id, on, Instant::now() + PATIENCE));
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
 fn control(monitor: isize, asked: &Receiver<Ask>, send: impl Fn(Answer) -> bool) {
     let mut state = last(monitor);
     let radios = radios();
     switches(&radios, &mut state);
     let sessions = GlobalSystemMediaTransportControlsSessionManager::RequestAsync().and_then(|o| o.join()).ok();
     state.media = sessions.as_ref().and_then(|s| media(s).ok());
+    state.focus = quiet::state();
     // What is ready goes out first: a monitor may take half a second to say how bright it is.
     let mut sent = state.clone();
     if !send(Answer::Control(state.clone())) {
@@ -171,12 +214,7 @@ fn control(monitor: isize, asked: &Receiver<Ask>, send: impl Fn(Answer) -> bool)
         let Some(all) = requests(asked, Duration::from_millis(1000)) else { return };
         for a in all {
             match a {
-                Ask::Radio(kind, on) => {
-                    if let Some((_, r)) = radios.iter().find(|r| r.0 == kind) {
-                        let _ = Radio::RequestAccessAsync().and_then(|o| o.join());
-                        let _ = r.SetStateAsync(if on { RadioState::On } else { RadioState::Off }).and_then(|o| o.join());
-                    }
-                }
+                Ask::Radio(kind, on) => turn(&radios, kind, on),
                 Ask::Brightness(v) => {
                     if let Some((s, _)) = &screen {
                         s.set(v);
@@ -195,11 +233,12 @@ fn control(monitor: isize, asked: &Receiver<Ask>, send: impl Fn(Answer) -> bool)
                         std::thread::sleep(Duration::from_millis(120));
                     }
                 }
-                Ask::Connect(_) => {}
+                Ask::Connect(_) | Ask::Link(..) => {}
             }
         }
         switches(&radios, &mut state);
         state.media = sessions.as_ref().and_then(|s| media(s).ok());
+        state.focus = quiet::state();
     }
 }
 

@@ -334,7 +334,7 @@ float2 pointer(float2 px, float blur)
 }
 
 // p: radius, bezel, refraction, how frosted (steps of 0.5 %, 0.5 = enough to read on it) + dispersion
-// q: rim, saturation, reach of the neck, kind. c0: tint. c1: how much of the picture to draw, calm, opacity, which light + how far the gleam is
+// q: rim, saturation, reach of the neck (below 0: how hollow the middle is), kind. c0: tint. c1: how much of the picture to draw, calm, opacity, which light + how far the gleam is
 float4 ps_glass(Varying i) : SV_Target
 {
     float2 n;
@@ -370,6 +370,19 @@ float4 ps_glass(Varying i) : SV_Target
     // All of the slab magnifies too, though a long one no more than a short one.
     float2 lens = (i.rect.xy + i.rect.zw * 0.5 - i.px) * 0.045 * i.p.z * i.p.z;
     pull += i.aux.z > 0 ? 0 : lens / (1 + length(lens) / (56 * g_view.w));
+    // A hollow is the opposite of a lens: what is behind looks smaller there, and further away. Between both, a ridge.
+    float hollow = max(-i.q.z, 0);
+    float ridge = 0;
+    [branch] if (hollow > 0)
+    {
+        float small = min(i.rect.z, i.rect.w) * 0.5;
+        float dish = smoothstep(0.26, 0.50, saturate(-d / small));
+        ridge = 4 * dish * (1 - dish) * hollow;
+        // Long ones are hollow across, not along.
+        float2 off = i.px - i.rect.xy - i.rect.zw * 0.5;
+        off -= clamp(off, small - i.rect.zw * 0.5, i.rect.zw * 0.5 - small);
+        pull = lerp(pull, off * 0.85, dish * hollow);
+    }
 
     // What surrounds this point, at large. The glass answers to it, so that it looks the same over night and over snow.
     float3 around = i.c1.x > 0 ? t_blur.SampleLevel(s_linear, i.px * g_backdrop.zw + g_backdrop.xy, 0).rgb : 0.35;
@@ -452,6 +465,8 @@ float4 ps_glass(Varying i) : SV_Target
         // A slab lit from above: a breath lighter at the top, darker at the foot.
         float v = saturate((i.px.y - i.rect.y) / i.rect.w);
         c = saturate(c + lerp(0.018, -0.016, v) * i.q.x);
+        // Its wall is in the shade where the light comes from, and lit on the other side.
+        c = saturate(c - ridge * facing * lerp(0.07, 0.13, bright) * i.q.x);
         [branch] if (kind == LIGHT_AURORA && sweep < 1)
         {
             // A gleam crosses the slab as it appears.

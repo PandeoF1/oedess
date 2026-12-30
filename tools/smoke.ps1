@@ -1,6 +1,6 @@
 # Runs oedess on a real desktop, uses it like a person would, and measures what it costs.
 # Needs an interactive session (GitHub's Windows runners have one).
-# -Parts: 'all', or some of pictures, panels, tray, launcher, menus, edges, windows, settings, snow, live, taskbar, screens,
+# -Parts: 'all', or some of pictures, panels, tray, launcher, goings, menus, edges, windows, settings, snow, live, taskbar, screens,
 # figures. Starting, showing up and leaving are always checked. `tools/changed.sh` says which parts a change calls for.
 param([string]$Exe = 'target/release/oedess.exe', [string]$Out = 'shots', [string]$Parts = 'all')
 
@@ -499,6 +499,69 @@ if (Want 'launcher') {
     Check 'and Escape goes back to work' ((Surfaces '^(Shut Down|.teindre)$').Count -eq 0 -and [Win]::Answers())
     Weigh 'the launcher'
     Start-Sleep 1
+}
+
+if (Want 'goings') {
+    # A timer from the launcher: it counts beside the dock, opens from there, and says when time is up
+    function Search($text) {
+        $e = Find 'Menu Bar|Barre des menus' '^(Search|Rechercher)$'
+        if ($e) { $x, $y = Middle $e; Click $x $y; Start-Sleep 1 }
+        Send $text
+    }
+    $counts = '^(Timer|Minuteur) \d'
+    Search 'timer 25'
+    Shot '17-timer-asked'
+    Send '{ENTER}'
+    Check 'a timer starts from the launcher' (Until 4 { $null -ne (Find '^Dock$' $counts) })
+    $one = (Find '^Dock$' $counts).Current.Name; Start-Sleep 2; $e = Find '^Dock$' $counts
+    Shot '17-timer'
+    Check "and counts beside the dock ($one, then $($e.Current.Name))" ($e -and $e.Current.Name -ne $one)
+    if ($e) { $x, $y = Middle $e; Click $x $y; Start-Sleep 1 }
+    Shot '17-timer-open'
+    $e = Find '^(Timer|Minuteur)$' '^(Stop the timer|Arr.ter le minuteur)$'
+    Check 'a click on it opens it' ($null -ne $e)
+    if ($e) { $x, $y = Middle $e; Click $x $y }
+    Check 'and it can be stopped' (Until 4 { $null -eq (Find '^Dock$' $counts) })
+    Send '{ESC}'
+    Search 'timer 3s'; Send '{ENTER}'
+    Check 'it says when time is up' (Until 10 { $null -ne (Find '^Notifications$' '(Time is up|C.est l.heure)') })
+    Shot '17-timer-ends'
+    $e = Find '^Notifications$' '(Time is up|C.est l.heure)'
+    if ($e) { $x, $y = Middle $e; Click $x $y }
+
+    # Answers of other kinds, and the rest of the word
+    Search 'notep'
+    Shot '17-search'
+    Check 'the launcher offers to look on the web' ($null -ne (Find '^(Launcher|Lanceur)$' '(Search|Chercher).*notep.*Google'))
+    Send '{TAB}'
+    Check 'Tab writes the rest of the name' ($null -ne (Find '^(Launcher|Lanceur)$' ': Notepad'))
+    $e = Find '^(Launcher|Lanceur)$' '^(Files|Fichiers)$'
+    if ($e) { $x, $y = Middle $e; Click $x $y; Start-Sleep 1 }
+    Shot '17-search-files'
+    Check 'one can look among the files only' ($e -and $null -eq (Find '^(Launcher|Lanceur)$' '^Notepad$'))
+    Send '{ESC}'; Send '{ESC}'
+
+    # The buttons of the control centre are for the user to choose
+    $e = Find 'Menu Bar|Barre des menus' 'Control Center|Centre de contr'
+    if ($e) { $x, $y = Middle $e; Click $x $y; Start-Sleep 1 }
+    $c = '^(Control Center|Centre de contr.le)$'
+    $e = Find $c '^(Change the buttons|Changer les boutons)$'
+    if ($e) { $x, $y = Middle $e; Click $x $y; Start-Sleep 1 }
+    Shot '17-buttons'
+    $e = Find $c '^(Take out|Retirer) ?: .*(Lock|Verrouiller)'
+    if ($e) { $x, $y = Middle $e; Click $x $y; Start-Sleep 1 }
+    $kept = { if ((Get-Content $config -Raw) -match '(?m)^tiles = \[(.*)\]') { $Matches[1] } }
+    Check 'a button can be taken out of the control centre' ($e -and (& $kept) -and (& $kept) -notmatch 'lock')
+    $a, $b = (Find $c '^(Take out|Retirer) ?: .*(Dark|sombre)'), (Find $c '^(Take out|Retirer) ?: .*(Timer|Minuteur)')
+    if ($a -and $b) { $x, $y = Middle $a; $tox, $toy = Middle $b; Carry $x $y $tox $toy '17-button-carried' }
+    Write-Host "        $(& $kept)"
+    Check 'and another carried to its place' ((& $kept) -match 'dark-mode"$')
+    $e = Find $c '^(Add|Ajouter) ?: .*(Lock|Verrouiller)'
+    if ($e) { $x, $y = Middle $e; Click $x $y; Start-Sleep 1 }
+    Check 'what was taken out can come back' ((& $kept) -match 'lock"$')
+    Send '{ESC}'
+    Check 'and all of it still answers' ([Win]::Answers())
+    Weigh 'the timer and the search'
 }
 
 if (Want 'menus') {

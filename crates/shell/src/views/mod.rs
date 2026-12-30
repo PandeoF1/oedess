@@ -9,6 +9,7 @@ pub mod displays;
 pub mod dock;
 pub mod files;
 pub mod frame;
+mod goings;
 pub mod launcher;
 pub mod menu;
 pub mod music;

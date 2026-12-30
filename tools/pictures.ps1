@@ -15,11 +15,13 @@ $pictures = [ordered]@{
     ultrawide = '--size', '3440x1440', '--scale', '0.6', '--scene', 'launcher', '--style', 'onde', '--widgets', 'on'
 }
 foreach ($s in 'cristal', 'aurore', 'onde', 'cupertino', 'ilots') { $pictures[$s] = $desktop + ('--style', $s) }
-foreach ($s in 'launcher', 'terminal', 'files', 'music', 'control', 'calendar', 'cpu', 'bubbles') { $pictures[$s] = $close + ('--scene', $s) }
+foreach ($s in 'launcher', 'terminal', 'files', 'music', 'control', 'arrange', 'search', 'calendar', 'cpu', 'bubbles') { $pictures[$s] = $close + ('--scene', $s) }
 foreach ($s in 'songs', 'songs-look', 'songs-stage') { $pictures[$s] = '--size', '1280x860', '--scale', '1.25', '--scene', $s }
 # The same window in some of its styles, for the site.
 foreach ($s in 'glacier', 'lagoon', 'neon', 'midnight') { $pictures["songs-$s"] = '--size', '1280x860', '--scale', '1.25', '--scene', 'songs', '--look', $s }
 $pictures['servers'] = '--size', '1280x860', '--scale', '1.25', '--scene', 'servers'
+# What goes on beside the dock, on icons that are drops of glass.
+$pictures['going'] = '--size', '1600x900', '--style', 'cristal', '--scene', 'timer', '--query', 'going', '--icons', 'lens'
 $pictures['snow'] = '--size', '1600x900', '--style', 'cristal', '--scene', 'snow'
 $pictures['leaving'] = '--size', '1600x900', '--style', 'cristal', '--scene', 'power'
 $pictures['settings'] = '--size', '1600x900', '--style', 'cristal', '--scene', 'settings', '--tab', 'glass'

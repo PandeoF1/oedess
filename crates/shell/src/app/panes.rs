@@ -115,7 +115,7 @@ impl App {
             let bar = s.bar.iter().filter(|b| b.shown() && self.theme.bar_shape == BarShape::Islands);
             all.extend(bar.map(|b| (b.hwnd, grown(b.screen_rect(), b.scale), b.scale)));
             // The surface is much larger than the dock it holds.
-            if let (Some(d), Some(r)) = (s.dock.as_ref().filter(|_| s.dock_seen()), s.dock_rect()) {
+            if let (Some(d), Some(r)) = (s.dock.as_ref().filter(|_| s.dock_seen()), s.dock_glass()) {
                 all.push((d.hwnd, grown(r, d.scale), d.scale));
             }
         }

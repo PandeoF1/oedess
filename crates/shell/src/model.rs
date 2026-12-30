@@ -2,7 +2,7 @@
 
 use crate::sys::{discord, steam};
 use oedess_core::calendar::Date;
-use oedess_core::config::{City, Island, Knob, Module, Spot, Widget, WidgetLook};
+use oedess_core::config::{City, Engine, Island, Knob, Module, Spot, Switch, Widget, WidgetLook};
 use oedess_core::field::Field;
 use oedess_core::firefox::State;
 use oedess_core::history::History;
@@ -111,6 +111,22 @@ pub enum Action {
     Open(String),
     /// Look for the typed text among the files.
     SearchFiles,
+    /// One of the files that the launcher has found.
+    OpenFile(String),
+    /// Look for the typed text on the web.
+    SearchWeb,
+    /// Only answers of this kind.
+    Only(Only),
+    Timer(Tick),
+    /// Do not disturb, or do again.
+    Focus,
+    /// Films the screen.
+    Record,
+    Tiles(TileOp),
+    /// Calls a Bluetooth device, or lets it go.
+    Link(String, bool),
+    Call(CallOp),
+    CallVolume(f32),
     TrayClick(u32, bool),
     Notice(NoticeOp),
     /// Whether the notification icon of a program belongs in the bar.
@@ -157,6 +173,43 @@ pub enum Action {
     /// Something to do in a window of ours that stands in a process of its own.
     Suite(Do),
     Quit,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tick {
+    /// For this many seconds.
+    Start(u32),
+    /// The panel proposes more minutes, or fewer.
+    Aim(bool),
+    /// Pause, or go on.
+    Toggle,
+    Minute,
+    Stop,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TileOp {
+    Edit(bool),
+    Take(Switch),
+    Add(Switch),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CallOp {
+    Mute(bool),
+    /// Brings the program to the front.
+    Show,
+}
+
+/// What the launcher shows of what it has found.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Only {
+    #[default]
+    All,
+    Apps,
+    Files,
+    Actions,
+    Web,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -237,6 +290,9 @@ pub enum PanelKind {
     /// Turns monitors off and on.
     Displays,
     Notices,
+    Timer,
+    Bluetooth,
+    Call,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -560,6 +616,40 @@ pub struct Pad {
     pub radio: Option<u64>,
 }
 
+/// Something paired over Bluetooth.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Device {
+    pub id: String,
+    /// Its address, over the older kind of Bluetooth.
+    pub radio: Option<u64>,
+    pub name: String,
+    pub kind: DeviceKind,
+    pub on: bool,
+    /// Out of a hundred.
+    pub level: Option<u8>,
+    /// It has been asked to come or to leave.
+    pub waits: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DeviceKind {
+    Headphones,
+    Speaker,
+    Phone,
+    Keyboard,
+    Mouse,
+    Pad,
+    #[default]
+    Other,
+}
+
+impl DeviceKind {
+    /// Only these can be called: the others come by themselves.
+    pub fn sounds(self) -> bool {
+        matches!(self, Self::Headphones | Self::Speaker)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Charge {
     Wired,
@@ -627,6 +717,35 @@ pub struct Control {
     pub bluetooth: Option<bool>,
     pub brightness: Option<f32>,
     pub media: Option<Media>,
+    /// Do not disturb. `None`: this Windows does not say.
+    pub focus: Option<bool>,
+}
+
+/// How far the countdown is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Ticking {
+    pub left: u32,
+    pub total: u32,
+    pub runs: bool,
+}
+
+/// A program one is talking through.
+#[derive(Clone, Debug)]
+pub struct Call {
+    pub app: String,
+    /// What starts it, and what its picture goes by.
+    pub key: String,
+    pub icon: Option<IconId>,
+    pub since: std::time::Instant,
+    /// By us.
+    pub muted: bool,
+    pub volume: Option<f32>,
+}
+
+impl Call {
+    pub fn lasted(&self) -> u32 {
+        self.since.elapsed().as_secs() as u32
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -737,6 +856,10 @@ pub enum Tool {
     About,
     Update,
     Snow,
+    Timer,
+    Bluetooth,
+    Focus,
+    Record,
     /// One of the settings.
     Page(Tab),
 }
@@ -747,6 +870,19 @@ pub enum Hit {
     /// By its place in `programs`.
     Program(usize),
     Tool(Tool),
+    /// By its place in `files`.
+    File(usize),
+    Web,
+}
+
+/// A file that answers what is typed.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Found {
+    pub path: String,
+    pub name: String,
+    pub folder: bool,
+    /// Where it is, how large it is.
+    pub about: String,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -762,6 +898,16 @@ pub struct Launcher {
     pub found: Vec<Hit>,
     /// The query is a sum: this is what it makes.
     pub sum: Option<f64>,
+    /// So is this: a countdown, in seconds.
+    pub timer: Option<u32>,
+    pub only: Only,
+    /// What Windows has found for what was typed a moment ago.
+    pub files: Vec<Found>,
+    /// It is still looking.
+    pub looking: bool,
+    /// Whether files are looked for at all.
+    pub finds: bool,
+    pub web: Engine,
     /// Settings, lock, shut down and the like at its foot, and actions among the answers.
     pub buttons: bool,
     pub commands: bool,
@@ -908,6 +1054,15 @@ pub struct Model {
     pub bar: Bar,
     pub stats: Stats,
     pub control: Control,
+    /// Its round buttons, whether they are being arranged, and the one that is in the hand.
+    pub tiles: Vec<Switch>,
+    pub arranging: bool,
+    pub held: Option<Switch>,
+    pub devices: Vec<Device>,
+    pub timer: Option<Ticking>,
+    /// The minutes its panel proposes.
+    pub aim: u32,
+    pub call: Option<Call>,
     pub connection: Connection,
     /// Received bytes per second, 0..=1 of the highest seen.
     pub traffic: History<SAMPLES>,

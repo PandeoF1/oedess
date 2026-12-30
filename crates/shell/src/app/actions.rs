@@ -84,6 +84,9 @@ impl App {
                             PanelKind::Phone => self.phone_at = Some(Instant::now()),
                             // How long ago they came.
                             PanelKind::Notices => self.read_notices(),
+                            // Quick enough to open with. The rest of the time, a thread looks.
+                            PanelKind::Bluetooth => self.model.devices = bluetooth::list(),
+                            PanelKind::Call => self.mic_changed(),
                             _ => {}
                         }
                         if *k == PanelKind::About {
@@ -105,7 +108,8 @@ impl App {
                     }
                     _ => unreachable!(),
                 };
-                if let (Action::Panel(PanelKind::Network), Some(p)) = (&a, &self.popup) {
+                let below = matches!(a, Action::Panel(PanelKind::Network | PanelKind::Bluetooth | PanelKind::Timer));
+                if let Some(p) = self.popup.as_ref().filter(|p| below && p.source == Action::Panel(PanelKind::Control)) {
                     // Reached from the control center: take its place.
                     anchor = self.same_place(p);
                 }
@@ -115,6 +119,7 @@ impl App {
                 let topic = match &a {
                     Action::Panel(PanelKind::Control) => Some(Topic::Control(self.screens[self.at.min(self.screens.len() - 1)].at.monitor)),
                     Action::Panel(PanelKind::Network) => Some(Topic::Network),
+                    Action::Panel(PanelKind::Bluetooth) => Some(Topic::Bluetooth),
                     _ => None,
                 };
                 self.open(a, content, anchor)?;
@@ -165,6 +170,37 @@ impl App {
                     (Some(p), Some(m)) => p.tell(Note::Do(m.track.source.clone(), op)),
                     _ => self.ask(Ask::Media(op)),
                 }
+                return Ok(());
+            }
+            Action::Timer(op) => return self.tick(op),
+            Action::Tiles(op) => return self.tile_op(op),
+            Action::Focus => {
+                self.turn_quiet();
+                if self.panel() == Some(PanelKind::Launcher) {
+                    self.close_popup(true);
+                }
+                return Ok(());
+            }
+            Action::Link(id, on) => {
+                if let Some(d) = self.model.devices.iter_mut().find(|d| d.id == id) {
+                    d.waits = true;
+                    let d = d.clone();
+                    self.ask(Ask::Link(d, on));
+                    self.redraw_popup();
+                }
+                return Ok(());
+            }
+            Action::Call(op) => {
+                self.call_op(op);
+                return Ok(());
+            }
+            Action::CallVolume(v) => {
+                self.call_volume(v);
+                return Ok(());
+            }
+            Action::Only(o) => {
+                (self.model.launcher.only, self.model.launcher.page) = (o, 0);
+                self.load_program_icons();
                 return Ok(());
             }
             Action::SwitchTo(i) => return self.switch_to(i),
@@ -482,7 +518,7 @@ impl App {
         // Everything else ends the interaction with the popup.
         let refocus =
             matches!(a, Action::CopySum | Action::Keys(_) | Action::Window(_) | Action::Command(_) | Action::Layout(_) | Action::Files(_));
-        let query = if a == Action::SearchFiles { self.model.launcher.query.clone() } else { String::new() };
+        let query = if matches!(a, Action::SearchFiles | Action::SearchWeb) { self.model.launcher.query.clone() } else { String::new() };
         self.close_popup(refocus);
         match a {
             Action::Activate(k) => self.activate(&k),
@@ -526,6 +562,14 @@ impl App {
                 let encoded: String = query.trim().bytes().map(|b| format!("%{b:02X}")).collect();
                 apps::open(&format!("search-ms:query={encoded}"));
             }
+            Action::SearchWeb => {
+                if let Some(page) = self.cfg.launcher.web.page(&query) {
+                    apps::open(&page);
+                }
+            }
+            Action::OpenFile(path) => self.open_path(&path),
+            // The tool of Windows, as its own shortcut starts it.
+            Action::Record => commands::press(&[VK_LWIN.0, VK_SHIFT.0, b'R' as u16]),
             Action::CopySum => {
                 if let Some(v) = self.model.launcher.sum {
                     clipboard::set_text(self.ctl, &sum::plain(v, self.lang));

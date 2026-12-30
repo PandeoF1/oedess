@@ -132,7 +132,7 @@ impl App {
             self.fit_popup()?;
         }
         // Read elsewhere, or taken back by the program that sent it.
-        let ours = |id: u32| matches!(id, update::READY | update::DONE);
+        let ours = |id: u32| matches!(id, update::READY | update::DONE | goings::RUNG);
         let there = |id: u32| ours(id) || self.model.notices.iter().any(|n| n.id == id);
         let shown = self.bubbles.iter().flat_map(|b| &b.list).map(|b| b.notice.id);
         let gone: Vec<u32> = shown.filter(|id| !there(*id)).collect();
@@ -161,7 +161,9 @@ impl App {
         }
         let Some(b) = &mut self.bubbles else { return Ok(()) };
         b.list.insert(0, one);
-        b.until.insert(id, Instant::now() + Duration::from_secs(notices::duration() as u64 + 1));
+        // One may be in the next room.
+        let long = if id == goings::RUNG { 60 } else { notices::duration() as u64 + 1 };
+        b.until.insert(id, Instant::now() + Duration::from_secs(long));
         b.list.iter_mut().filter(|b| !b.leaving()).skip(view::BUBBLES).for_each(Bubble::close);
         self.fit_bubbles()?;
         self.covered();
@@ -251,6 +253,11 @@ impl App {
     }
 
     pub(super) fn notice(&mut self, op: NoticeOp) -> Result<()> {
+        if let NoticeOp::Open(id @ goings::RUNG) | NoticeOp::Drop(id @ goings::RUNG) = op {
+            self.hush();
+            self.close_bubble(id);
+            return Ok(());
+        }
         if let NoticeOp::Open(id @ (update::READY | update::DONE)) | NoticeOp::Drop(id @ (update::READY | update::DONE)) = op {
             self.close_bubble(id);
             match op {

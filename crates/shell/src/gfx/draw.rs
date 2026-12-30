@@ -270,7 +270,8 @@ impl<'a> Draw<'a> {
             c1: [g.picture, g.calm, g.opacity * self.opacity, o.light as u8 as f32 + o.sweep.clamp(0.0, 1.0) * 0.96],
             // How frosted in steps of 0.5 %, then the dispersion.
             p: [g.radius * s, o.bezel * s, o.refraction, (o.frost * 200.0).round() + o.dispersion.clamp(0.0, 1.0) * 0.96],
-            q: [o.rim, o.saturation, g.reach * s, GLASS],
+            // One body has no neck: below 0, how hollow it is.
+            q: [o.rim, o.saturation, if g.second.is_some() { g.reach * s } else { -o.hollow }, GLASS],
         };
         self.push(Pass::Glass, i);
     }
