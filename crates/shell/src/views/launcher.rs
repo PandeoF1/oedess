@@ -440,6 +440,7 @@ mod tests {
                 ("couleurs", "Page(Appearance)"),
                 ("theme", "Page(Appearance)"),
                 ("discord", "Page(Plugins)"),
+                ("reglages steam", "Page(Plugins)"),
                 ("meteo", "Page(Widgets)"),
                 ("neige", "Snow"),
                 ("ptero", "Pterodactyl"),
@@ -457,7 +458,7 @@ mod tests {
         // The real one goes first.
         assert_eq!(found("spotify", Lang::Fr, &["Spotify"])[..2], ["Spotify", "Musique"]);
         // Nothing where nothing was meant.
-        assert!(found("blender", Lang::Fr, &[]).is_empty() && found("steam", Lang::En, &["Steam"]) == ["Steam"]);
+        assert!(found("blender", Lang::Fr, &[]).is_empty() && found("steam", Lang::En, &["Steam"]) == ["Steam", "Page(Plugins)"]);
         // Without a server, only the page that brings them.
         assert!(suite::programs(Lang::Fr, false).all(|p| p.name != "Pterodactyl"));
     }

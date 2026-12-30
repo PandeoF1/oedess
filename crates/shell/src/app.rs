@@ -69,7 +69,7 @@ use crate::sys::weather::{self, Forecast};
 use crate::sys::winkey::{self, PHANTOM, WinKey};
 use crate::sys::{
     about, agenda, caption, clipboard, commands, config_dir, discord, firefox, heat, helper, look, menus, net, outlook, pads, phone,
-    pictures, prism, stats, suite, taskbar, thermometer, wallpaper,
+    pictures, prism, stats, steam, suite, taskbar, thermometer, wallpaper,
 };
 use crate::trace;
 use crate::ui::{Id, Input, Node, Role, Ui};
@@ -339,6 +339,8 @@ pub struct App {
     layout_at: Option<Instant>,
     /// Until when the live picture stands still for a screenshot.
     shot_until: Option<Instant>,
+    /// The windows of Steam that show what is behind them, and whether in the dark.
+    cleared: Vec<(isize, bool)>,
     /// What moves in place of the wallpaper, and when that was looked up. See `wallpaper::films`.
     films: (Vec<RECT>, Instant),
     /// A window has gone inside another one: one of them may start.
@@ -600,6 +602,7 @@ impl App {
             layout_at: None,
             shot_until: None,
             films: (wallpaper::films(), now),
+            cleared: Vec::new(),
             films_at: None,
             hidden: false,
             seen: Vec::new(),
@@ -660,6 +663,7 @@ impl App {
         me.model.prism = prism::present();
         me.model.firefox = firefox::present();
         me.model.discord = discord::present();
+        me.model.steam = steam::present(me.shade());
         me.load_pins();
         me.refresh();
         me.configure(true)?;
@@ -1398,6 +1402,11 @@ impl App {
         self.night = Theme::resolve(&Config { appearance: Appearance::Dark, ..self.cfg.clone() }, &self.sys);
     }
 
+    /// What our theme for Steam takes from ours.
+    fn shade(&self) -> steam::Shade {
+        steam::Shade { dark: self.theme.dark, accent: self.theme.accent }
+    }
+
     fn configure(&mut self, wallpaper: bool) -> Result<()> {
         self.resolve_theme();
         self.model.bar.island = self.cfg.bar.center.contains(&Module::Media).then(|| Isle::of(&self.cfg.bar));
@@ -1410,6 +1419,9 @@ impl App {
         suite::reload();
         self.refresh_at = Some(Instant::now());
         self.model.dark = self.theme.dark;
+        if self.model.steam == Some(steam::State::On) {
+            self.model.steam = steam::present(self.shade());
+        }
         self.watch_updates();
         self.model.looks.clone_from(&self.cfg.widgets.looks);
         (self.model.launcher.buttons, self.model.launcher.commands) = (self.cfg.launcher.buttons, self.cfg.launcher.commands);
@@ -1580,11 +1592,13 @@ impl App {
         self.cfg.glass.mode == GlassMode::Live && !self.saver && self.theme.dock.tint.a < 1.0 && able
     }
 
-    /// With our theme on, Firefox and Discord stay made of glass behind other windows.
-    fn clear_others(&self) {
+    /// With our theme on, Firefox, Discord and Steam stay made of glass behind other windows. The last one has to be made so first.
+    fn clear_others(&mut self) {
+        self.clear_steam();
         let ours = [
             (self.model.firefox == Some(firefox::State::On), "\\firefox.exe"),
             (self.model.discord == Some(discord::State::On), "\\discord.exe"),
+            (self.model.steam == Some(steam::State::On), steam::KEY),
         ];
         if !ours.iter().any(|o| o.0) || self.saver {
             return;
@@ -1592,6 +1606,25 @@ impl App {
         let front = unsafe { GetForegroundWindow() }.0 as isize;
         let behind = self.wins.iter().filter(|w| w.hwnd != front && ours.iter().any(|o| o.0 && w.key.ends_with(o.1)));
         behind.for_each(|w| firefox::keep_clear(w.hwnd));
+    }
+
+    fn clear_steam(&mut self) {
+        let all: Vec<isize> = self.wins.iter().filter(|w| w.key.ends_with(steam::KEY)).map(|w| w.hwnd).collect();
+        self.cleared.retain(|c| all.contains(&c.0));
+        let dark = self.theme.dark;
+        let new: Vec<isize> = all.into_iter().filter(|w| !self.cleared.contains(&(*w, dark))).collect();
+        if new.is_empty() {
+            return;
+        }
+        // Our theme may have been chosen over there since.
+        self.model.steam = steam::present(self.shade());
+        if self.model.steam == Some(steam::State::On) {
+            for w in new {
+                steam::clear(w, dark);
+                self.cleared.retain(|c| c.0 != w);
+                self.cleared.push((w, dark));
+            }
+        }
     }
 
     /// A screenshot is being taken. Our glass must be on it: the live picture freezes while we are visible to captures.
@@ -2137,6 +2170,7 @@ impl App {
     fn refresh(&mut self) {
         let _t = trace::span(|| "refresh".into());
         self.wins = self.windows.list();
+        self.clear_steam();
         if self.tray.as_ref().is_some_and(Tray::reap) {
             self.read_tray();
         }

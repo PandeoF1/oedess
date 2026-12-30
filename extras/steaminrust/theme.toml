@@ -1,0 +1,309 @@
+# The glass of Œdess for SteamInRust. The pages are left clear: what is behind the window shows through once Windows is asked for it,
+# which Œdess does. Without it, they are dark and no less readable. Œdess also writes the colors of the first table. See README.md.
+format = 1
+id = "oedess-glass"
+name = "Œdess glass"
+author = "PandeoF1"
+version = "1.0.0"
+extends = "steaminrust"
+
+[tokens]
+dark = true
+bg = "#14171C73"
+chrome = "#101318"
+surface = "#262B33"
+surface_hover = "#3A414C"
+raised = "#1D2127"
+tertiary = "#1A1D23"
+border = "#FFFFFF1F"
+text = "#FFFFFF"
+text_dim = "#B4BBC6"
+text_faint = "#8C94A1"
+accent = "#3D8BFF"
+accent_2 = "#3D8BFF"
+on_accent = "#FFFFFF"
+play = "#34C759"
+online = "#3D8BFF"
+in_game = "#34C759"
+away = "#FFB340"
+danger = "#FF5A4F"
+price = "#FFFFFF"
+price_new = "#34C759"
+price_old = "#8C94A1"
+discount = "#34C759"
+discount_text = "#101216"
+radius = 16
+radius_small = 10
+
+[backgrounds]
+page = "transparent"
+store = "transparent"
+library = "transparent"
+community = "transparent"
+profile = "transparent"
+downloads = "transparent"
+
+# ---- the bars, with nothing between them and the page ----
+
+[components.top_bar]
+normal = { fill = "bg", border = "transparent" }
+
+[components.page_bar]
+normal = { fill = "bg", border = "transparent" }
+
+[components.status_bar]
+normal = { fill = "chrome", border = "text@0.1" }
+
+[components.section_tab]
+uppercase = false
+
+[components.page_tab]
+height = 38
+padding = [20, 0]
+radius = "full"
+hover = { fill = "text@0.1", text = "text" }
+selected = { fill = "text@0.16", text = "text" }
+pressed = { fill = "text@0.2", text = "text" }
+
+[components.nav_tab]
+uppercase = false
+
+[components.bar_button]
+radius = "full"
+normal = { fill = "text@0.08", text = "text" }
+hover = { fill = "text@0.16", text = "text" }
+selected = { fill = "text@0.2", text = "text" }
+pressed = { fill = "text@0.24", text = "text" }
+
+# ---- buttons ----
+
+[components.button_primary]
+radius = "full"
+normal = { fill = "accent", text = "text_on(accent)" }
+hover = { fill = "lighten(accent, 0.1)", text = "text_on(accent)" }
+
+[components.button_secondary]
+radius = "full"
+border = 1
+normal = { fill = "text@0.1", text = "text", border = "text@0.12" }
+hover = { fill = "text@0.18" }
+pressed = { fill = "text@0.24" }
+disabled = { fill = "text@0.05", text = "text@0.45" }
+
+[components.button_tertiary]
+radius = "full"
+
+[components.button_ghost]
+radius = "full"
+hover = { fill = "text@0.1", text = "text" }
+pressed = { fill = "text@0.16", text = "text" }
+
+[components.button_play]
+radius = "full"
+
+[components.button_install]
+radius = "full"
+hover = { fill = "lighten(accent, 0.1)", text = "text_on(accent)" }
+
+[components.button_pause]
+radius = "full"
+normal = { fill = "text@0.12", text = "text" }
+hover = { fill = "text@0.2" }
+pressed = { fill = "text@0.26" }
+
+[components.button_danger]
+radius = "full"
+
+[components.button_cta]
+radius = "full"
+
+[components.icon_button]
+radius = "full"
+hover = { fill = "text@0.12", text = "text" }
+selected = { fill = "text@0.18", text = "text" }
+pressed = { fill = "text@0.24", text = "text" }
+
+[components.icon_box]
+normal = { fill = "text@0.06", text = "text_dim" }
+hover = { fill = "text@0.14", text = "text" }
+selected = { fill = "text@0.2", text = "text" }
+
+# ---- chips and fields ----
+
+[components.chip]
+radius = "full"
+normal = { fill = "text@0.08", text = "text_dim" }
+hover = { fill = "text@0.14", text = "text" }
+selected = { fill = "text@0.22", text = "text" }
+
+[components.tag]
+radius = "full"
+normal = { fill = "text@0.08", text = "text_dim" }
+hover = { fill = "text@0.14", text = "text" }
+selected = { fill = "text@0.22", text = "text" }
+
+[components.sort]
+radius = "full"
+normal = { fill = "transparent", text = "text_dim" }
+hover = { fill = "text@0.1", text = "text" }
+selected = { fill = "text@0.18", text = "text" }
+pressed = { fill = "text@0.22", text = "text" }
+
+[components.segmented]
+radius = "full"
+normal = { fill = "text@0.07" }
+
+[components.input]
+radius = "full"
+border = 1
+normal = { fill = "text@0.08", text = "text", icon = "text_dim", border = "text@0.1" }
+selected = { fill = "text@0.12", border = "accent@0.8" }
+
+[components.search_large]
+radius = "full"
+normal = { fill = "text@0.08", text = "text", icon = "text_dim", border = "text@0.1" }
+selected = { border = "accent@0.8" }
+
+[components.toggle]
+normal = { fill = "text@0.18", text = "white" }
+selected = { fill = "accent", text = "white" }
+
+[components.check]
+normal = { fill = "transparent", border = "text@0.35", text = "transparent" }
+selected = { fill = "accent", border = "transparent", text = "text_on(accent)" }
+
+# ---- what floats: read over anything, so hardly see-through ----
+
+[components.menu]
+radius = "large"
+border = 1
+normal = { fill = "raised@0.97", border = "text@0.14" }
+
+[components.menu_item]
+hover = { fill = "text@0.1", icon = "text" }
+pressed = { fill = "text@0.16" }
+selected = { fill = "text@0.14", icon = "text" }
+
+[components.dialog]
+normal = { fill = "raised@0.98", text = "text", border = "text@0.14" }
+
+[components.toast]
+normal = { fill = "raised@0.97", text = "text" }
+
+# ---- panes of glass ----
+
+[components.card]
+border = 1
+normal = { fill = "surface@0.5", border = "text@0.09" }
+
+[components.store_card]
+border = 1
+normal = { fill = "surface@0.5", border = "text@0.09" }
+hover = { fill = "surface_hover@0.6", border = "text@0.18" }
+
+[components.shelf]
+normal = { fill = "surface@0.3" }
+
+[components.pager]
+normal = { fill = "text@0.2" }
+hover = { fill = "text@0.35" }
+selected = { fill = "text@0.9" }
+
+[components.progress]
+normal = { fill = "text@0.14" }
+
+[components.game_card]
+radius = "large"
+normal = { fill = "surface@0.5" }
+hover = { border = "text@0.5" }
+
+[components.wishlist]
+radius = "full"
+normal = { fill = "text@0.1", text = "text" }
+hover = { fill = "text@0.18" }
+selected = { fill = "text@0.18", text = "text" }
+
+[components.game_row]
+hover = { fill = "text@0.08" }
+selected = { fill = "text@0.16", text = "text" }
+
+[components.library_shelf]
+border = 1
+normal = { fill = "surface@0.4", border = "text@0.08" }
+hover = { fill = "surface_hover@0.5" }
+selected = { fill = "surface_hover@0.65" }
+
+[components.download_row]
+border = 1
+normal = { fill = "surface@0.5", border = "text@0.09" }
+hover = { fill = "surface_hover@0.55" }
+selected = { fill = "accent@0.25" }
+
+[components.post_card]
+border = 1
+normal = { fill = "surface@0.5", text = "text", border = "text@0.09" }
+hover = { fill = "surface_hover@0.55" }
+
+[components.filter_bar]
+border = 1
+normal = { fill = "surface@0.45", border = "text@0.09" }
+
+[components.stat_chip]
+radius = "full"
+normal = { fill = "text@0.08", text = "text", icon = "text_dim" }
+hover = { fill = "text@0.16", icon = "text" }
+
+[components.sidebar]
+normal = { fill = "transparent" }
+
+[components.sidebar_item]
+hover = { fill = "text@0.08", text = "text" }
+selected = { fill = "text@0.16", text = "text" }
+
+[components.profile_panel]
+normal = { fill = "surface@0.35" }
+
+[components.profile_box]
+radius = "large"
+normal = { fill = "surface@0.4", text = "text_dim" }
+
+[components.profile_inset]
+normal = { fill = "surface@0.4" }
+
+[components.profile_row]
+normal = { fill = "text@0.06", text = "text", icon = "text_dim" }
+hover = { fill = "text@0.12" }
+selected = { fill = "text@0.18" }
+
+[components.settings_nav]
+border = 1
+normal = { fill = "surface@0.45", border = "text@0.09" }
+
+[components.settings_nav_item]
+hover = { fill = "text@0.08" }
+selected = { fill = "text@0.16" }
+
+[components.settings_group]
+radius = "large"
+border = 1
+normal = { fill = "surface@0.5", text = "text_dim", border = "text@0.09" }
+hover = { fill = "text@0.05" }
+
+[components.notification]
+normal = { fill = "text@0.06", text = "text", icon = "text_dim" }
+hover = { fill = "text@0.12" }
+
+[components.friends_panel]
+normal = { fill = "bg" }
+
+[components.friends_box]
+radius = "large"
+normal = { fill = "surface@0.45" }
+
+[components.friend_row]
+radius = "small"
+hover = { fill = "text@0.08" }
+selected = { fill = "text@0.16" }
+
+[components.friend_avatar]
+radius = "full"

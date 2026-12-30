@@ -1064,6 +1064,8 @@ fn demo(p: &mut Painter, lang: Lang) -> Result<Model> {
         firefox_failed: false,
         discord: Some(crate::sys::discord::State::Off),
         discord_waits: None,
+        steam: Some(crate::sys::steam::State::Off),
+        steam_waits: None,
         motionless: true,
         dock,
         bar: Bar {

@@ -93,7 +93,8 @@ pub fn present() -> Option<State> {
     app.join("Update.exe").is_file().then(|| home().map(|h| look(&h)))?
 }
 
-fn running() -> bool {
+/// Whether a program with this file name is.
+pub(super) fn running(exe: &str) -> bool {
     unsafe {
         let Ok(all) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return false };
         let mut p = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
@@ -101,7 +102,7 @@ fn running() -> bool {
         let mut found = false;
         while more && !found {
             let end = p.szExeFile.iter().position(|c| *c == 0).unwrap_or(p.szExeFile.len());
-            found = String::from_utf16_lossy(&p.szExeFile[..end]).eq_ignore_ascii_case("Discord.exe");
+            found = String::from_utf16_lossy(&p.szExeFile[..end]).eq_ignore_ascii_case(exe);
             more = Process32NextW(all, &mut p).is_ok();
         }
         let _ = CloseHandle(all);
@@ -115,7 +116,7 @@ pub fn dress(on: bool) -> Option<Wait> {
     if !home.is_dir() {
         return Some(Wait::Vencord);
     }
-    if running() {
+    if running("Discord.exe") {
         return Some(Wait::Running);
     }
     let e = set(&home, on).err()?;

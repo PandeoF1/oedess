@@ -1,0 +1,28 @@
+[tokens]
+dark = false
+bg = "#EEF1F5B8"
+chrome = "#F6F8FA"
+surface = "#FFFFFF"
+surface_hover = "#FFFFFF"
+raised = "#F7F9FB"
+tertiary = "#E9EDF2"
+border = "#C6CBD6"
+text = "#101216"
+text_dim = "#474E5A"
+text_faint = "#69717E"
+accent = "#3D8BFF"
+accent_2 = "#3D8BFF"
+on_accent = "#FFFFFF"
+play = "#1F9D45"
+online = "#3D8BFF"
+in_game = "#1F9D45"
+away = "#B26A00"
+danger = "#D5342A"
+price = "#101216"
+price_new = "#1A7F38"
+price_old = "#69717E"
+discount = "#1F9D45"
+discount_text = "#FFFFFF"
+radius = 16
+radius_small = 10
+

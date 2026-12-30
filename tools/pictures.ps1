@@ -19,6 +19,7 @@ foreach ($s in 'launcher', 'terminal', 'files', 'music', 'control', 'calendar', 
 foreach ($s in 'songs', 'songs-look', 'songs-stage') { $pictures[$s] = '--size', '1280x860', '--scale', '1.25', '--scene', $s }
 # The same window in some of its styles, for the site.
 foreach ($s in 'glacier', 'lagoon', 'neon', 'midnight') { $pictures["songs-$s"] = '--size', '1280x860', '--scale', '1.25', '--scene', 'songs', '--look', $s }
+$pictures['servers'] = '--size', '1280x860', '--scale', '1.25', '--scene', 'servers'
 $pictures['snow'] = '--size', '1600x900', '--style', 'cristal', '--scene', 'snow'
 $pictures['leaving'] = '--size', '1600x900', '--style', 'cristal', '--scene', 'power'
 $pictures['settings'] = '--size', '1600x900', '--style', 'cristal', '--scene', 'settings', '--tab', 'glass'
