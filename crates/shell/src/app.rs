@@ -69,7 +69,7 @@ use crate::sys::weather::{self, Forecast};
 use crate::sys::winkey::{self, PHANTOM, WinKey};
 use crate::sys::{
     about, agenda, caption, clipboard, commands, config_dir, discord, firefox, heat, helper, look, menus, net, outlook, pads, phone,
-    pictures, prism, stats, suite, taskbar, thermometer, wallpaper,
+    pictures, prism, stats, steam, suite, taskbar, thermometer, wallpaper,
 };
 use crate::trace;
 use crate::ui::{Id, Input, Node, Role, Ui};
@@ -660,6 +660,7 @@ impl App {
         me.model.prism = prism::present();
         me.model.firefox = firefox::present();
         me.model.discord = discord::present();
+        me.model.steam = steam::present();
         me.load_pins();
         me.refresh();
         me.configure(true)?;
@@ -1398,6 +1399,11 @@ impl App {
         self.night = Theme::resolve(&Config { appearance: Appearance::Dark, ..self.cfg.clone() }, &self.sys);
     }
 
+    /// What our theme for Steam takes from ours.
+    fn shade(&self) -> steam::Shade {
+        steam::Shade { dark: self.theme.dark, accent: self.theme.accent }
+    }
+
     fn configure(&mut self, wallpaper: bool) -> Result<()> {
         self.resolve_theme();
         self.model.bar.island = self.cfg.bar.center.contains(&Module::Media).then(|| Isle::of(&self.cfg.bar));
@@ -1410,6 +1416,9 @@ impl App {
         suite::reload();
         self.refresh_at = Some(Instant::now());
         self.model.dark = self.theme.dark;
+        if self.model.steam == Some(steam::State::On) {
+            steam::follow(self.shade());
+        }
         self.watch_updates();
         self.model.looks.clone_from(&self.cfg.widgets.looks);
         (self.model.launcher.buttons, self.model.launcher.commands) = (self.cfg.launcher.buttons, self.cfg.launcher.commands);

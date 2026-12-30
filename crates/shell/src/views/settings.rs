@@ -2,6 +2,7 @@ use std::collections::HashMap;
 
 use crate::model::Dress;
 use crate::sys::discord::{self, Wait};
+use crate::sys::steam;
 use oedess_core::color::Color;
 use oedess_core::config::{
     Appearance, City, Config, Confirm, DeskIcons, Edge, GlassMode, Ground, IconLook, Island, Knob, Mirror, Module, Motion, Place, Screens,
@@ -130,6 +131,8 @@ pub fn words(t: Tab) -> &'static [&'static str] {
             "serveurs",
             "firefox",
             "discord",
+            "steam",
+            "steaminrust",
             "outlook",
             "teams",
             "google calendar",
@@ -1015,6 +1018,30 @@ fn plugins(ui: &mut Ui, p: &mut Page, c: &Config, m: &Model, edit: Option<&(Writ
                 Some(Wait::Failed) => S::DiscordFailed,
                 None if on => S::DiscordOn,
                 None => S::DiscordHint,
+            },
+        );
+    }
+    if let Some(state) = m.steam {
+        let on = state == steam::State::On;
+        let (does, what) = match (on, m.steam_waits) {
+            (true, _) => (S::TakeOff, Dress::Off),
+            (_, None) => (S::Apply, Dress::Warn),
+            (_, Some(steam::Wait::Warned)) => (S::ApplyAnyway, Dress::On),
+            // Already warned.
+            _ => (S::Apply, Dress::On),
+        };
+        let g = p.group(ui, 1);
+        p.button(ui, (g, 0), S::Steam, does, Action::Steam(what));
+        p.hint(
+            ui,
+            match m.steam_waits {
+                Some(steam::Wait::Warned) => S::SteamWarning,
+                Some(steam::Wait::Missing) => S::SteamMissing,
+                Some(steam::Wait::Choose) => S::SteamChoose,
+                Some(steam::Wait::Running) => S::SteamRunning,
+                Some(steam::Wait::Failed) => S::SteamFailed,
+                None if on => S::SteamOn,
+                None => S::SteamHint,
             },
         );
     }

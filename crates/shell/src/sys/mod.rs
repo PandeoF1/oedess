@@ -33,6 +33,7 @@ pub mod pterodactyl;
 pub mod pty;
 pub mod spotify;
 pub mod stats;
+pub mod steam;
 pub mod suite;
 pub mod taskbar;
 pub mod thermometer;

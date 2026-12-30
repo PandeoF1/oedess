@@ -13,6 +13,7 @@ The dates are those of the work. What can be downloaded is on the [releases page
 - The launcher finds the pages of the settings and our own windows by other names too, in English and in French ("parametres", "settings", "reglages dock", "serveurs"), and forgives a slip of the finger.
 - The pages of the settings scroll when they are longer than the window.
 - **Glass for Discord**, in Settings, Extensions. It needs Vencord, a separate project. Discord forbids modified apps: oedess says so before anything changes.
+- **Glass for Steam**, in Settings, Extensions: panes of glass over your blurred wallpaper, in your colors. It needs SteamInRust, a separate Steam client that is not made by Valve: oedess says so before anything changes.
 - Music: the edge of the library can be dragged, down to its covers or to nothing. A button and Ctrl+B hide it.
 
 ### Changed

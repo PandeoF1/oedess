@@ -1,6 +1,6 @@
 //! What the views show. Filled by `sys` on a real desktop and by `preview` when rendering pictures.
 
-use crate::sys::discord;
+use crate::sys::{discord, steam};
 use oedess_core::calendar::Date;
 use oedess_core::config::{City, Island, Knob, Module, Spot, Widget, WidgetLook};
 use oedess_core::field::Field;
@@ -90,6 +90,8 @@ pub enum Action {
     Firefox(bool),
     /// The same in Discord, that forbids it.
     Discord(Dress),
+    /// The same in SteamInRust, a client of Steam that is not from Valve.
+    Steam(Dress),
     /// A day of the calendar.
     Day(Date),
     /// Of the program that plays, 0..=1.
@@ -959,15 +961,18 @@ pub struct Model {
     /// The same in Discord, and what stands in the way.
     pub discord: Option<discord::State>,
     pub discord_waits: Option<discord::Wait>,
+    /// The same in SteamInRust.
+    pub steam: Option<steam::State>,
+    pub steam_waits: Option<steam::Wait>,
     /// Windows is set to show no animations.
     pub motionless: bool,
     pub config_error: Option<String>,
 }
 
-/// What is asked about our theme for Discord.
+/// What is asked about our theme for Discord, or for Steam.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Dress {
-    /// Says first what Discord thinks of it. Looking at another page is a no.
+    /// Says first what there is to know. Looking at another page is a no.
     Warn,
     On,
     Off,

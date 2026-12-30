@@ -404,10 +404,24 @@ impl App {
                 }
                 return Ok(());
             }
+            Action::Steam(what) => {
+                self.model.steam_waits = match what {
+                    Dress::Warn => Some(steam::Wait::Warned),
+                    Dress::On => steam::dress(self.shade()),
+                    Dress::Off => steam::undress(),
+                };
+                self.model.steam = steam::present();
+                self.redraw_settings();
+                if self.model.steam_waits == Some(steam::Wait::Missing) {
+                    return self.act(Action::Open(steam::PAGE.into()));
+                }
+                return Ok(());
+            }
             Action::Tab(t) => {
                 if t == Tab::Plugins {
                     (self.model.firefox, self.model.firefox_failed) = (firefox::present(), false);
                     (self.model.discord, self.model.discord_waits) = (discord::present(), None);
+                    (self.model.steam, self.model.steam_waits) = (steam::present(), None);
                 }
                 if let Some((s, v)) = &mut self.settings {
                     v.tab = t;
