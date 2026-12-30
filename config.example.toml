@@ -149,6 +149,7 @@ ambience = "cover"          # cover | accent | none: the light that lies on the 
 strength = 0.5              # 0..1: how strong it is
 accent = "cover"            # colour of the controls: cover | auto (the one of oedess) | "#rrggbb"
 side = "wide"               # wide | slim (covers only) | off
+side_width = 244.0          # 200..420: how wide the first one is
 player = "bottom"           # bottom | top
 covers = 150.0              # 110..230: how wide they are
 compact = false             # true: more songs in sight

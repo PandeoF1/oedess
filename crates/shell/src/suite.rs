@@ -811,9 +811,16 @@ impl Suite {
         let w = &mut self.wins[i];
         w.front = on;
         w.touch();
-        if !on {
+        if on {
+            // What hid it is behind it by now: that is to be seen at once, not when `paint` would have looked again. And whatever had
+            // the screen for itself no longer has.
+            (w.not_before, w.look_at) = (None, Some(Instant::now()));
+        } else {
             (w.pop, w.down) = (None, None);
             (w.s.input.pressed, w.s.input.keyboard) = (None, false);
+        }
+        if on && std::mem::take(&mut self.game) {
+            (0..self.wins.len()).for_each(|i| self.glaze(i));
         }
         self.glaze(i);
         self.focus_told(i, on);
@@ -1006,6 +1013,8 @@ impl Suite {
             w.over = over;
             w.touch();
         }
+        // Until it is let go, wherever the hand is.
+        sideways(w.s.input.pressed.or(over) == Some(crate::views::music::side_edge()));
         if w.pop.is_none() && w.doubt.is_none() {
             match w.tabs {
                 Tabs::Terminal(_) => self.terminal_moved(i, at),
@@ -1271,6 +1280,10 @@ impl Suite {
             self.heard(id, false);
         }
         let (moved, stacked) = (behind::moved(), STACK.take());
+        if stacked {
+            // Maybe the one that covered ours.
+            self.wins.iter_mut().filter(|w| !w.front).for_each(|w| w.not_before = None);
+        }
         for w in self.wins.iter_mut().filter(|w| w.behind.is_some() && (moved || stacked)) {
             // Several windows may come or go at once.
             let soon = now + if moved { Duration::ZERO } else { Duration::from_millis(60) };

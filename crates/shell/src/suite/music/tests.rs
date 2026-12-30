@@ -573,6 +573,44 @@ fn one_can_listen_to_music() {
     hand.click("Strength");
     assert!(std::fs::read_to_string(&file).unwrap().contains("strength = 0.5"));
 
+    // The library is as wide as one likes, down to its covers, and goes away.
+    let side = |hand: &Hand| {
+        let (w, c) = (&hand.s.wins[0], &hand.s.cfg.music);
+        crate::views::music::layout(w.s.size(), c, true).side.map(|r| r.w)
+    };
+    let carry = |hand: &mut Hand, to: f32| {
+        let from = hand.spot("Width of the library");
+        hand.put(from);
+        hand.beat();
+        hand.s.event(Event::Down(h, false));
+        for k in 1..=5 {
+            hand.put((from.0 + (to - from.0) * k as f32 / 5.0, from.1));
+            hand.beat();
+        }
+        hand.s.event(Event::Up(h, false));
+        hand.rest();
+        side(hand)
+    };
+    assert_eq!(side(&hand), Some(244.0));
+    let wider = carry(&mut hand, 340.0).unwrap();
+    assert!((wider - 328.0).abs() <= 3.0, "{wider}");
+    hand.keep("library-wider");
+    let file_says = |what: &str| std::fs::read_to_string(&file).unwrap().contains(what);
+    assert!(file_says(&format!("side_width = {wider:?}")));
+    hand.click("Show or hide the library");
+    assert!(side(&hand).is_none() && file_says("side = \"off\""));
+    hand.keep("library-away");
+    hand.click("Show or hide the library");
+    assert_eq!(side(&hand), Some(wider));
+    assert_eq!(carry(&mut hand, 90.0), Some(72.0));
+    assert_eq!(carry(&mut hand, 260.0).map(|w| w > 200.0), Some(true));
+    // Put away by hand, it comes back as wide as it was, not as narrow as it became on the way.
+    let before = carry(&mut hand, 256.0);
+    assert!(before.is_some_and(|w| w > 240.0));
+    assert_eq!(carry(&mut hand, 5.0), None);
+    hand.click("Show or hide the library");
+    assert_eq!(side(&hand), before);
+
     hand.every_look();
 
     // The full view, then closed: the music goes on, and gives back what it no longer needs.
@@ -600,6 +638,12 @@ fn one_can_listen_to_music() {
     println!("{drawn} frames in two seconds");
     assert!(drawn <= 8, "{drawn} frames in two seconds");
     hand.s.still = true;
+    // Another window had the whole screen, and ours was not to be drawn for a while. It comes to the front: that is over.
+    (hand.s.wins[0].not_before, hand.s.game) = (Some(Instant::now() + Duration::from_millis(700)), true);
+    hand.s.wins[0].s.dirty = true;
+    hand.s.event(Event::Focus(h));
+    hand.beat();
+    assert!(!hand.s.wins[0].s.dirty && !hand.s.game);
     // In the list of Alt+Tab, its glass shows the wallpaper: here a black one, and something green between the two.
     let plain = |hand: &Hand, px: [u8; 4]| {
         let image = crate::gfx::image::Image { w: 64, h: 64, px: px.repeat(64 * 64) };

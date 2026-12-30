@@ -533,6 +533,8 @@ strings! {
     MusicWide: "Wide", "Large";
     MusicSlim: "Slim", "Fine";
     MusicNone: "None", "Aucune";
+    MusicFold: "Show or hide the library", "Afficher ou masquer la bibliothèque";
+    MusicEdge: "Width of the library", "Largeur de la bibliothèque";
     MusicDeck: "Player", "Lecteur";
     MusicAbove: "Top", "En haut";
     MusicCovers: "Size of the covers", "Taille des pochettes";

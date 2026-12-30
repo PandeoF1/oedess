@@ -624,6 +624,8 @@ pub struct Music {
     /// Colour of the controls: `cover`, `auto` for the one of oedess, or `#rrggbb`.
     pub accent: String,
     pub side: Side,
+    /// How wide it is when it shows names, 200..=420.
+    pub side_width: f32,
     pub player: Deck,
     /// How wide the covers are.
     pub covers: f32,
@@ -645,6 +647,7 @@ impl Default for Music {
             strength: 0.5,
             accent: "cover".into(),
             side: Side::Wide,
+            side_width: 244.0,
             player: Deck::Bottom,
             covers: 150.0,
             compact: false,
@@ -911,6 +914,7 @@ impl Config {
         c.terminal.scrollback = c.terminal.scrollback.min(100_000);
         let m = &mut c.music;
         (m.strength, m.covers) = (within(m.strength, 0.0, 1.0, 0.5), within(m.covers, 110.0, 230.0, 150.0));
+        m.side_width = within(m.side_width, 200.0, 420.0, 244.0);
         m.glass.tidy();
         c.power.countdown = c.power.countdown.min(120);
         let s = &mut c.snow;

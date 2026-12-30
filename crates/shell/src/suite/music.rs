@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use oedess_core::color::Color;
-use oedess_core::config::{self, Ambience, Knob, LOOKS, Row, Set, Sound};
+use oedess_core::config::{self, Ambience, Knob, LOOKS, Row, Set, Side, Sound};
 use oedess_core::json::Json;
 use oedess_core::outlook::Trouble;
 use oedess_core::spotify::{self as says, Again, Card, Cover, Position, Said, Song, Status};
@@ -25,7 +25,7 @@ use crate::sys::spotify::{self, Ask, Order, Own, SignIn, Tell, Told, Web};
 use crate::sys::transport::{Button, Transport};
 use crate::sys::{apps, local_dir, places};
 use crate::ui::{Node, OnSlide, Range};
-use crate::views::music::{Account, Carry, From, Keep, Music, Place, Put, Tune, Writing, accent_of, layout};
+use crate::views::music::{Account, Carry, From, Keep, Music, Place, Put, Tune, Writing, accent_of, layout, side_at, side_edge};
 
 /// A bar of a few hundred pixels does not go further than one of them in less.
 const TICK: Duration = Duration::from_millis(500);
@@ -160,6 +160,10 @@ pub(super) struct Player {
     told: Receiver<Told>,
     window: HWND,
     hold: Option<Hold>,
+    /// What the library was before it was put away.
+    folded: Option<Side>,
+    /// How wide it was when its edge was caught.
+    caught: Option<f32>,
     /// The player was too old, and has been replaced once already.
     renewed: bool,
     /// The volume of another device has changed, and it does not know yet.
@@ -202,6 +206,8 @@ impl Player {
             told,
             window,
             hold: None,
+            folded: None,
+            caught: None,
             louder: false,
             renewed: false,
             unsaved: vec![],
@@ -1072,7 +1078,11 @@ impl Suite {
         }
         if let Some(Node { id, rect, range: Some((range, on)), .. }) = node {
             self.wins[i].s.input.pressed = Some(id);
+            let width = self.cfg.music.side_width;
             if let Some(p) = self.player(i) {
+                p.caught = Some(width).filter(|_| id == side_edge());
+                // The edge of the library follows the hand over the whole window, from where it was caught.
+                let rect = if id == side_edge() { Rect::new(at.0 - range.value, 0.0, range.max, 1.0) } else { rect };
                 p.hold = Some(Hold(rect, range, on));
             }
             return self.music_moved(i, at);
@@ -1209,6 +1219,7 @@ impl Suite {
             VK_RIGHT if m.ctrl => Some(Tune::Next),
             VK_UP if m.ctrl => Some(Tune::Volume((p.m.now.volume + 5) as f32)),
             VK_DOWN if m.ctrl => Some(Tune::Volume(p.m.now.volume.saturating_sub(5) as f32)),
+            VK_B if m.ctrl => Some(Tune::Fold),
             VK_F | VK_L | VK_K if m.ctrl => Some(Tune::Write(Writing::Search)),
             VK_LEFT | VK_RIGHT => {
                 let by = if vk == VK_LEFT { -0.05 } else { 0.05 };
@@ -1357,6 +1368,7 @@ impl Suite {
     pub(super) fn music_act(&mut self, i: usize, t: Tune) {
         let (h, at, lang, size) = (self.wins[i].s.hwnd, self.wins[i].pointer(), self.lang, self.wins[i].s.size());
         let put = |k: &str, v: Value| vec![(k.to_owned(), Some(v))];
+        let side = self.cfg.music.side;
         let Some(p) = self.player(i) else { return };
         let before = p.m.open();
         match t {
@@ -1595,6 +1607,20 @@ impl Suite {
                     Put::Flag(v) => v.into(),
                 };
                 self.music_put(put(key, v), !held);
+            }
+            Tune::Side(x) => {
+                let held = p.hold.is_some();
+                let (side, width) = side_at(x);
+                // Narrower on the way to nothing, it comes back as it was.
+                let width = width.or(p.caught);
+                let mut sets = put("side", side.key().into());
+                sets.extend(width.into_iter().flat_map(|w| put("side_width", f64::from(w).into())));
+                self.music_put(sets, !held);
+            }
+            Tune::Fold => {
+                let to = if side == Side::Off { p.folded.unwrap_or_default() } else { Side::Off };
+                p.folded = Some(side).filter(|s| *s != Side::Off);
+                self.music_put(put("side", to.key().into()), true);
             }
             Tune::Theme(n) => {
                 let sets = LOOKS[n].sets.iter().map(|(key, v)| {

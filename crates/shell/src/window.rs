@@ -294,6 +294,15 @@ unsafe fn border(h: HWND) -> i32 {
     }
 }
 
+thread_local!(static SIDEWAYS: Cell<bool> = const { Cell::new(false) });
+
+/// The pointer is on something that goes left and right.
+pub fn sideways(on: bool) {
+    if SIDEWAYS.replace(on) != on {
+        unsafe { SetCursor(LoadCursorW(None, if on { IDC_SIZEWE } else { IDC_ARROW }).ok()) };
+    }
+}
+
 /// An ordinary window: the system moves, resizes, snaps and shades it, and we draw all of it, its title bar included.
 unsafe extern "system" fn app_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     let id = h.0 as isize;
@@ -339,6 +348,10 @@ unsafe extern "system" fn app_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                 let k = GetDpiForWindow(h).max(96) as i32;
                 (*(lp.0 as *mut MINMAXINFO)).ptMinTrackSize = POINT { x: 520 * k / 96, y: 340 * k / 96 };
                 LRESULT(0)
+            }
+            WM_SETCURSOR if SIDEWAYS.get() && lp.0 as u32 & 0xffff == HTCLIENT => {
+                SetCursor(LoadCursorW(None, IDC_SIZEWE).ok());
+                LRESULT(1)
             }
             WM_ENTERSIZEMOVE => {
                 MODAL.set(true);
