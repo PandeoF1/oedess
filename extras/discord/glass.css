@@ -47,7 +47,20 @@ body { background: var(--glass-tint) !important; }
 nav[class*="guilds_"] ~ [class*="base_"], [class*="sidebar_"] > nav, [class*="chat_"] > [class*="content_"] > main {
   border-radius: 14px;
 }
-[class*="panels_"] { border-radius: 14px !important; box-shadow: var(--glass-rim); }
+[class*="panels_"] { border-radius: 14px !important; }
+
+/* Discord counts on these to hide what scrolls under them. */
+[class*="panels_"], [class*="hoverButtonGroup_"], [class*="sectionContainer_"] {
+  background: var(--glass-float) !important;
+  box-shadow: var(--glass-rim);
+  backdrop-filter: blur(24px) saturate(1.4);
+}
+[class*="channelTextArea_"] { backdrop-filter: blur(24px); }
+[class*="formWithLoadedChatInput_"]::before { content: none !important; }
+/* The list ends where the panel starts, instead of going on under it. Without that height, this does nothing. */
+[class*="sidebarList_"] {
+  mask: linear-gradient(#000 calc(100% - var(--custom-app-panels-height) - 24px), transparent calc(100% - var(--custom-app-panels-height) - 8px));
+}
 
 /* What floats: glass over the rest of Discord. */
 [role="menu"], [role="dialog"] [class*="root_"], [class*="autocomplete_"], [class*="tooltip_"] {
