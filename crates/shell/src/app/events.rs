@@ -73,6 +73,11 @@ impl App {
                     self.act(if self.panel() == Some(PanelKind::Launcher) { Action::Page(by) } else { Action::Month(by) })?;
                 }
             }
+            Event::Wheel(h, d) if self.settings.as_ref().is_some_and(|(s, _)| s.hwnd.0 as isize == h) => {
+                if let Some((s, v)) = &mut self.settings {
+                    s.dirty |= v.wheel(d);
+                }
+            }
             Event::Wheel(h, d) if self.tasks.as_ref().is_some_and(|(s, _)| s.hwnd.0 as isize == h) => {
                 self.wheel += d * 3.0;
                 let by = self.wheel.trunc();
@@ -875,7 +880,9 @@ impl App {
                             self.panes_again();
                             self.surfaces().for_each(|s| s.dirty = true);
                         }
-                        Done::Programs(list) => {
+                        Done::Programs(mut list) => {
+                            // Ours are added here: whoever made the list knows neither the language nor what is switched on.
+                            list.extend(suite::programs(self.lang, self.cfg.plugins.pterodactyl));
                             let l = &mut self.model.launcher;
                             l.loaded = true;
                             let same = l.programs.len() == list.len() && l.programs.iter().zip(&list).all(|(a, b)| a.target == b.target);

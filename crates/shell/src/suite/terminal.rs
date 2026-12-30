@@ -116,7 +116,7 @@ impl Suite {
         let w = &mut self.wins[i];
         match &mut w.tabs {
             Tabs::Terminal(v) => v.get_mut(w.at),
-            Tabs::Files(_) | Tabs::Music(_) => None,
+            Tabs::Files(_) | Tabs::Music(_) | Tabs::Servers(_) => None,
         }
     }
 
@@ -141,7 +141,7 @@ impl Suite {
         let now = Instant::now();
         let found = self.wins.iter_mut().find_map(|w| match &mut w.tabs {
             Tabs::Terminal(v) => v.iter_mut().find(|s| s.id == id).map(|s| (s, w.hidden)),
-            Tabs::Files(_) | Tabs::Music(_) => None,
+            Tabs::Files(_) | Tabs::Music(_) | Tabs::Servers(_) => None,
         });
         let Some((s, hidden)) = found else { return false };
         let on = now - s.wrote.0 < Duration::from_millis(if hidden { 60 } else { 20 });

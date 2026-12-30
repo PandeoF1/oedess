@@ -64,17 +64,19 @@ pub fn natural(a: &str, b: &str) -> Ordering {
 }
 
 /// Folders first, whatever the order.
+pub fn order(a: &Item, b: &Item, by: Sort, down: bool) -> Ordering {
+    let o = match by {
+        Sort::Name => Ordering::Equal,
+        Sort::Modified => a.modified.cmp(&b.modified),
+        Sort::Kind => a.kind().cmp(&b.kind()),
+        Sort::Size => a.size.cmp(&b.size),
+    };
+    let o = o.then_with(|| natural(&a.name, &b.name));
+    b.folder.cmp(&a.folder).then(if down { o.reverse() } else { o })
+}
+
 pub fn sort(all: &mut [Item], by: Sort, down: bool) {
-    all.sort_by(|a, b| {
-        let o = match by {
-            Sort::Name => Ordering::Equal,
-            Sort::Modified => a.modified.cmp(&b.modified),
-            Sort::Kind => a.kind().cmp(&b.kind()),
-            Sort::Size => a.size.cmp(&b.size),
-        };
-        let o = o.then_with(|| natural(&a.name, &b.name));
-        b.folder.cmp(&a.folder).then(if down { o.reverse() } else { o })
-    });
+    all.sort_by(|a, b| order(a, b, by, down));
 }
 
 /// `today at 14:05`, `yesterday`, then the date.

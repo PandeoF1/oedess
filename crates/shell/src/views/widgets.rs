@@ -410,7 +410,7 @@ fn disks(ui: &mut Ui, a: Rect, m: &Model, mark: Option<Color>) {
 }
 
 /// A curve through these heights, 0..=1, and the light that falls from it. As wide as the card: the past fades out on the left.
-fn curve(ui: &mut Ui, g: Rect, heights: &[f32], c: Color) {
+pub(super) fn curve(ui: &mut Ui, g: Rect, heights: &[f32], c: Color) {
     const LINE: f32 = 1.8;
     let last = heights.len().saturating_sub(1).max(1) as isize;
     let at = |i: isize| g.h - LINE * 0.5 - (g.h - LINE) * heights.get(i.clamp(0, last) as usize).copied().unwrap_or(0.0);

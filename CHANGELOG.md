@@ -9,6 +9,9 @@ The dates are those of the work. What can be downloaded is on the [releases page
 ### Added
 
 - A page for the widgets in the settings: each one is previewed there, and has its own background (glass, color or none), color and accent. A right click on a widget leads to it.
+- **Pterodactyl**, in Settings, Extensions: your servers in a window of glass, found in the launcher and pinned to the dock like any program. Live console, start, restart, stop and kill, processor, memory, network and disk, and the files, with an editor. The list is put in order by hand, and in groups that fold. It takes the address of the panel and a client key, which Windows encrypts on the PC.
+- The launcher finds the pages of the settings and our own windows by other names too, in English and in French ("parametres", "settings", "reglages dock", "serveurs"), and forgives a slip of the finger.
+- The pages of the settings scroll when they are longer than the window.
 - **Glass for Discord**, in Settings, Extensions. It needs Vencord, a separate project. Discord forbids modified apps: oedess says so before anything changes.
 - Music: the edge of the library can be dragged, down to its covers or to nothing. A button and Ctrl+B hide it.
 
@@ -19,6 +22,7 @@ The dates are those of the work. What can be downloaded is on the [releases page
 ### Fixed
 
 - A window of ours that came to the front showed what had been behind it for a moment, up to a second. It is now drawn before it goes there.
+- In French, the launcher showed the names of our own windows in English.
 - An application carried past the separator of the dock leaves it when it is not open, instead of coming back.
 
 ## 0.6.1 - 2026-12-30

@@ -231,7 +231,6 @@ fn perform(j: Job) -> Option<Done> {
             let mut all = apps::installed();
             // After the others: they are looked for by name, not leafed through.
             all.extend(if games { prism::programs() } else { vec![] });
-            all.extend(suite::programs(suite::language()));
             Some(Done::Programs(all))
         }
         Job::ProgramIcon(target) => Some(found(icon(&target), target, |target, px| Done::ProgramIcon { target, px })),

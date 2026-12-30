@@ -39,6 +39,18 @@ pub struct SettingsView {
     pub thumbs: HashMap<&'static str, Spring>,
     /// What is being written, and where.
     pub edit: Option<(Written, Field)>,
+    /// How far down the page one is, how far one can go, and which page that is about.
+    pub scroll: f32,
+    pub depth: f32,
+    pub seen: Option<Tab>,
+}
+
+impl SettingsView {
+    /// Returns whether the page moves.
+    pub fn wheel(&mut self, d: f32) -> bool {
+        let to = (self.scroll - d * 60.0).clamp(0.0, self.depth);
+        std::mem::replace(&mut self.scroll, to) != to
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -52,7 +64,7 @@ pub fn size() -> (f32, f32) {
     (WIDTH + 2.0 * MARGIN, HEIGHT + 2.0 * MARGIN)
 }
 
-const TABS: [(Tab, Glyph, S); 13] = [
+pub const TABS: [(Tab, Glyph, S); 13] = [
     (Tab::Appearance, Glyph::Palette, S::Appearance),
     (Tab::Glass, Glyph::Drop, S::Glass),
     (Tab::Dock, Glyph::DockShape, S::Dock),
@@ -78,6 +90,57 @@ pub(crate) const ACCENTS: [(&str, u32); 8] = [
     ("#34b56a", 0x34b56a),
     ("#8a93a3", 0x8a93a3),
 ];
+
+/// What else people call a page or what is on it, in both languages, ready to be searched.
+pub fn words(t: Tab) -> &'static [&'static str] {
+    match t {
+        Tab::Appearance => &[
+            "appearance",
+            "theme",
+            "colors",
+            "accent",
+            "dark",
+            "light",
+            "animations",
+            "round corners",
+            "lock screen",
+            "apparence",
+            "couleurs",
+            "sombre",
+            "clair",
+            "coins arrondis",
+            "ecran de verrouillage",
+        ],
+        Tab::Glass => &["liquid glass", "transparency", "blur", "refraction", "tint", "verre", "transparence", "flou", "teinte"],
+        Tab::Dock => &["dock", "icon size", "magnification", "auto hide", "taille des icones", "grossissement", "masquer le dock"],
+        Tab::Bar => &["menu bar", "taskbar", "top bar", "islands", "barre des menus", "barre des taches", "ilots"],
+        Tab::Music => &["music", "spotify", "musique"],
+        Tab::Notices => &["notifications", "bubbles", "alerts", "bulles", "alertes"],
+        Tab::Launcher => &["launcher", "start menu", "windows key", "search", "lanceur", "menu demarrer", "touche windows", "recherche"],
+        Tab::Desktop => &["desktop icons", "bureau", "icones du bureau"],
+        Tab::Widgets => &["widgets", "weather", "clock", "meteo", "horloge"],
+        Tab::Plugins => &[
+            "extensions",
+            "plugins",
+            "integrations",
+            "prism",
+            "minecraft",
+            "pterodactyl",
+            "servers",
+            "serveurs",
+            "firefox",
+            "discord",
+            "outlook",
+            "teams",
+            "google calendar",
+            "agenda",
+            "temperature",
+        ],
+        Tab::Snow => &["snow", "neige"],
+        Tab::Updates => &["updates", "version", "mises a jour"],
+        Tab::General => &["general", "language", "english", "startup", "alt tab", "langue", "francais", "demarrage", "ouvrir au demarrage"],
+    }
+}
 
 fn text(path: &'static str, v: &str) -> Action {
     Action::Set(path, Setting::Text(v.into()))
@@ -131,7 +194,16 @@ impl SettingsView {
             close,
             Action::CloseSettings,
         );
-        let mut p = Page { a: area, y: area.y + GRIP + 10.0, thumbs: &mut self.thumbs };
+        if self.seen.replace(self.tab) != Some(self.tab) {
+            (self.scroll, self.depth) = (0.0, 0.0);
+        }
+        // Only a page that is longer than the window is cut.
+        let body = Rect::new(area.x - 8.0, area.y + GRIP, area.w + 18.0, HEIGHT - GRIP - 2.0);
+        let clip = ui.d.clip;
+        if self.depth > 0.0 {
+            ui.d.clip = Some(body);
+        }
+        let mut p = Page { a: area, y: area.y + GRIP + 10.0 - self.scroll, thumbs: &mut self.thumbs };
         match self.tab {
             Tab::Appearance => appearance(ui, &mut p, c, m),
             Tab::Glass => glass(ui, &mut p, c, self.spot),
@@ -146,6 +218,17 @@ impl SettingsView {
             Tab::Snow => snow(ui, &mut p, c),
             Tab::Updates => updates(ui, &mut p, c, m),
             Tab::General => general(ui, &mut p, c, m),
+        }
+        ui.d.clip = clip;
+        let depth = (p.y + self.scroll - body.bottom()).max(0.0).ceil();
+        if depth != self.depth {
+            // Cut from the next frame on.
+            (self.depth, self.scroll, ui.moving) = (depth, self.scroll.min(depth), true);
+        }
+        if depth > 0.0 {
+            let high = body.h * body.h / (body.h + depth);
+            let y = body.y + (body.h - high) * (self.scroll / depth);
+            ui.d.fill(Rect::new(area.right() + 6.0, y + 4.0, 4.0, high - 8.0), 2.0, t.text.alpha(0.25));
         }
     }
 }
@@ -894,6 +977,10 @@ fn plugins(ui: &mut Ui, p: &mut Page, c: &Config, m: &Model, edit: Option<&(Writ
     let g = p.group(ui, 1);
     p.switch(ui, g, 0, S::Prism, on, Action::Set("plugins.prism", Setting::Flag(!on)));
     p.hint(ui, if m.prism { S::PrismHint } else { S::PrismMissing });
+    let on = c.plugins.pterodactyl;
+    let g = p.group(ui, 1);
+    p.switch(ui, g, 0, S::Pterodactyl, on, Action::Set("plugins.pterodactyl", Setting::Flag(!on)));
+    p.hint(ui, S::PteroHint);
     if let Some(state) = m.firefox {
         let on = state == State::On;
         let g = p.group(ui, 1);

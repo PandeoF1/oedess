@@ -22,16 +22,18 @@ pub enum Kind {
     Terminal,
     Files,
     Music,
+    Servers,
 }
 
 impl Kind {
-    pub const ALL: [Self; 3] = [Self::Terminal, Self::Files, Self::Music];
+    pub const ALL: [Self; 4] = [Self::Terminal, Self::Files, Self::Music, Self::Servers];
 
     pub fn key(self) -> &'static str {
         match self {
             Self::Terminal => "terminal",
             Self::Files => "files",
             Self::Music => "music",
+            Self::Servers => "pterodactyl",
         }
     }
 
@@ -49,8 +51,21 @@ impl Kind {
             Self::Terminal => S::OwnTerminal,
             Self::Files => S::OwnFiles,
             Self::Music => S::OwnMusic,
+            Self::Servers => S::Pterodactyl,
         }
         .get(l)
+    }
+
+    /// What else people call it, in both languages, ready to be searched.
+    pub fn words(self) -> &'static [&'static str] {
+        match self {
+            Self::Terminal => {
+                &["terminal", "console", "command prompt", "invite de commandes", "shell", "powershell", "cmd", "bash", "wsl"]
+            }
+            Self::Files => &["files", "folders", "explorer", "fichiers", "dossiers", "explorateur"],
+            Self::Music => &["music", "songs", "playlists", "spotify", "musique", "chansons"],
+            Self::Servers => &["pterodactyl", "game servers", "panel", "hosting", "serveurs", "hebergement"],
+        }
     }
 
     /// Number of its picture in the executable. The first is the one of oedess itself.
@@ -63,14 +78,10 @@ pub fn of(target: &str) -> Option<Kind> {
     Kind::from(target.strip_prefix(SCHEME)?)
 }
 
-/// For the search.
-pub fn programs(l: Lang) -> impl Iterator<Item = Program> {
-    Kind::ALL.into_iter().map(move |k| Program {
-        name: k.name(l).into(),
-        target: k.target(),
-        key: k.target(),
-        folded: search::fold(k.name(l)),
-    })
+/// For the search. Whoever has no server does not look for that window.
+pub fn programs(l: Lang, servers: bool) -> impl Iterator<Item = Program> {
+    let all = Kind::ALL.into_iter().filter(move |k| *k != Kind::Servers || servers);
+    all.map(move |k| Program { name: k.name(l).into(), target: k.target(), key: k.target(), folded: search::fold(k.name(l)) })
 }
 
 /// Names are asked for deep inside of the list of windows, that knows nothing of languages.

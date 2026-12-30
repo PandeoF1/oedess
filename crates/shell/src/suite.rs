@@ -6,6 +6,7 @@
 
 mod files;
 mod music;
+mod servers;
 mod terminal;
 
 use std::cell::RefCell;
@@ -54,6 +55,8 @@ const WM_PTY: u32 = WM_APP + 30;
 const WM_READ: u32 = WM_APP + 31;
 /// Spotify has said something.
 const WM_MUSIC: u32 = WM_APP + 41;
+/// A panel or a console has.
+const WM_SERVERS: u32 = WM_APP + 43;
 
 /// Between two frames that nobody asked for: text that scrolls by faster than one can read.
 const LAZY: Duration = Duration::from_millis(16);
@@ -75,6 +78,7 @@ enum Tabs {
     Terminal(Vec<Session>),
     Files(Vec<Pane>),
     Music(Box<music::Player>),
+    Servers(Box<servers::Board>),
 }
 
 impl Tabs {
@@ -82,7 +86,7 @@ impl Tabs {
         match self {
             Self::Terminal(v) => v.len(),
             Self::Files(v) => v.len(),
-            Self::Music(_) => 1,
+            Self::Music(_) | Self::Servers(_) => 1,
         }
     }
 
@@ -91,6 +95,7 @@ impl Tabs {
             Self::Terminal(_) => Kind::Terminal,
             Self::Files(_) => Kind::Files,
             Self::Music(_) => Kind::Music,
+            Self::Servers(_) => Kind::Servers,
         }
     }
 }
@@ -102,6 +107,16 @@ enum Doubt {
     CloseWindow,
     /// Several lines at once: a shell runs each of them.
     Paste,
+    /// A server is stopped at once, whatever it was doing.
+    Kill,
+    /// Files of a server go, for good.
+    Delete,
+    /// They take the place of others.
+    Over,
+    /// Changes to a file are given up.
+    Drop,
+    /// The key of the panel is forgotten.
+    Leave,
 }
 
 struct Win {
@@ -444,7 +459,7 @@ impl Suite {
 
     fn open(&mut self, kind: Kind, folder: &str) -> Result<()> {
         // One pair of ears, one window.
-        if kind == Kind::Music && self.music_returns() {
+        if kind == Kind::Music && self.music_returns() || kind == Kind::Servers && self.servers_return() {
             return Ok(());
         }
         let mut p = POINT::default();
@@ -457,7 +472,7 @@ impl Suite {
         let (w, h) = remembered(kind).unwrap_or(match kind {
             Kind::Terminal => (960.0, 600.0),
             Kind::Files => (1040.0, 680.0),
-            Kind::Music => (1180.0, 760.0),
+            Kind::Music | Kind::Servers => (1180.0, 760.0),
         });
         let (room_w, room_h) = (area.right - area.left, area.bottom - area.top);
         let (w, h) = (((w * k) as i32).min(room_w - 40), ((h * k) as i32).min(room_h - 40));
@@ -470,7 +485,7 @@ impl Suite {
         door::mark(s.hwnd, kind);
         dress(s.hwnd, kind);
         s.follow(false)?;
-        if kind == Kind::Files {
+        if matches!(kind, Kind::Files | Kind::Servers) {
             s.accept_files();
         }
         let now = Instant::now();
@@ -478,6 +493,7 @@ impl Suite {
             Kind::Terminal => Tabs::Terminal(vec![]),
             Kind::Files => Tabs::Files(vec![]),
             Kind::Music => Tabs::Music(Box::new(music::Player::new(s.hwnd, self.host))),
+            Kind::Servers => Tabs::Servers(Box::new(servers::Board::new(self.host))),
         };
         self.wins.push(Win {
             s,
@@ -507,6 +523,8 @@ impl Suite {
         let i = self.wins.len() - 1;
         if kind == Kind::Music {
             self.music_begins(i);
+            self.name(i);
+        } else if kind == Kind::Servers {
             self.name(i);
         } else {
             self.new_tab(i, folder, None);
@@ -544,7 +562,7 @@ impl Suite {
                 self.go(i, folder.to_owned(), true);
                 n
             }
-            Tabs::Music(_) => return,
+            Tabs::Music(_) | Tabs::Servers(_) => return,
         };
         self.choose(i, n);
     }
@@ -566,7 +584,7 @@ impl Suite {
         match &mut w.tabs {
             Tabs::Terminal(v) => drop(v.remove(n)),
             Tabs::Files(v) => drop(v.remove(n)),
-            Tabs::Music(_) => w.closing = true,
+            Tabs::Music(_) | Tabs::Servers(_) => w.closing = true,
         }
         if w.closing || w.tabs.len() == 0 {
             w.closing = true;
@@ -581,13 +599,15 @@ impl Suite {
         match &self.wins[i].tabs {
             Tabs::Terminal(v) => v.iter().enumerate().any(|(n, s)| tab.is_none_or(|t| t == n) && s.busy()),
             Tabs::Files(_) | Tabs::Music(_) => false,
+            Tabs::Servers(b) => b.busy(),
         }
     }
 
     fn doubt(&mut self, i: usize, d: Doubt) {
         let tab = if let Doubt::CloseTab(n) = d { Some(n) } else { None };
         // Asked twice from outside, by the dock for one: that is an answer.
-        if (d == Doubt::Paste || self.busy(i, tab)) && self.wins[i].doubt != Some(d) {
+        let always = !matches!(d, Doubt::CloseTab(_) | Doubt::CloseWindow);
+        if (always || self.busy(i, tab)) && self.wins[i].doubt != Some(d) {
             let w = &mut self.wins[i];
             (w.doubt, w.pop) = (Some(d), None);
             w.touch();
@@ -604,6 +624,7 @@ impl Suite {
             Doubt::CloseTab(n) => self.close_tab(i, n),
             Doubt::CloseWindow => self.wins[i].closing = !self.music_hides(i),
             Doubt::Paste => self.paste_for_good(i),
+            d => self.servers_sure(i, d),
         }
     }
 
@@ -615,6 +636,7 @@ impl Suite {
             Tabs::Terminal(v) => v.get(w.at).map(|s| s.title().to_owned()),
             Tabs::Files(v) => v.get(w.at).map(|p| p.folder.title(home)),
             Tabs::Music(p) => Some(p.title(self.lang)),
+            Tabs::Servers(b) => Some(b.title()),
         };
         if let Some(t) = title.filter(|t| *t != w.title && !t.is_empty()) {
             let _ = unsafe { SetWindowTextW(w.s.hwnd, &HSTRING::from(&t)) };
@@ -755,6 +777,7 @@ impl Suite {
             WM_PTY => self.heard(wp, lp != 0),
             WM_READ => self.answers(),
             WM_MUSIC => self.music_told(),
+            WM_SERVERS => self.servers_told(),
             WM_LOADED => self.loaded(),
             WM_SETTINGCHANGE if wp as u32 == SPI_SETDESKWALLPAPER.0 => {
                 self.walls.clear();
@@ -858,6 +881,7 @@ impl Suite {
         } else {
             (w.pop, w.down) = (None, None);
             (w.s.input.pressed, w.s.input.keyboard) = (None, false);
+            self.servers_let_go(i);
         }
         if on && std::mem::take(&mut self.game) {
             (0..self.wins.len()).for_each(|i| self.glaze(i));
@@ -1066,6 +1090,7 @@ impl Suite {
                 Tabs::Terminal(_) => self.terminal_moved(i, at),
                 Tabs::Files(_) => self.files_moved(i, at),
                 Tabs::Music(_) => self.music_moved(i, at),
+                Tabs::Servers(_) => self.servers_moved(i, at),
             }
         }
     }
@@ -1096,6 +1121,7 @@ impl Suite {
             Tabs::Terminal(_) if hit.is_none() => self.terminal_pressed(i, at, right),
             Tabs::Files(_) => self.files_pressed(i, at, right),
             Tabs::Music(_) => self.music_pressed(i, at, right),
+            Tabs::Servers(_) => self.servers_pressed(i, at, right),
             _ => {}
         }
     }
@@ -1110,6 +1136,7 @@ impl Suite {
         let action = hit.and_then(|n| n.action.clone());
         let free = w.pop.is_none() && w.doubt.is_none();
         self.music_released(i);
+        self.servers_released(i);
         match (action, right) {
             // Files answer when the button goes down.
             (Some(Action::Suite(Do::Pick(_))), _) if free => self.files_released(i, at),
@@ -1118,7 +1145,7 @@ impl Suite {
             _ => match self.wins[i].tabs {
                 Tabs::Terminal(_) => self.terminal_released(i, at, right, down),
                 Tabs::Files(_) => self.files_released(i, at),
-                Tabs::Music(_) => {}
+                Tabs::Music(_) | Tabs::Servers(_) => {}
             },
         }
     }
@@ -1131,6 +1158,7 @@ impl Suite {
             Tabs::Terminal(_) => self.terminal_wheel(i, d),
             Tabs::Files(_) => self.files_wheel(i, d),
             Tabs::Music(_) => self.music_wheel(i, d),
+            Tabs::Servers(_) => self.servers_wheel(i, d),
         }
     }
 
@@ -1212,6 +1240,7 @@ impl Suite {
             Tabs::Terminal(_) => self.terminal_key(i, vk, m),
             Tabs::Files(_) => self.files_key(i, vk, m),
             Tabs::Music(_) => self.music_key(i, vk, m),
+            Tabs::Servers(_) => self.servers_key(i, vk, m),
         }
     }
 
@@ -1240,6 +1269,7 @@ impl Suite {
             Tabs::Terminal(_) => self.terminal_typed(i, c),
             Tabs::Files(_) => self.files_typed(i, c),
             Tabs::Music(_) => self.music_typed(i, c),
+            Tabs::Servers(_) => self.servers_typed(i, c),
         }
     }
 
@@ -1277,8 +1307,9 @@ impl Suite {
             }
             Do::Sure(false) => w.doubt = None,
             Do::Music(t) => self.music_act(i, t),
+            Do::Servers(w) => self.servers_act(i, w),
             d => match w.tabs {
-                Tabs::Terminal(_) | Tabs::Music(_) => {}
+                Tabs::Terminal(_) | Tabs::Music(_) | Tabs::Servers(_) => {}
                 Tabs::Files(_) => self.files_act(i, d),
             },
         }
@@ -1287,7 +1318,7 @@ impl Suite {
     /// The folder a new tab starts in.
     fn here(&self, i: usize) -> String {
         match &self.wins[i].tabs {
-            Tabs::Terminal(_) | Tabs::Music(_) => String::new(),
+            Tabs::Terminal(_) | Tabs::Music(_) | Tabs::Servers(_) => String::new(),
             Tabs::Files(v) => v.get(self.wins[i].at).map(|p| p.folder.path.clone()).unwrap_or_default(),
         }
     }
@@ -1306,6 +1337,7 @@ impl Suite {
             .chain(self.wins.iter().flat_map(|w| w.look_at.into_iter().chain(w.take_at)))
             .chain(self.next_reading())
             .chain(self.music_next())
+            .chain(self.servers_next())
             .min();
         let ms = next.map_or(INFINITE, |t| (t.saturating_duration_since(now).as_micros() as u32).div_ceil(1000));
         // Windows waits for 63 things at most, and for its own messages.
@@ -1362,6 +1394,7 @@ impl Suite {
         }
         self.read_again(now);
         self.music_timers(now);
+        self.servers_timers(now);
     }
 
     /// A window that has the whole screen for itself stands before this one.
@@ -1443,7 +1476,8 @@ impl Suite {
         let now = Instant::now();
         let dt = now.duration_since(self.wins[i].last).as_secs_f32().min(1.0 / 50.0);
         self.music_steps(i, dt);
-        let sliding = self.music_moves(i);
+        self.servers_steps(i, dt);
+        let sliding = self.music_moves(i) || self.servers_move(i);
         let posing = self.pose.is_some();
         let Self { p, wins, walls, theme, music, lang, cfg, icons, places, cut, cell, still, .. } = self;
         let w = &mut wins[i];
@@ -1472,7 +1506,7 @@ impl Suite {
         let names: Vec<String> = match &w.tabs {
             Tabs::Terminal(v) => v.iter().map(|s| s.title().to_owned()).collect(),
             Tabs::Files(v) => v.iter().map(|p| p.folder.title(home)).collect(),
-            Tabs::Music(_) => vec![],
+            Tabs::Music(_) | Tabs::Servers(_) => vec![],
         };
         let frame = Frame {
             tabs: names.iter().map(String::as_str).collect(),
@@ -1528,8 +1562,9 @@ impl Suite {
                         }
                     }
                     Tabs::Music(p) => song(p, ui, false),
+                    Tabs::Servers(b) => Self::servers_view(b, *cell, zoomed, front).draw(ui, size),
                 }
-                if kind != Kind::Music {
+                if matches!(kind, Kind::Terminal | Kind::Files) {
                     frame::strip(ui, &frame, size.0);
                 }
                 if let Some(p) = pop {
@@ -1540,8 +1575,10 @@ impl Suite {
                         Doubt::Paste => (S::PasteLines, S::PasteLinesHint, S::Paste),
                         _ => (S::StillBusy, S::StillBusyHint, S::CloseAnyway),
                     };
-                    let title = ui.tr(a).replace("{}", &lines);
-                    let (hint, yes) = (ui.tr(b), ui.tr(c));
+                    let (title, hint, yes) = match tabs {
+                        Tabs::Servers(b) => b.question(d, ui.lang),
+                        _ => (ui.tr(a).replace("{}", &lines), ui.tr(b), ui.tr(c)),
+                    };
                     frame::question(ui, &title, hint, yes, d != Doubt::Paste, size);
                 }
                 ui.moving |= scrolling || sliding;
@@ -1565,7 +1602,8 @@ struct Mods {
 
 impl Mods {
     fn now() -> Self {
-        let held = |k: VIRTUAL_KEY| unsafe { GetKeyState(k.0 as i32) } < 0;
+        // Whoever runs the tests may be typing meanwhile.
+        let held = |k: VIRTUAL_KEY| !cfg!(test) && unsafe { GetKeyState(k.0 as i32) } < 0;
         Self { ctrl: held(VK_CONTROL), shift: held(VK_SHIFT), alt: held(VK_MENU) }
     }
 

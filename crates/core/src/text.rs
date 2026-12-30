@@ -490,6 +490,103 @@ strings! {
     OwnTerminal: "Terminal", "Terminal";
     OwnFiles: "Files", "Fichiers";
     OwnMusic: "Music", "Musique";
+    Pterodactyl: "Pterodactyl", "Pterodactyl";
+    PteroHint: "Your servers: console, start and stop, usage, files. Look for Pterodactyl in the launcher; a right click pins it to the dock.",
+        "Vos serveurs : console, marche et arrêt, ressources, fichiers. Cherchez Pterodactyl dans le lanceur ; un clic droit l’épingle au dock.";
+    PteroDoor: "The address of your panel, and a client API key, made on its page “API Credentials”.",
+        "L’adresse de votre panel, et une clé API client, créée sur sa page « API Credentials ».";
+    PteroAddress: "panel.example.com", "panel.exemple.fr";
+    PteroKey: "Client API key (ptlc_…)", "Clé API client (ptlc_…)";
+    PteroGetKey: "Get a key", "Créer une clé";
+    PteroEnter: "Connect", "Se connecter";
+    PteroSealed: "Windows encrypts the key on this PC. It only ever goes to this panel.",
+        "Windows chiffre la clé sur ce PC. Elle ne part que vers ce panel.";
+    PteroAsking: "Asking the panel…", "Connexion au panel…";
+    PteroBadAddress: "This is not the address of a panel. It has to be in https, except on your own network.",
+        "Ce n’est pas l’adresse d’un panel. Il faut du https, sauf sur votre propre réseau.";
+    PteroAdminKey: "This is an administration key (ptla_). Make a client key instead, in your account.",
+        "C’est une clé d’administration (ptla_). Créez plutôt une clé client, dans votre compte.";
+    PteroNoKey: "The key is missing.", "Il manque la clé.";
+    PteroNotKept: "The key could not be saved: it will be asked for next time.",
+        "La clé n’a pas pu être enregistrée : elle sera redemandée.";
+    PteroSilent: "No answer. Is the address right, and the panel online?",
+        "Pas de réponse. L’adresse est-elle bonne, et le panel en ligne ?";
+    PteroKeyRefused: "The panel refuses this key.", "Le panel refuse cette clé.";
+    PteroSlow: "The panel has been asked too often. Try again in a minute.", "Trop de demandes au panel. Réessayez dans une minute.";
+    PteroStrange: "This is not the answer of a Pterodactyl panel.", "Ce n’est pas la réponse d’un panel Pterodactyl.";
+    PteroStranger: "The machine of this server refuses the console: type the address of the panel exactly as in the browser.",
+        "La machine de ce serveur refuse la console : tapez l’adresse du panel exactement comme dans le navigateur.";
+    PteroNone: "No server here", "Aucun serveur ici";
+    PteroNewGroup: "New group", "Nouveau groupe";
+    PteroUngroup: "Ungroup", "Dégrouper";
+    PteroOutOf: "Take out of the group", "Sortir du groupe";
+    PteroInto: "Move to “{}”", "Mettre dans « {} »";
+    PteroUp: "Move up", "Monter";
+    PteroDown: "Move down", "Descendre";
+    PteroDropHere: "Drag a server here", "Glissez un serveur ici";
+    PteroLeave: "Sign out", "Se déconnecter";
+    PteroLeaveAsk: "Sign out of this panel?", "Se déconnecter de ce panel ?";
+    PteroLeaveHint: "The key is erased from this PC. It still exists on the panel.",
+        "La clé est effacée de ce PC. Elle existe toujours sur le panel.";
+    PteroRunning: "Running", "En marche";
+    PteroStarting: "Starting", "Démarre";
+    PteroStopping: "Stopping", "S’arrête";
+    PteroOffline: "Offline", "Arrêté";
+    PteroUnknown: "Unknown", "État inconnu";
+    PteroSuspended: "Suspended", "Suspendu";
+    PteroInstalling: "Being installed", "En cours d’installation";
+    PteroMoving: "Being moved", "En cours de transfert";
+    PteroRestoring: "A backup is being restored", "Sauvegarde en cours de restauration";
+    PteroMaintenance: "Under maintenance", "En maintenance";
+    PteroNowOffline: "The server is stopped.", "Le serveur est arrêté.";
+    PteroNowStarting: "The server is starting…", "Le serveur démarre…";
+    PteroNowRunning: "The server is running.", "Le serveur est en marche.";
+    PteroNowStopping: "The server is stopping…", "Le serveur s’arrête…";
+    PteroConsole: "Console", "Console";
+    PteroStart: "Start", "Démarrer";
+    PteroRestart: "Restart", "Redémarrer";
+    PteroStop: "Stop", "Arrêter";
+    PteroKill: "Kill", "Tuer";
+    PteroKillAsk: "Kill “{}”?", "Tuer « {} » ?";
+    PteroKillHint: "It stops at once, without saving. What was not written yet is lost.",
+        "Il s’arrête d’un coup, sans rien enregistrer. Ce qui n’était pas encore écrit est perdu.";
+    PteroJoining: "Joining the console…", "Connexion à la console…";
+    PteroCommand: "Type a command…", "Tapez une commande…";
+    PteroMute: "You may not send commands to this server.", "Vous n’avez pas le droit d’envoyer des commandes à ce serveur.";
+    PteroAsleep: "The server is stopped: nobody would read this command.", "Le serveur est arrêté : personne ne lirait cette commande.";
+    PteroLatest: "To the latest lines", "Aux dernières lignes";
+    PteroCopied: "Copied", "Copié";
+    PteroSend: "Upload", "Envoyer";
+    PteroFetch: "Download", "Télécharger";
+    PteroFetched: "Saved in Downloads", "Enregistré dans Téléchargements";
+    PteroSent: "Uploaded", "Envoyé";
+    PteroNoFolders: "Folders cannot be uploaded. Compress them first.", "Un dossier ne peut pas être envoyé. Compressez-le d’abord.";
+    PteroDuplicate: "Duplicate", "Dupliquer";
+    PteroPack: "Compress", "Compresser";
+    PteroUnpack: "Extract here", "Extraire ici";
+    PteroWorking: "Under way…", "En cours…";
+    PteroDone: "Done", "Terminé";
+    PteroDelete: "Delete", "Supprimer";
+    PteroDeleteOne: "Delete “{}”?", "Supprimer « {} » ?";
+    PteroDeleteAll: "Delete {} items?", "Supprimer {} éléments ?";
+    PteroDeleteHint: "There is no recycle bin on the server: this cannot be undone.",
+        "Il n’y a pas de corbeille sur le serveur : c’est définitif.";
+    PteroOver: "Replace {}?", "Remplacer {} ?";
+    PteroOverHint: "What is on the server now will be lost.", "Ce qui est actuellement sur le serveur sera perdu.";
+    PteroReplace: "Replace", "Remplacer";
+    PteroNotText: "This file cannot be edited here. Right-click to download it.",
+        "Ce fichier ne se modifie pas ici. Clic droit pour le télécharger.";
+    PteroReading: "Reading…", "Lecture…";
+    PteroSaving: "Saving…", "Enregistrement…";
+    PteroChanged: "Not saved", "Non enregistré";
+    PteroSaved: "Saved", "Enregistré";
+    PteroSave: "Save", "Enregistrer";
+    PteroUnsaved: "Give up your changes?", "Abandonner vos modifications ?";
+    PteroUnsavedHint: "This file has changes that are not saved on the server.",
+        "Ce fichier a des modifications qui ne sont pas enregistrées sur le serveur.";
+    PteroDrop: "Give up", "Abandonner";
+    PteroHauling: "Files are still on their way", "Des fichiers sont encore en route";
+    PteroHaulingHint: "Closing the window stops them.", "Fermer la fenêtre les arrête.";
     MusicHome: "Home", "Accueil";
     MusicMorning: "Good morning", "Bonjour";
     MusicEvening: "Good evening", "Bonsoir";

@@ -21,6 +21,37 @@ pub fn fold(s: &str) -> String {
         .collect()
 }
 
+/// What a slip of the finger is worth, before the length of the name.
+pub const NEAR: i32 = 300;
+
+/// Whether `query` is the beginning of `word`, but for a letter too many, missing, wrong or in the place of the next one. Two of them
+/// in a long word. The first letter is right.
+pub fn near(word: &str, query: &str) -> bool {
+    let (w, q): (Vec<char>, Vec<char>) = (word.chars().collect(), query.chars().collect());
+    let most = match q.len() {
+        0..5 => return false,
+        5..8 => 1,
+        _ => 2,
+    };
+    if w.first() != q.first() || w.len() + most < q.len() {
+        return false;
+    }
+    let mut rows = [vec![0; w.len() + 1], (0..=w.len()).collect::<Vec<usize>>(), vec![0; w.len() + 1]];
+    for i in 1..=q.len() {
+        rows[2][0] = i;
+        for j in 1..=w.len() {
+            let wrong = (q[i - 1] != w[j - 1]) as usize;
+            let mut n = (rows[1][j - 1] + wrong).min(rows[1][j] + 1).min(rows[2][j - 1] + 1);
+            if i > 1 && j > 1 && q[i - 1] == w[j - 2] && q[i - 2] == w[j - 1] {
+                n = n.min(rows[0][j - 2] + 1);
+            }
+            rows[2][j] = n;
+        }
+        rows.rotate_left(1);
+    }
+    rows[1].iter().any(|n| *n <= most)
+}
+
 /// How well `name` answers `query`, both already folded. `None`: not at all. Higher is better.
 pub fn score(name: &str, query: &str) -> Option<i32> {
     let q = query.trim();
@@ -46,6 +77,9 @@ pub fn score(name: &str, query: &str) -> Option<i32> {
     }
     if q.chars().count() > 1 && name.contains(q) {
         return Some(400 + shorter);
+    }
+    if words.iter().any(|w| near(w, q)) {
+        return Some(NEAR + shorter);
     }
     // Letters in order, but close together: a slip of the finger, not a different word.
     let (mut at, mut gaps, mut started) = (q.chars().peekable(), 0, false);
@@ -87,10 +121,22 @@ mod tests {
             ("p", "Paint"),
             ("edge micro", "Microsoft Edge"),
             ("termnal", "Terminal"),
+            ("paramtere", "Paramètres"),
+            ("instalelr", "Visual Studio Installer"),
         ] {
             assert_eq!(best(&APPS, q), Some(app), "{q}");
         }
         assert_eq!(best(&APPS, "zzz"), None);
+    }
+
+    #[test]
+    fn a_slip_of_the_finger_is_forgiven() {
+        for (word, q) in [("reglages", "regalgers"), ("reglages", "reglgae"), ("settings", "setings"), ("parametres", "parmaetre")] {
+            assert!(near(word, q), "{q}");
+        }
+        for (word, q) in [("terminal", "trem"), ("paint", "faint"), ("dock", "duck"), ("settings", "setups"), ("reglages", "recherche")] {
+            assert!(!near(word, q), "{q}");
+        }
     }
 
     #[test]

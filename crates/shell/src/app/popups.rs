@@ -329,8 +329,8 @@ impl App {
         let l = &mut self.model.launcher;
         l.page = 0;
         let q = search::fold(&l.query);
-        let mut found: Vec<(i32, Hit)> =
-            l.programs.iter().enumerate().filter_map(|(i, p)| Some((search::score(&p.folded, &q)?, Hit::Program(i)))).collect();
+        let programs = l.programs.iter().enumerate();
+        let mut found: Vec<(i32, Hit)> = programs.filter_map(|(i, p)| Some((launcher::score(p, &q)?, Hit::Program(i)))).collect();
         if l.commands {
             found.extend(Tool::ALL.into_iter().filter_map(|t| Some((t.score(&q, self.lang)?, Hit::Tool(t)))));
         }
