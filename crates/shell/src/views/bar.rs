@@ -15,8 +15,6 @@ use crate::ui::{BODY, BODY_MEDIUM, Id, Node, Role, STRONG, Touch, Ui, id};
 const PAD: f32 = 8.0;
 const GLYPH: f32 = 18.0;
 const SMALL: TextStyle = TextStyle::new(12.0, Weight::Medium);
-/// Room for a temperature.
-const HEAT_W: f32 = 28.0;
 const TINY: TextStyle = TextStyle::new(10.0, Weight::Semibold);
 
 pub struct BarView<'a> {
@@ -196,7 +194,7 @@ impl BarView<'_> {
             }
             Module::Memory => one(GLYPH + 5.0 + LEVEL_W),
             Module::Gpu if m.stats.card.is_none() => vec![],
-            Module::Cpu | Module::Gpu => one(GLYPH + 5.0 + LEVEL_W + if self.heat(k, m).is_some() { HEAT_W } else { 0.0 }),
+            Module::Cpu | Module::Gpu => one(GLYPH + 5.0 + LEVEL_W + self.heat(k, m).map_or(0.0, |h| 5.0 + heat_width(ui, h))),
             Module::Media if self.center.contains(&k) => m.playing.as_ref().map_or(vec![], |p| {
                 let mut wide = |p: &Playing| ui.d.measure(&p.track.title, BODY_MEDIUM, 220.0);
                 let title = wide(p);
@@ -208,7 +206,7 @@ impl BarView<'_> {
             Module::Pads if m.bar.pads.is_empty() => vec![],
             Module::Pads => one(GLYPH + 2.0 + if m.bar.pads.len() > 1 { 10.0 } else { 0.0 }),
             Module::Phone if m.bar.phones.is_empty() => vec![],
-            Module::Phone => one(PHONE + if lowest(m).is_some() { 4.0 + LEVEL_W } else { 0.0 }),
+            Module::Phone => one(PHONE + if lowest(m).is_some() { 5.0 + LEVEL_W } else { 0.0 }),
             Module::Notices if m.notices.is_empty() => vec![],
             Module::Notices => one(GLYPH + 3.0 + ui.d.measure(&waiting(m), SMALL, 40.0).ceil()),
             Module::Volume if m.bar.sound.is_none() => vec![],
@@ -316,7 +314,9 @@ impl BarView<'_> {
                     gauge(ui, square, glyph, load.last(), ink);
                     if let Some(h) = self.heat(k, m) {
                         let hot = if h >= 83.0 { Color::hex(0xff6a4d) } else { ink };
-                        ui.d.text(&format!("{h:.0}°"), SMALL, inner, Align::Right, hot);
+                        // As far from the level as the level is from its glyph.
+                        let at = Rect { w: heat_width(ui, h), x: square.right() + 10.0 + LEVEL_W, ..inner };
+                        ui.d.text(&format!("{h:.0}°"), SMALL, at, Align::Left, hot);
                     }
                 }
                 Module::Media => {
@@ -580,7 +580,12 @@ fn waiting(m: &Model) -> String {
 }
 
 const LEVEL_W: f32 = 4.0;
-const PHONE: f32 = 11.0;
+const PHONE: f32 = 12.0;
+
+/// The same for all that have as many digits: its neighbours stay where they are.
+fn heat_width(ui: &mut Ui, h: f32) -> f32 {
+    ui.d.measure(if h >= 99.5 { "100°" } else { "88°" }, SMALL, 60.0).ceil()
+}
 
 /// A glyph and how full it is, as a level in a tube: sharp at any value, and read at a glance.
 fn gauge(ui: &mut Ui, r: Rect, g: Glyph, level: f32, ink: Color) {
@@ -603,7 +608,7 @@ fn phone(ui: &mut Ui, r: Rect, m: &Model, ink: Color) {
     ui.d.glyph(Glyph::Phone, c, ink);
     if let Some(level) = lowest(m) {
         let full = if level <= super::panel::LOW { Color::hex(0xff5147) } else { ink };
-        tube(ui, Rect { w: PHONE - 1.0, x: r.x, ..c }, level as f32 / 100.0, ink, full);
+        tube(ui, Rect { w: PHONE, x: r.x, ..c }, level as f32 / 100.0, ink, full);
     }
 }
 

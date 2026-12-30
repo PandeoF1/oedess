@@ -1,10 +1,10 @@
 use windows::Storage::StorageFile;
 use windows::System::UserProfile::LockScreen;
-use windows::Win32::Foundation::RECT;
+use windows::Win32::Foundation::{HWND, LPARAM, RECT};
 use windows::Win32::System::Com::{CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree};
 use windows::Win32::UI::Shell::{DWPOS_CENTER, DWPOS_FIT, DWPOS_SPAN, DWPOS_STRETCH, DWPOS_TILE, DesktopWallpaper, IDesktopWallpaper};
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{HSTRING, PCWSTR, Result};
+use windows::core::{BOOL, HSTRING, PCWSTR, Result, w};
 
 use super::pictures::Source;
 use crate::gfx::image::Fit;
@@ -14,6 +14,52 @@ pub fn source(screen: RECT, size: (u32, u32)) -> Source {
     let (w, h) = ((screen.right - screen.left) as u32, (screen.bottom - screen.top) as u32);
     let (path, fit, background) = current(screen).unwrap_or((String::new(), Fit::Fill, [24, 28, 34]));
     Source { path: (!path.is_empty()).then(|| path.into()), screen: (w, h), size, fit, background }
+}
+
+/// Where a program shows something that moves instead of the wallpaper, as Wallpaper Engine and Lively do. They slip a window of
+/// their own under the icons of Explorer, and the wallpaper Windows knows about stays what it was.
+pub fn films() -> Vec<RECT> {
+    struct Found {
+        /// Explorer, and us.
+        not: [u32; 2],
+        at: Vec<RECT>,
+    }
+    unsafe extern "system" fn each(h: HWND, to: LPARAM) -> BOOL {
+        unsafe {
+            let found = &mut *(to.0 as *mut Found);
+            let (mut pid, mut r) = (0, RECT::default());
+            GetWindowThreadProcessId(h, Some(&mut pid));
+            if !found.not.contains(&pid)
+                && IsWindowVisible(h).as_bool()
+                && GetWindowRect(h, &mut r).is_ok()
+                && (r.right - r.left).min(r.bottom - r.top) >= 400
+                && !found.at.contains(&r)
+            {
+                found.at.push(r);
+            }
+        }
+        true.into()
+    }
+    unsafe {
+        let desktop = GetShellWindow();
+        let mut explorer = 0;
+        GetWindowThreadProcessId(desktop, Some(&mut explorer));
+        if explorer == 0 {
+            return Vec::new();
+        }
+        let mut found = Found { not: [explorer, std::process::id()], at: Vec::new() };
+        let to = LPARAM(&raw mut found as isize);
+        let _ = EnumChildWindows(Some(desktop), Some(each), to);
+        // Before Windows 11 24H2, it is beside the desktop rather than in it.
+        let mut last = None;
+        while let Ok(h) = FindWindowExW(None, last, w!("WorkerW"), PCWSTR::null()) {
+            if IsWindowVisible(h).as_bool() {
+                let _ = EnumChildWindows(Some(h), Some(each), to);
+            }
+            last = Some(h);
+        }
+        found.at
+    }
 }
 
 /// Gives the lock screen of Windows the picture of the desktop. The lock screen itself stays that of Windows: it guards the

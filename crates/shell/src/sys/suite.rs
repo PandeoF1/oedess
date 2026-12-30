@@ -9,7 +9,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::w;
 
 use crate::model::Program;
-use crate::window::{WM_ASKED, WM_RELOAD};
+use crate::window::{WM_ASKED, WM_LOOK, WM_POSE, WM_RELOAD};
 use oedess_core::search;
 use oedess_core::text::{Lang, S};
 
@@ -130,6 +130,36 @@ pub fn settings() {
 pub fn reload() {
     if let Some(h) = host() {
         let _ = unsafe { PostMessageW(Some(h), WM_RELOAD, WPARAM(0), LPARAM(0)) };
+    }
+}
+
+/// What lies behind all windows is not what it was.
+pub fn look() {
+    if let Some(h) = host() {
+        let _ = unsafe { PostMessageW(Some(h), WM_LOOK, WPARAM(0), LPARAM(0)) };
+    }
+}
+
+/// While it lasts, the glass of our windows shows the wallpaper, not the windows behind: in a small picture of a window, another one
+/// has no business.
+pub struct Pose(());
+
+impl Pose {
+    pub fn new() -> Self {
+        pose(true);
+        Self(())
+    }
+}
+
+impl Drop for Pose {
+    fn drop(&mut self) {
+        pose(false);
+    }
+}
+
+fn pose(on: bool) {
+    if let Some(h) = host() {
+        let _ = unsafe { PostMessageW(Some(h), WM_POSE, WPARAM(on as usize), LPARAM(0)) };
     }
 }
 

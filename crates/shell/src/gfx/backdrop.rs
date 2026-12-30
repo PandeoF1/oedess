@@ -79,10 +79,12 @@ impl Backdrop {
         Self::around(gfx, gfx.texture(below.sharp.w, below.sharp.h, None, true)?, below.lum.clone())
     }
 
-    /// Becomes `below` with `above` on it, both seen whole, inside `area` (0..=1).
-    pub fn compose(&self, gfx: &Gfx, below: &Backdrop, above: &Texture, frost: f32, area: Rect) -> Result<()> {
+    /// Becomes `below` with `above` in its corner, inside `area` (0..=1). `whole`: the size of the monitor that `below` is a picture
+    /// of, in the pixels of `above`.
+    pub fn compose(&self, gfx: &Gfx, below: &Backdrop, above: &Texture, whole: (f32, f32), frost: f32, area: Rect) -> Result<()> {
         gfx.lay(&below.sharp, &self.sharp, area, false)?;
-        gfx.lay(above, &self.sharp, area, true)?;
+        let (w, h) = (self.sharp.w as f32 / whole.0, self.sharp.h as f32 / whole.1);
+        gfx.put_in(above, &self.sharp, [0.0, 0.0, above.w as f32 * w, above.h as f32 * h], area, true)?;
         self.blur(gfx, frost, area)
     }
 

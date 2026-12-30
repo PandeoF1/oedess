@@ -56,6 +56,8 @@ pub struct Behind {
     pub open: bool,
     /// It looks further than it shows: it is about to be there.
     pub wide: bool,
+    /// What shows between the windows is not the wallpaper we know, but something that moves. Windows blurs that better than we would.
+    pub film: bool,
     /// Another window hides ours: nothing is worth looking at.
     pub resting: bool,
     /// The picture is not the one of what we know by now.
@@ -167,6 +169,7 @@ impl Behind {
             looked: RECT::default(),
             picture: None,
             open: true,
+            film: false,
             wide: false,
             resting: false,
             stale: true,
@@ -235,6 +238,9 @@ impl Behind {
                 }
                 below = GetWindow(h, GW_HWNDNEXT).ok();
             }
+            let film = self.open && crate::sys::wallpaper::films().iter().any(|r| overlap(r, &area));
+            self.stale |= self.film != film;
+            self.film = film;
             let mut old = std::mem::take(&mut self.layers);
             if old.len() != found.len() || old.iter().zip(&found).any(|(a, b)| (a.hwnd, a.at) != *b) {
                 self.stale = true;

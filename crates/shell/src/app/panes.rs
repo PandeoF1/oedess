@@ -25,6 +25,9 @@ pub(super) struct Ground<'a> {
     pub wall: Option<&'a Backdrop>,
 }
 
+/// A part of the desktop, and the picture of it.
+type Seen<'a> = (RECT, Option<&'a Backdrop>);
+
 impl<'a> Ground<'a> {
     pub fn of(s: &'a Screen) -> Self {
         Self { at: s.at.rect, wall: s.desktop() }
@@ -46,22 +49,20 @@ impl Pane {
     }
 
     fn sees(&self) -> bool {
-        self.behind.some() && self.has()
+        self.behind.some() && !self.behind.film && self.has()
     }
 
     fn has(&self) -> bool {
         self.behind.picture.is_some() && self.behind.area.right > self.behind.area.left
     }
 
+    /// The same for one of the windows that pose for a picture, or not: see `Pose`.
+    pub fn posed<'a>(panes: &'a mut [Self], posing: bool, s: &Surface, on: Ground<'a>, gfx: &Gfx, frost: f32) -> Result<Seen<'a>> {
+        if posing && on.wall.is_some() { Ok((on.at, on.wall)) } else { Self::picture(panes, s, s.screen_rect(), on, gfx, frost) }
+    }
+
     /// What to draw through the glass of `s`, which covers `whole`, and the part of the desktop that it holds.
-    pub fn picture<'a>(
-        panes: &'a mut [Self],
-        s: &Surface,
-        whole: RECT,
-        on: Ground<'a>,
-        gfx: &Gfx,
-        frost: f32,
-    ) -> Result<(RECT, Option<&'a Backdrop>)> {
+    pub fn picture<'a>(panes: &'a mut [Self], s: &Surface, whole: RECT, on: Ground<'a>, gfx: &Gfx, frost: f32) -> Result<Seen<'a>> {
         let Some(p) = panes.iter_mut().find(|p| p.hwnd == s.hwnd.0 as isize && p.has()).filter(|_| s.picture.target > 0.0) else {
             return Ok((on.at, on.wall));
         };
@@ -96,7 +97,7 @@ fn short(m: RECT) -> u32 {
 }
 
 impl App {
-    fn own_windows(&mut self) -> impl Iterator<Item = &mut Surface> {
+    pub(super) fn own_windows(&mut self) -> impl Iterator<Item = &mut Surface> {
         let (a, b, c) = (&mut self.settings, &mut self.tasks, &mut self.probe);
         a.iter_mut().map(|s| &mut s.0).chain(b.iter_mut().map(|t| &mut t.0)).chain(c.iter_mut().map(|t| &mut t.0))
     }
@@ -198,10 +199,14 @@ impl App {
             if look {
                 let (own, area) = reach(whole, scale, self.screens[home(&self.screens, &whole)].at.rect);
                 self.panes[i].look_at = None;
+                let film = self.panes[i].behind.film;
                 if let Err(e) = self.panes[i].behind.look(hwnd, own, area) {
                     crate::log(&format!("the windows behind cannot be seen, Windows blurs instead: {e}"));
                     self.blind = true;
                     return self.covered();
+                }
+                if self.panes[i].behind.film != film {
+                    self.covered();
                 }
             }
             self.take_behind(i, whole, scale);
@@ -220,7 +225,7 @@ impl App {
         if let Some(t) = p.behind.doubt() {
             p.look_at = Some(p.look_at.map_or(t, |l| l.min(t)));
         }
-        if !changed || !p.behind.some() {
+        if !changed || !p.behind.some() || p.behind.film {
             return;
         }
         let frost = self.theme.frost;

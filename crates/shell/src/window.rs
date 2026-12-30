@@ -258,6 +258,10 @@ pub fn host() -> Result<HWND> {
 pub const WM_ASKED: u32 = WM_APP + 21;
 /// The settings have changed.
 pub const WM_RELOAD: u32 = WM_APP + 22;
+/// Our windows are shown in small, or no longer. See `sys::suite::Pose`.
+pub const WM_POSE: u32 = WM_APP + 25;
+/// Something has started, or ended, that moves in place of the wallpaper.
+pub const WM_LOOK: u32 = WM_APP + 26;
 
 unsafe extern "system" fn host_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     let r = match m {
@@ -958,7 +962,7 @@ impl Surface {
                 self.under = Some((p.gfx.texture(self.px.0, self.px.1, None, false)?, Backdrop::like(&p.gfx, below)?));
             }
             let (copy, both) = self.under.as_ref().unwrap();
-            let (w, h) = self.size();
+            let (w, h) = (sw / self.scale, sh / self.scale);
             // As far as the glass looks, and its blur.
             let r = r.inset(-60.0);
             let area = Rect::new(r.x / w, r.y / h, r.w / w, r.h / h);
@@ -966,7 +970,7 @@ impl Surface {
                 let back: ID3D11Texture2D = self.swap.GetBuffer(0)?;
                 p.gfx.ctx.CopyResource(&copy.tex, &back);
             }
-            both.compose(&p.gfx, below, copy, env.theme.dock.frost, area)?;
+            both.compose(&p.gfx, below, copy, (sw, sh), env.theme.dock.frost, area)?;
             target.clear = false;
             let e = Env {
                 backdrop: Some(both),

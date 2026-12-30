@@ -590,7 +590,44 @@ fn one_can_listen_to_music() {
     hand.rest();
     let p = hand.s.player(0).unwrap();
     assert!(p.m.face.settled() && p.m.face.target == 1.0 && p.faceless.is_none());
+    // Then it rests: twice a second for the time that passes, and no more.
+    let (end, mut drawn) = (Instant::now() + Duration::from_secs(2), 0);
+    while Instant::now() < end {
+        drawn += hand.s.wins[0].s.dirty as u32;
+        assert!(!hand.s.wins[0].s.moving);
+        hand.beat();
+    }
+    println!("{drawn} frames in two seconds");
+    assert!(drawn <= 8, "{drawn} frames in two seconds");
     hand.s.still = true;
+    // In the list of Alt+Tab, its glass shows the wallpaper: here a black one, and something green between the two.
+    let plain = |hand: &Hand, px: [u8; 4]| {
+        let image = crate::gfx::image::Image { w: 64, h: 64, px: px.repeat(64 * 64) };
+        crate::gfx::backdrop::Backdrop::from_image(&hand.s.p.gfx, &image, 0.0).unwrap()
+    };
+    let (black, green) = (plain(&hand, [0, 0, 0, 255]), plain(&hand, [0, 255, 0, 255]));
+    let n = hand.s.wall(0);
+    hand.s.walls[n].picture = Some(black);
+    let mut b = crate::behind::Behind::new(&hand.s.p.gfx, hand.s.wins[0].s.hwnd, 0).unwrap();
+    (b.picture, b.area, b.resting) = (Some(green), hand.s.wins[0].s.screen_rect(), true);
+    let had = hand.s.wins[0].behind.replace(b);
+    let glass = hand.s.wins[0].s.picture.target;
+    hand.s.wins[0].s.picture.jump(1.0);
+    let greens = |hand: &mut Hand| {
+        (hand.s.wins[0].s.dirty, hand.s.wins[0].s.stale) = (true, true);
+        hand.rest();
+        let i = SEEN.take().unwrap();
+        i.px.chunks_exact(4).map(|p| p[1] as u64).sum::<u64>() / (i.w * i.h) as u64
+    };
+    let before = greens(&mut hand);
+    let pose = crate::sys::suite::Pose::new();
+    let during = greens(&mut hand);
+    drop(pose);
+    let after = greens(&mut hand);
+    println!("green through the glass: {before}, {during} while it poses, then {after}");
+    assert!(during + 20 < before && after.abs_diff(before) <= 2);
+    hand.s.wins[0].behind = had;
+    hand.s.wins[0].s.picture.jump(glass);
     hand.click("Full view");
     hand.until("the large cover", |p| p.covers.all[2].values().any(|s| s.id.is_some()));
     hand.keep("stage");

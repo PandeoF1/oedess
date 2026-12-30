@@ -4,6 +4,7 @@ use oedess_core::config::Place;
 use windows::Win32::Graphics::Dwm::*;
 
 use super::*;
+use crate::sys::suite::Pose;
 use crate::sys::winkey::Turn;
 use crate::views::switcher::{self, Card, Switcher};
 
@@ -55,6 +56,8 @@ pub struct Switching {
     let_go: Option<Instant>,
     /// Some windows were asked to close: when to see whether they have, and when to stop looking.
     look: Option<(Instant, Instant)>,
+    /// From the moment the list shows.
+    pose: Option<Pose>,
 }
 
 impl Switching {
@@ -155,13 +158,23 @@ impl App {
         switcher::by_use(&mut cards, &self.recent);
         let at = if cards.first().is_some_and(|c| c.hwnd == front) && cards.len() > 1 { 1 } else { 0 };
         let now = Instant::now();
-        self.switching =
-            Some(Switching { list: Switcher { cards, at, size: (0.0, 0.0) }, show_at: Some(now + PATIENCE), let_go: None, look: None });
+        self.switching = Some(Switching {
+            list: Switcher { cards, at, size: (0.0, 0.0) },
+            show_at: Some(now + PATIENCE),
+            let_go: None,
+            look: None,
+            pose: None,
+        });
     }
 
     /// What has come due while the user was choosing.
     pub(super) fn switch_timers(&mut self, now: Instant) -> Result<()> {
         let due = |t: Option<Instant>| t.is_some_and(|t| t <= now);
+        let posing = self.switching.as_ref().is_some_and(|s| s.pose.is_some());
+        if self.posing != posing {
+            self.posing = posing;
+            self.own_windows().for_each(|s| s.dirty = true);
+        }
         let Some(s) = &mut self.switching else { return Ok(()) };
         if due(s.let_go) {
             return self.finish_switch();
@@ -176,6 +189,7 @@ impl App {
             if s.list.cards.is_empty() {
                 return Ok(());
             }
+            s.pose = Some(Pose::new());
             let mut list = std::mem::take(&mut s.list);
             // The main one may be turned off.
             let main = self.screens.iter().position(|s| s.at.primary && !s.dark);
