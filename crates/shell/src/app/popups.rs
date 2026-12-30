@@ -592,6 +592,9 @@ impl App {
         };
         if let Some((s, v)) = &mut self.settings {
             v.tab = tab;
+            if what == Written::City && !matches!(v.widget, Widget::Weather | Widget::Sun) {
+                v.widget = Widget::Weather;
+            }
             if v.edit.as_ref().is_none_or(|e| e.0 != what) {
                 v.edit = Some((what, Field::new(now.clone(), now.len())));
             }

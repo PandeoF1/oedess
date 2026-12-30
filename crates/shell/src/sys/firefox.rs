@@ -29,7 +29,7 @@ fn all(root: &Path) -> Vec<PathBuf> {
 }
 
 /// A file that is not there is an empty one. One that cannot be read is not: it would be written over.
-fn read(file: &Path) -> Result<String> {
+pub(super) fn read(file: &Path) -> Result<String> {
     match std::fs::read_to_string(file) {
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(String::new()),
         r => r,
@@ -37,7 +37,7 @@ fn read(file: &Path) -> Result<String> {
 }
 
 /// Never half of it, and no file for nothing.
-fn write(file: &Path, old: &str, new: &str) -> Result<()> {
+pub(super) fn write(file: &Path, old: &str, new: &str) -> Result<()> {
     if new == old {
         return Ok(());
     }

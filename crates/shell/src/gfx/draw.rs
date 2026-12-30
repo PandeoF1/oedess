@@ -108,6 +108,8 @@ pub struct Draw<'a> {
     pub clip: Option<Rect>,
     /// Glass bodies whose background is left to the system: rectangle and radius in pixels, and how visible it must be.
     pub panes: Vec<Pane>,
+    /// What is written from now on has a shadow all around: it can be read on a wallpaper of any colour.
+    pub halo: bool,
     /// Multiplies the opacity of everything that follows.
     pub opacity: f32,
     pub offset: (f32, f32),
@@ -152,6 +154,7 @@ impl<'a> Draw<'a> {
             runs: Vec::new(),
             clip: None,
             panes: Vec::new(),
+            halo: false,
             opacity: 1.0,
             offset: (0.0, 0.0),
             lamp: [0.0; 3],
@@ -407,6 +410,13 @@ impl<'a> Draw<'a> {
     }
 
     fn sprite(&mut self, e: super::atlas::Entry, x: f32, y: f32, c: Color) {
+        if self.halo {
+            self.halo = false;
+            for (dx, dy, a) in [(0.0, 1.0, 0.75), (1.0, 0.0, 0.30), (-1.0, 0.0, 0.30), (0.0, 2.0, 0.25)] {
+                self.sprite(e, x + dx, y + dy, Color::BLACK.alpha(a));
+            }
+            self.halo = true;
+        }
         let (x, y) = ((x + self.offset.0) * self.scale, (y + self.offset.1) * self.scale);
         // Glyph bitmaps only look right on whole pixels.
         let i = Inst {

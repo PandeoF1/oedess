@@ -62,6 +62,7 @@ public static class Win {
     [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int w, int t, uint f);
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint c);
     [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(System.Drawing.Point p);
     [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint f);
@@ -484,7 +485,7 @@ if (Want 'launcher') {
     if ($e) { $x, $y = Middle $e; Click $x $y }
     Send '12*3.5'
     Shot '16-sum'
-    Check 'the launcher works out sums' ($null -ne (Find '^(Launcher|Lanceur)$' '(^|\D)42(\D|$)'))
+    Check 'the launcher works out sums' (Until 3 { $null -ne (Find '^(Launcher|Lanceur)$' '(^|\D)42(\D|$)') })
     Send '^a'; Send 'shut do'
     Shot '16-actions'
     $e = Find '^(Launcher|Lanceur)$' '^(Shut Down|.teindre)$'
@@ -538,7 +539,24 @@ if (Want 'edges') {
     # Widgets, and a dock on the side
     $area = [Win]::WorkArea()
     Edit-Config '(\[widgets\]\s*enabled = )false' '${1}true'
-    Check 'widgets show up on the desktop' ($null -ne (Find '^(Desktop|Bureau)$' 'RAM'))
+    $e = $null
+    [void](Until 8 { $null -ne ($script:e = Find '^(Desktop|Bureau)$' 'RAM') }); $e = $script:e
+    Check 'widgets show up on the desktop' ($null -ne $e)
+    # From the menu of one of them, that no window covers, to its own look.
+    $e = Find '^(Desktop|Bureau)$' '^(Choose a city|Choisir une ville)'
+    if ($e) { $x, $y = Middle $e; Click $x $y -Right }
+    $e = Find '.' '^(Customize this widget|Personnaliser ce widget)'
+    if ($e) { $x, $y = Middle $e; Click $x $y }
+    [void](Until 5 { [Win]::Settings() -ne [IntPtr]::Zero }); Start-Sleep 1
+    Shot '18-widget-page'
+    # The page slides in, and only says where things are once it stands still: on a slow machine the first click may miss.
+    Check 'a widget has a look of its own' (Until 10 {
+        $e = Find 'dess . ' '^(None|Aucun)$'
+        if ($e) { $x, $y = Middle $e; Click $x $y }
+        (Get-Content $config -Raw) -match '(?s)\[widgets\.looks\.weather\][^\[]*ground = "none"'
+    })
+    Shot '18-widget-dressed'
+    [void][Win]::SetForegroundWindow([Win]::Settings()); Send '{ESC}'
     $notepad | Stop-Process -ErrorAction SilentlyContinue
     Edit-Config '(?m)^visibility = "smart"' 'visibility = "always"'
     # Explorer sometimes loses a strip that replaces another. It must be asked again within seconds, every time.
@@ -757,12 +775,16 @@ if (Want 'snow') {
     Shot '27-snow-cleared'
     Check "it can be cleared away (menu: $($null -ne $e))" $away
     # Nobody wants it on a film.
-    $film = "Add-Type -AssemblyName System.Windows.Forms; `$f = New-Object Windows.Forms.Form -Property @{ Text = 'Film'; Width = 800; Height = 500; BackColor = 'Black' }; `$f.Add_Shown({ `$f.Activate() }); [void]`$f.ShowDialog()"
+    $film = "Add-Type -AssemblyName System.Windows.Forms; `$f = New-Object Windows.Forms.Form -Property @{ Text = 'Film'; Width = 800; Height = 500; Left = 1000; Top = 300; StartPosition = 'Manual'; BackColor = 'Black' }; `$f.Add_Shown({ `$f.Activate() }); [void]`$f.ShowDialog()"
     $f = Start-Process powershell.exe -PassThru -WindowStyle Minimized -ArgumentList '-NoProfile', '-EncodedCommand', ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($film)))
     [void](Until 20 { [Win]::Named('Film') -ne [IntPtr]::Zero })
-    $h = [Win]::Named('Film'); [void][Win]::ShowWindow($h, 9); Start-Sleep 1; [void][Win]::SetForegroundWindow($h)
+    $h = [Win]::Named('Film'); [void][Win]::ShowWindow($h, 9); Start-Sleep 1
+    # Windows may refuse to bring it to the front for a script, never for a click.
+    Click 1400 600
+    $front = Until 5 { [Win]::GetForegroundWindow() -eq $h }
     $ms = [Win]::Cover($h, [Win]::Ours('Snow'), 1920, 1080)
-    Check ("it never falls on what fills the screen ({0:N0} ms)" -f $ms) ($ms -lt 1000)
+    if ($ms -ge 1000) { Shot '27-snow-on-the-film' }
+    Check ("it never falls on what fills the screen ({0:N0} ms, in front: {1})" -f $ms, $front) ($ms -lt 1000)
     $f | Stop-Process -Force -ErrorAction SilentlyContinue
     Check 'but goes on afterwards' (Until 5 { [Win]::IsWindowVisible([Win]::Ours('Snow')) })
     Edit-Config '(\[snow\][^\r\n]*\s+enabled = )true' '${1}false'

@@ -851,7 +851,7 @@ impl App {
                                 if let Some(old) = self.model.desk_icons.insert(path.to_owned(), id) {
                                     self.p.icons.remove(old);
                                 }
-                                self.screens.iter_mut().for_each(Screen::redraw_widgets);
+                                self.redraw_desk();
                             }
                         }
                         // The window has already given a better one.
@@ -1023,7 +1023,7 @@ impl App {
                         self.keep_dark();
                         // A game sets its hook as it starts, or as it comes to the front: let it finish.
                         self.winkey_at = Some(Instant::now() + Duration::from_millis(900));
-                        self.clear_firefox();
+                        self.clear_others();
                         self.refresh_at = Some(Instant::now());
                     }
                     EVENT_OBJECT_LOCATIONCHANGE if lp != self.front => {

@@ -70,7 +70,7 @@ impl Pane {
         // wallpaper: that would be a flash of colour.
         let (own, area) = reach(whole, s.scale, on.at);
         // Before it is drawn there, not after: another window may have come into view.
-        let looked = p.behind.looked == area || p.behind.look(s.hwnd, own, area).is_ok();
+        let looked = p.behind.looked == area || p.behind.look(s.hwnd, own, area, false).is_ok();
         if looked && p.sees() && !p.behind.resting {
             p.behind.compose(gfx, on.wall.map(|w| (w, on.at)), area, short(on.at), frost)?;
         }
@@ -200,7 +200,7 @@ impl App {
                 let (own, area) = reach(whole, scale, self.screens[home(&self.screens, &whole)].at.rect);
                 self.panes[i].look_at = None;
                 let film = self.panes[i].behind.film;
-                if let Err(e) = self.panes[i].behind.look(hwnd, own, area) {
+                if let Err(e) = self.panes[i].behind.look(hwnd, own, area, false) {
                     crate::log(&format!("the windows behind cannot be seen, Windows blurs instead: {e}"));
                     self.blind = true;
                     return self.covered();

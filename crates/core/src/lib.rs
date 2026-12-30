@@ -5,6 +5,7 @@
 pub mod calendar;
 pub mod color;
 pub mod config;
+pub mod discord;
 pub mod dock;
 pub mod field;
 pub mod firefox;

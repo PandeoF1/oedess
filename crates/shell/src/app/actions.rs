@@ -189,7 +189,7 @@ impl App {
                     // Shown at once; the player will say where it really went.
                     (m.track.position, m.since) = (v * m.track.length, Instant::now());
                     p.tell(Note::Seek(m.track.source.clone(), v));
-                    self.screens.iter_mut().for_each(Screen::redraw_widgets);
+                    self.redraw_desk();
                     self.redraw_popup();
                 }
                 return Ok(());
@@ -296,6 +296,23 @@ impl App {
                 self.edit(|src| config::edit(src, "widgets.items", Some(list.clone().into())));
                 return Ok(());
             }
+            Action::TuneWidget(w) => {
+                // From the menu of the card.
+                self.close_popup(false);
+                self.open_settings()?;
+                if let Some((s, v)) = &mut self.settings {
+                    (v.tab, v.widget, s.dirty) = (Tab::Widgets, w, true);
+                }
+                self.feed();
+                self.sample_at = Instant::now();
+                return Ok(());
+            }
+            Action::Dress(key, v) => {
+                if let Some(w) = self.tried() {
+                    self.set(&format!("widgets.looks.{}.{key}", w.key()), v);
+                }
+                return Ok(());
+            }
             Action::City(c) => {
                 let mut cities = self.cfg.widgets.cities.clone();
                 match cities.iter().position(|x| *x == c) {
@@ -375,14 +392,28 @@ impl App {
                 self.redraw_settings();
                 return Ok(());
             }
+            Action::Discord(what) => {
+                self.model.discord_waits = match what {
+                    Dress::Warn => Some(discord::Wait::Warned),
+                    Dress::On | Dress::Off => discord::dress(what == Dress::On),
+                };
+                self.model.discord = discord::present();
+                self.redraw_settings();
+                if self.model.discord_waits == Some(discord::Wait::Vencord) {
+                    return self.act(Action::Open(discord::PAGE.into()));
+                }
+                return Ok(());
+            }
             Action::Tab(t) => {
                 if t == Tab::Plugins {
                     (self.model.firefox, self.model.firefox_failed) = (firefox::present(), false);
+                    (self.model.discord, self.model.discord_waits) = (discord::present(), None);
                 }
                 if let Some((s, v)) = &mut self.settings {
                     v.tab = t;
                     s.dirty = true;
                 }
+                self.feed();
                 return Ok(());
             }
             Action::TaskPick(name) => {

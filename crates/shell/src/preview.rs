@@ -80,6 +80,7 @@ struct Args {
     opening: Option<f32>,
     /// The place whose glass is being set.
     spot: Spot,
+    widget: Widget,
     tab: Tab,
     config: Config,
     lang: Lang,
@@ -98,6 +99,7 @@ fn parse(args: &[String]) -> std::result::Result<Args, String> {
         swapped: None,
         opening: None,
         spot: Spot::All,
+        widget: Widget::Weather,
         tab: Tab::Appearance,
         config: Config::default(),
         lang: Lang::Fr,
@@ -140,6 +142,16 @@ fn parse(args: &[String]) -> std::result::Result<Args, String> {
             "--spot" => a.spot = *Spot::ALL.iter().find(|s| s.key() == v).ok_or("unknown place")?,
             "--opening" => a.opening = Some(number()?),
             "--merged" => a.config.bar.merge_titles = v == "on",
+            "--widget" => a.widget = *Widget::ALL.iter().find(|s| s.key() == v).ok_or("unknown widget")?,
+            // `ground=color,color=#ff5a5f,strength=0.8` for the same.
+            "--dress" => {
+                let sets = v.split(',').filter_map(|s| s.split_once('=')).map(|(k, v)| match v.parse::<f32>() {
+                    Ok(n) => format!("{k} = {n:?}\n"),
+                    Err(_) => format!("{k} = \"{v}\"\n"),
+                });
+                let src = format!("[widgets.looks.{}]\n{}", a.widget.key(), sets.collect::<String>());
+                a.config.widgets.looks.extend(Config::parse(&src)?.widgets.looks);
+            }
             "--widgets" => a.config.widgets.enabled = v == "on",
             // One of the themes of the music.
             "--look" => {
@@ -161,6 +173,7 @@ fn parse(args: &[String]) -> std::result::Result<Args, String> {
                     "glass" => Tab::Glass,
                     "dock" => Tab::Dock,
                     "bar" => Tab::Bar,
+                    "desktop" => Tab::Desktop,
                     "widgets" => Tab::Widgets,
                     "music" => Tab::Music,
                     "notices" => Tab::Notices,
@@ -186,6 +199,7 @@ pub fn run(args: &[String]) -> std::result::Result<(), String> {
 fn draw(a: &Args) -> Result<()> {
     let mut p = Painter::new(&a.config.font, 1.0)?;
     let mut model = demo(&mut p, a.lang)?;
+    model.looks.clone_from(&a.config.widgets.looks);
     model.bar.merged = a.config.bar.merge_titles;
     model.bar.island = Some(crate::model::Isle {
         plain: (a.topped as u8 as f32, a.config.bar.height.unwrap_or(30.0)),
@@ -478,7 +492,7 @@ fn draw(a: &Args) -> Result<()> {
         }
         "settings" => {
             let s = settings::size();
-            let mut v = SettingsView { reveal: Reveal::done(), tab: a.tab, spot: a.spot, ..Default::default() };
+            let mut v = SettingsView { reveal: Reveal::done(), tab: a.tab, spot: a.spot, widget: a.widget, ..Default::default() };
             let r = Rect::new((a.size.0 - s.0) * 0.5, (a.size.1 - s.1) * 0.42, s.0, s.1);
             shot.settle(r, Input::default(), |ui| v.draw(ui, &a.config, &model))?;
         }
@@ -1016,6 +1030,7 @@ fn demo(p: &mut Painter, lang: Lang) -> Result<Model> {
     }
     let display = |i: usize, place, state| Display { device: format!("DISPLAY{i}"), place, state };
     Ok(Model {
+        looks: Default::default(),
         displays: vec![
             display(1, [-1920.0, 512.0, 0.0, 1592.0], Lit::Off),
             display(2, [0.0, 0.0, 3440.0, 1440.0], Lit::On),
@@ -1025,6 +1040,8 @@ fn demo(p: &mut Painter, lang: Lang) -> Result<Model> {
         prism: true,
         firefox: Some(oedess_core::firefox::State::Off),
         firefox_failed: false,
+        discord: Some(crate::sys::discord::State::Off),
+        discord_waits: None,
         motionless: true,
         dock,
         bar: Bar {

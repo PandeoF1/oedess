@@ -1,9 +1,11 @@
 use std::collections::HashMap;
 
+use crate::model::Dress;
+use crate::sys::discord::{self, Wait};
 use oedess_core::color::Color;
 use oedess_core::config::{
-    Appearance, City, Config, Confirm, DeskIcons, Edge, GlassMode, IconLook, Island, Knob, Mirror, Module, Motion, Place, Screens, Shape,
-    Spot, Style, Upgrade, Visibility, Wide, Widget,
+    Appearance, City, Config, Confirm, DeskIcons, Edge, GlassMode, Ground, IconLook, Island, Knob, Mirror, Module, Motion, Place, Screens,
+    Shape, Spot, Style, Upgrade, Visibility, Wide, Widget, WidgetLook,
 };
 use oedess_core::field::Field;
 use oedess_core::firefox::State;
@@ -32,6 +34,8 @@ pub struct SettingsView {
     pub tab: Tab,
     /// The place whose glass is being set.
     pub spot: Spot,
+    /// The one being set.
+    pub widget: Widget,
     pub thumbs: HashMap<&'static str, Spring>,
     /// What is being written, and where.
     pub edit: Option<(Written, Field)>,
@@ -48,7 +52,7 @@ pub fn size() -> (f32, f32) {
     (WIDTH + 2.0 * MARGIN, HEIGHT + 2.0 * MARGIN)
 }
 
-const TABS: [(Tab, Glyph, S); 12] = [
+const TABS: [(Tab, Glyph, S); 13] = [
     (Tab::Appearance, Glyph::Palette, S::Appearance),
     (Tab::Glass, Glyph::Drop, S::Glass),
     (Tab::Dock, Glyph::DockShape, S::Dock),
@@ -56,7 +60,8 @@ const TABS: [(Tab, Glyph, S); 12] = [
     (Tab::Music, Glyph::Play, S::Music),
     (Tab::Notices, Glyph::Bell, S::Notices),
     (Tab::Launcher, Glyph::Search, S::TabLauncher),
-    (Tab::Widgets, Glyph::Grid, S::WidgetsLabel),
+    (Tab::Desktop, Glyph::Picture, S::WidgetsLabel),
+    (Tab::Widgets, Glyph::Grid, S::WidgetsTab),
     (Tab::Plugins, Glyph::Plug, S::Plugins),
     (Tab::Snow, Glyph::Snowman, S::TabSnow),
     (Tab::Updates, Glyph::Download, S::TabUpdates),
@@ -134,7 +139,8 @@ impl SettingsView {
             Tab::Notices => notices(ui, &mut p, c, m.notices_denied),
             Tab::Dock => dock(ui, &mut p, c),
             Tab::Bar => bar(ui, &mut p, c, m),
-            Tab::Widgets => widgets(ui, &mut p, c, self.edit.as_ref()),
+            Tab::Desktop => desktop(ui, &mut p, c),
+            Tab::Widgets => widgets(ui, &mut p, c, m, self.widget, self.edit.as_ref()),
             Tab::Plugins => plugins(ui, &mut p, c, m, self.edit.as_ref()),
             Tab::Launcher => launcher(ui, &mut p, c),
             Tab::Snow => snow(ui, &mut p, c),
@@ -620,40 +626,143 @@ fn screens(path: &'static str, now: Screens) -> Vec<(S, bool, Action)> {
     [(S::ScreenAll, Screens::All), (S::ScreenPrimary, Screens::Primary)].map(|(s, v)| (s, now == v, text(path, v.key()))).to_vec()
 }
 
-fn widgets(ui: &mut Ui, p: &mut Page, c: &Config, edit: Option<&(Written, Field)>) {
+fn desktop(ui: &mut Ui, p: &mut Page, c: &Config) {
     let g = p.group(ui, 2);
     let icons = |s, v: DeskIcons| (s, c.desktop.icons == v, text("desktop.icons", v.key()));
     let all = vec![icons(S::DeskWindows, DeskIcons::Windows), icons(S::DeskOwn, DeskIcons::Own), icons(S::DeskNone, DeskIcons::None)];
     p.choice(ui, g, 1, S::DeskIcons, "desk-icons", 300.0, all);
+    show_widgets(ui, p, g, c);
+    p.hint(ui, S::DeskHint);
+    p.link(ui, S::ResetPlaces, Action::TidyDesk);
+    p.link(ui, S::ChooseWidgets, Action::Tab(Tab::Widgets));
+}
+
+fn show_widgets(ui: &mut Ui, p: &Page, g: Rect, c: &Config) {
     p.switch(ui, g, 0, S::ShowWidgets, c.widgets.enabled, Action::Set("widgets.enabled", Setting::Flag(!c.widgets.enabled)));
-    let name = |w: Widget| match w {
-        Widget::Clock => S::WidgetClock,
-        Widget::Calendar => S::WidgetCalendar,
-        Widget::System => S::WidgetSystem,
-        Widget::Dial => S::WidgetDial,
-        Widget::Weather => S::WidgetWeather,
-        Widget::Media => S::WidgetMedia,
-        Widget::World => S::WidgetWorld,
-        Widget::Sun => S::WidgetSun,
-        Widget::Network => S::WidgetNetwork,
-        Widget::Disks => S::WidgetDisks,
-        Widget::Date => S::WidgetDate,
-        Widget::Memory => S::Memory,
+}
+
+fn widget(w: Widget) -> (Glyph, S) {
+    match w {
+        Widget::Clock => (Glyph::Digits, S::WidgetClock),
+        Widget::Calendar => (Glyph::Calendar, S::WidgetCalendar),
+        Widget::System => (Glyph::Processor, S::WidgetSystem),
+        Widget::Dial => (Glyph::Clock, S::WidgetDial),
+        Widget::Weather => (Glyph::SunCloud, S::WidgetWeather),
+        Widget::Media => (Glyph::Music, S::WidgetMedia),
+        Widget::World => (Glyph::Globe, S::WidgetWorld),
+        Widget::Sun => (Glyph::Sun, S::WidgetSun),
+        Widget::Network => (Glyph::Wifi3, S::WidgetNetwork),
+        Widget::Disks => (Glyph::Disk, S::WidgetDisks),
+        Widget::Date => (Glyph::Note, S::WidgetDate),
+        Widget::Memory => (Glyph::Memory, S::Memory),
+    }
+}
+
+/// One widget at a time: all of them to choose from, the one that was chosen as it is on the desktop, and what can be set about it.
+fn widgets(ui: &mut Ui, p: &mut Page, c: &Config, m: &Model, now: Widget, edit: Option<&(Written, Field)>) {
+    const ACROSS: usize = 6;
+    const TALL: f32 = 50.0;
+    let t = ui.t;
+    if !c.widgets.enabled {
+        let g = p.group(ui, 1);
+        show_widgets(ui, p, g, c);
+    }
+    let step = p.a.w / ACROSS as f32;
+    for (i, w) in Widget::ALL.iter().enumerate() {
+        let r = Rect::new(p.a.x + (i % ACROSS) as f32 * step, p.y + (i / ACROSS) as f32 * (TALL + 4.0), step - 4.0, TALL);
+        let ((glyph, name), on) = (widget(*w), *w == now);
+        let (nid, label) = (id(("widget", i)), ui.tr(name));
+        let touch = ui.node(Node {
+            id: nid,
+            rect: r,
+            role: Role::Choice,
+            label: label.into(),
+            action: Some(Action::TuneWidget(*w)),
+            alt: None,
+            checked: Some(on),
+            range: None,
+        });
+        if on {
+            ui.d.fill(r, 12.0, t.press);
+        }
+        ui.wash(r, 12.0, touch, t.text);
+        let there = c.widgets.items.contains(w);
+        let ink = if on || there { t.text } else { t.text_dim.fade(0.75) };
+        ui.d.glyph(glyph, Rect::new(r.x + (r.w - 19.0) * 0.5, r.y + 8.0, 19.0, 19.0), ink);
+        ui.d.text(label, CAPTION, Rect::new(r.x + 3.0, r.y + 30.0, r.w - 6.0, 15.0), Align::Center, ink);
+        if there {
+            // It is on the desktop.
+            ui.d.fill(Rect::new(r.right() - 13.0, r.y + 8.0, 5.0, 5.0), 2.5, t.accent);
+        }
+        ui.focus_ring(nid, r, 12.0);
+    }
+    p.y += Widget::ALL.len().div_ceil(ACROSS) as f32 * (TALL + 4.0) + 8.0;
+
+    // As it is on the desktop, on the same glass. Nothing in it answers, but for what asks for a city.
+    let (w, h) = super::widgets::size(now);
+    let beside = Rect::new(p.a.right() - 128.0, p.y, 128.0, h);
+    let own = ui.nodes.len();
+    super::widgets::draw(ui, Rect::new(p.a.x + (beside.x - 14.0 - p.a.x - w) * 0.5, p.y, w, h), now, m);
+    let mut shown = ui.nodes.split_off(own);
+    shown.retain(|n| n.action == Some(Action::EditCity));
+    ui.nodes.extend(shown);
+    let (label, on) = (ui.tr(S::OnDesktop), c.widgets.items.contains(&now));
+    ui.d.text(label, BODY_MEDIUM, Rect::new(beside.x, beside.y + 50.0, beside.w, 20.0), Align::Center, t.text);
+    ui.toggle(id("on-desktop"), Rect::new(beside.x + (beside.w - 42.0) * 0.5, beside.y + 78.0, 42.0, 24.0), label, on, Action::Widget(now));
+    p.y += h + 14.0;
+
+    let usual = WidgetLook::default();
+    let look = c.widgets.looks.get(&now).unwrap_or(&usual);
+    let ground = look.ground(now);
+    let coloured = ground == Ground::Color;
+    // What has something that stands out.
+    let marked = !matches!(now, Widget::Weather | Widget::Sun | Widget::World | Widget::Media);
+    let sky = matches!(now, Widget::Weather | Widget::Sun);
+    let own = Color::parse(&look.color).is_none();
+    // How strong a cover is, is its own business.
+    let strong = coloured && !(now == Widget::Media && own);
+    let g = p.group(ui, 1 + coloured as usize + strong as usize + marked as usize + sky as usize);
+    let name = match now {
+        _ if sky => S::GroundSky,
+        Widget::Media => S::IslandCover,
+        _ => S::GroundColor,
     };
-    let l = ui.lang;
-    let items = Widget::ALL.iter().map(|w| (name(*w).get(l), c.widgets.items.contains(w), Action::Widget(*w))).collect();
-    p.pills(ui, "Widgets", items);
-    if c.widgets.items.contains(&Widget::World) {
+    let of = |s, v: Ground| (s, ground == v, Action::Dress("ground", Setting::Text(v.key().into())));
+    let grounds = vec![
+        of(S::GroundGlass, Ground::Glass),
+        of(if own { name } else { S::GroundColor }, Ground::Color),
+        of(S::GroundNone, Ground::None),
+    ];
+    p.choice(ui, g, 0, S::WidgetGround, "widget-ground", 300.0, grounds);
+    let mut row = 1;
+    let auto = t.accent;
+    if coloured {
+        p.colors(ui, g, row, S::WidgetColor, &look.color, auto, |v| Action::Dress("color", Setting::Text(v.into())));
+        row += 1;
+    }
+    if strong {
+        let k = look.strength;
+        p.slide(ui, g, row, S::MusicStrength, Range { value: k, min: 0.1, max: 1.0 }, pct(k), |v| {
+            Action::Dress("strength", Setting::Number(v))
+        });
+        row += 1;
+    }
+    if marked {
+        p.colors(ui, g, row, S::Accent, &look.accent, auto, |v| Action::Dress("accent", Setting::Text(v.into())));
+        row += 1;
+    }
+    if sky {
+        let writing = edit.filter(|e| e.0 == Written::City).map(|e| &e.1);
+        p.field(ui, (g, row), S::City, &c.weather.city, S::CityNone, writing, Action::EditCity);
+    }
+    // There is no room for them and for the switch above.
+    if now == Widget::World && c.widgets.enabled {
+        let l = ui.lang;
         let shown = &c.widgets.cities[..c.widgets.cities.len().min(4)];
         let cities = City::ALL.iter().map(|k| (k.name(l), shown.contains(k), Action::City(*k))).collect();
         let title = ui.tr(S::Cities);
         p.pills(ui, title, cities);
     }
-    let g = p.group(ui, 1);
-    let writing = edit.filter(|e| e.0 == Written::City).map(|e| &e.1);
-    p.field(ui, (g, 0), S::City, &c.weather.city, S::CityNone, writing, Action::EditCity);
-    p.hint(ui, S::DeskHint);
-    p.link(ui, S::ResetPlaces, Action::TidyDesk);
 }
 
 fn bar(ui: &mut Ui, p: &mut Page, c: &Config, m: &Model) {
@@ -796,6 +905,29 @@ fn plugins(ui: &mut Ui, p: &mut Page, c: &Config, m: &Model, edit: Option<&(Writ
                 State::On => S::FirefoxOn,
                 State::Leaving => S::FirefoxLeaving,
                 State::Off => S::FirefoxHint,
+            },
+        );
+    }
+    if let Some(state) = m.discord {
+        let on = state == discord::State::On;
+        let (does, what) = match (on, m.discord_waits) {
+            (true, _) => (S::TakeOff, Dress::Off),
+            (_, None) => (S::Apply, Dress::Warn),
+            (_, Some(Wait::Warned)) => (S::ApplyAnyway, Dress::On),
+            // Already warned.
+            _ => (S::Apply, Dress::On),
+        };
+        let g = p.group(ui, 1);
+        p.button(ui, (g, 0), S::Discord, does, Action::Discord(what));
+        p.hint(
+            ui,
+            match m.discord_waits {
+                Some(Wait::Warned) => S::DiscordWarning,
+                Some(Wait::Vencord) => S::DiscordVencord,
+                Some(Wait::Running) => S::DiscordRunning,
+                Some(Wait::Failed) => S::DiscordFailed,
+                None if on => S::DiscordOn,
+                None => S::DiscordHint,
             },
         );
     }
@@ -965,4 +1097,57 @@ fn general(ui: &mut Ui, p: &mut Page, c: &Config, m: &Model) {
     p.link(ui, S::OpenConfig, Action::OpenConfig);
     p.link(ui, S::ProbeMenu, Action::OpenProbe);
     p.link(ui, S::Quit, Action::Quit);
+}
+
+#[cfg(test)]
+mod tests {
+    use oedess_core::style::System;
+    use oedess_core::text::Lang;
+
+    use super::*;
+    use crate::gfx::draw::Target;
+    use crate::paint::{Env, Painter};
+    use crate::ui::{Fades, Input};
+
+    #[test]
+    fn whatever_a_widget_is_made_of_its_page_holds_it() {
+        let mut p = Painter::new("Segoe UI", 1.0).unwrap();
+        let size = size();
+        let tex = p.gfx.texture(size.0 as u32, size.1 as u32, None, true).unwrap();
+        let rtv = tex.rtv.clone().unwrap();
+        let m = Model::default();
+        let page = Rect::new(MARGIN, MARGIN, WIDTH, HEIGHT);
+        for (w, enabled) in Widget::ALL.iter().flat_map(|w| [(*w, true), (*w, false)]) {
+            for (lang, ground) in [Lang::Fr, Lang::En].into_iter().flat_map(|l| Ground::ALL.iter().map(move |g| (l, *g))) {
+                let mut c = Config::default();
+                c.widgets.enabled = enabled;
+                c.widgets.looks.insert(w, WidgetLook { ground: Some(ground), color: "#ff5a5f".into(), ..Default::default() });
+                let theme = Theme::resolve(&c, &System::default());
+                let mut v = SettingsView { reveal: Reveal::done(), tab: Tab::Widgets, widget: w, ..Default::default() };
+                let (input, mut fades) = (Input::default(), Fades::default());
+                let target = Target { rtv: &rtv, size, origin: (0.0, 0.0), scale: 1.0, clear: true, backdrop: [0.0; 4] };
+                let env = Env {
+                    backdrop: None,
+                    theme: &theme,
+                    lang,
+                    input: &input,
+                    fades: &mut fades,
+                    dt: 1.0,
+                    still: true,
+                    lamp: false,
+                    picture: 0.0,
+                };
+                let nodes = p.paint(&target, env, |ui| v.draw(ui, &c, &m)).unwrap().nodes;
+                let mut seen = std::collections::HashSet::new();
+                for n in &nodes {
+                    let r = n.rect;
+                    assert!(seen.insert(n.id), "{w:?}: two of {n:?}");
+                    let inside = r.x >= page.x && r.right() <= page.right() && r.y >= page.y && r.bottom() <= page.bottom();
+                    assert!(inside, "{w:?} {ground:?} {lang:?}: {n:?}");
+                }
+                assert!(nodes.iter().any(|n| n.action == Some(Action::Widget(w))));
+                assert_eq!(nodes.iter().filter(|n| matches!(n.action, Some(Action::Dress("ground", _)))).count(), 3);
+            }
+        }
+    }
 }

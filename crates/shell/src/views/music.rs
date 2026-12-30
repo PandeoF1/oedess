@@ -129,6 +129,10 @@ pub enum Tune {
     Sleep(u32),
     Link(String),
     Put(&'static str, Put),
+    /// The library is this wide, from the edge of the window: narrow, it shows covers only, and then nothing.
+    Side(f32),
+    /// It goes, or comes back as it was.
+    Fold,
     Theme(usize),
     /// A whole glass, or that of the other windows.
     Kind(Option<&'static Recipe>),
@@ -325,6 +329,28 @@ impl Music {
     }
 }
 
+/// The library with nothing but covers.
+const SLIM: f32 = 72.0;
+/// A window that is not even this wide has no room for a library.
+const TIGHT: f32 = 520.0;
+/// Names one line of which would hold nothing are better left out.
+const NAMES: f32 = 200.0;
+
+/// What becomes of the library when its edge is carried to `x`.
+pub fn side_at(x: f32) -> (Side, Option<f32>) {
+    let wide = x - GAP;
+    match () {
+        _ if wide < SLIM * 0.6 => (Side::Off, None),
+        _ if wide < (SLIM + NAMES) * 0.5 => (Side::Slim, None),
+        _ => (Side::Wide, Some(wide.clamp(NAMES, 420.0).round())),
+    }
+}
+
+/// The edge of the library, that one can carry.
+pub fn side_edge() -> u64 {
+    id("music-edge")
+}
+
 /// Where everything goes in a window of this size.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Layout {
@@ -345,9 +371,10 @@ pub fn layout((w, h): (f32, f32), c: &Wishes, open: bool) -> Layout {
     let slim = c.side == Side::Slim || w < 860.0;
     let wide = match c.side {
         Side::Off => 0.0,
-        _ if w < 520.0 => 0.0,
-        _ if slim => 72.0,
-        _ => 244.0,
+        _ if w < TIGHT => 0.0,
+        _ if slim => SLIM,
+        // What it takes more than usual, it takes from a window that has it.
+        _ => c.side_width.min(w - 616.0),
     };
     let side = (wide > 0.0).then(|| Rect::new(GAP, GAP, wide, h - 2.0 * GAP));
     let x = side.map_or(0.0, |s| s.right());
@@ -434,6 +461,7 @@ impl MusicView<'_> {
         let mut depth = (bottom + 18.0 - top, 0.0);
         if let Some(r) = l.side {
             depth.1 = self.side(ui, r, l.slim);
+            self.edge(ui, r, size.0);
         }
         self.m.depth.set(depth);
         self.bar(ui, l.body, depth.0, self.m.scroll.value);
@@ -1010,6 +1038,11 @@ impl MusicView<'_> {
             return;
         }
         let mut x = r.x + 12.0;
+        if width >= TIGHT {
+            let label = ui.tr(S::MusicFold);
+            ui.icon_button(id("music-fold"), Rect::new(x, 9.0, 30.0, 30.0), Glyph::Sidebar, 17.0, label, act(Tune::Fold));
+            x += 36.0;
+        }
         for (g, s, by, some) in
             [(Glyph::Left, S::GoBack, -1, !self.m.back.is_empty()), (Glyph::Right, S::GoForward, 1, !self.m.forward.is_empty())]
         {
@@ -1220,6 +1253,29 @@ impl MusicView<'_> {
             );
         }
         at - start
+    }
+
+    /// Between the library and the page: it can be carried.
+    fn edge(&self, ui: &mut Ui, r: Rect, width: f32) {
+        let (nid, label) = (side_edge(), ui.tr(S::MusicEdge));
+        let grip = Rect::new(r.right() - 1.0, r.y + 40.0, GAP + 2.0, r.h - 80.0);
+        let touch = ui.node(Node {
+            id: nid,
+            rect: grip,
+            role: Role::Slider,
+            label: label.into(),
+            action: None,
+            alt: None,
+            checked: None,
+            range: Some((Range { value: r.right(), min: 0.0, max: width }, |v| act(Tune::Side(v)))),
+        });
+        let seen = touch.hover.max(if touch.press { 1.0 } else { 0.0 });
+        if seen > 0.01 {
+            let (x, y) = grip.center();
+            let c = if touch.press { ui.t.accent } else { ui.t.text.alpha(0.45) };
+            ui.d.fill(Rect::new(x - 1.5, y - 24.0, 3.0, 48.0), 1.5, c.fade(seen));
+        }
+        ui.focus_ring(nid, grip, 5.0);
     }
 
     fn deck(&self, ui: &mut Ui, r: Rect) {
@@ -1454,17 +1510,29 @@ mod tests {
     fn everything_has_its_place_whatever_the_size() {
         for side in [Side::Wide, Side::Slim, Side::Off] {
             for player in [Deck::Bottom, Deck::Top] {
-                let c = Wishes { side, player, ..Wishes::default() };
-                for size in [(360.0, 320.0), (600.0, 480.0), (1180.0, 760.0), (3440.0, 1400.0)] {
+                for (side_width, size) in [200.0, 244.0, 420.0]
+                    .iter()
+                    .flat_map(|w| [(360.0, 320.0), (600.0, 480.0), (1000.0, 700.0), (1180.0, 760.0), (3440.0, 1400.0)].map(|s| (*w, s)))
+                {
+                    let c = Wishes { side, side_width, player, ..Wishes::default() };
                     let l = layout(size, &c, true);
                     let deck = l.deck.unwrap();
                     assert!(!l.body.intersects(&deck), "{size:?}");
                     assert!(l.side.is_none_or(|s| !s.intersects(&l.body) && !s.intersects(&deck)), "{size:?}");
                     assert!(l.body.right() <= size.0 && l.body.bottom() <= size.1 && deck.bottom() <= size.1 && l.body.h > 100.0);
                 }
-                assert_eq!(layout((800.0, 600.0), &c, false).side, None);
+                assert_eq!(layout((800.0, 600.0), &Wishes { side, player, ..Wishes::default() }, false).side, None);
             }
         }
+    }
+
+    #[test]
+    fn the_library_follows_its_edge() {
+        assert_eq!(side_at(0.0), (Side::Off, None));
+        assert_eq!(side_at(GAP + SLIM), (Side::Slim, None));
+        assert_eq!(side_at(GAP + 244.0), (Side::Wide, Some(244.0)));
+        assert_eq!(side_at(GAP + 160.0), (Side::Wide, Some(NAMES)));
+        assert_eq!(side_at(2000.0), (Side::Wide, Some(420.0)));
     }
 
     #[test]

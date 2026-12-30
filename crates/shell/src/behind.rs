@@ -16,7 +16,7 @@ use windows::Graphics::Capture::*;
 use windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
 use windows::Graphics::DirectX::DirectXPixelFormat;
 use windows::Graphics::SizeInt32;
-use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
+use windows::Win32::Foundation::{E_INVALIDARG, HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
 use windows::Win32::Graphics::Dxgi::IDXGIDevice;
@@ -179,11 +179,12 @@ impl Behind {
         })
     }
 
-    /// Lists the windows behind `me` again, that shows `area` of the desktop. `own` is the window itself.
-    pub fn look(&mut self, me: HWND, own: RECT, area: RECT) -> Result<()> {
+    /// Lists the windows behind `me` again, that shows `area` of the desktop. `own` is the window itself. `first`: as if it were before
+    /// all others, where it is about to be.
+    pub fn look(&mut self, me: HWND, own: RECT, area: RECT, first: bool) -> Result<()> {
         (self.resting, self.looked) = (false, area);
         unsafe {
-            let mut above = GetWindow(me, GW_HWNDPREV).ok();
+            let mut above = GetWindow(me, GW_HWNDPREV).ok().filter(|_| !first);
             while let Some(h) = above {
                 // Those that let something through, as what appears while a window is being moved, do not hide it.
                 if let What::Window(r, true) = what(h)
@@ -207,8 +208,13 @@ impl Behind {
             // What hides everything below, as far as it goes.
             let mut hide: Vec<RECT> = Vec::new();
             self.open = true;
-            let mut below = GetWindow(me, GW_HWNDNEXT).ok();
+            let mut below = if first { GetTopWindow(None) } else { GetWindow(me, GW_HWNDNEXT) }.ok();
             while let Some(h) = below {
+                // Those that are always on top stay there.
+                if first && (h == me || GetWindowLongPtrW(h, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0) {
+                    below = GetWindow(h, GW_HWNDNEXT).ok();
+                    continue;
+                }
                 match what(h) {
                     What::Desktop => break,
                     What::Window(r, whole) if overlap(&r, &area) && !self.mute.contains(&(h.0 as isize)) => {
@@ -257,6 +263,8 @@ impl Behind {
                         Ok(l) => self.layers.push(l),
                         Err(_) if GetWindow(h, GW_HWNDNEXT).is_err() => {}
                         Err(_) if !GetPropW(h, DESKTOP).is_invalid() => self.mute.push(h.0 as isize),
+                        // Nor for giving up on all of them.
+                        Err(e) if e.code() == E_INVALIDARG => self.mute.push(h.0 as isize),
                         Err(e) => return Err(e),
                     },
                 }
@@ -277,6 +285,11 @@ impl Behind {
     /// There is something to show: one window at least, or nothing but the wallpaper. The others may still be on their way.
     pub fn some(&self) -> bool {
         self.layers.is_empty() || self.layers.iter().any(|l| l.frame.is_some())
+    }
+
+    /// Every window there has shown itself.
+    pub fn whole(&self) -> bool {
+        self.layers.iter().all(|l| l.frame.is_some())
     }
 
     /// When to list the windows again because one of them shows nothing.

@@ -262,6 +262,8 @@ pub const WM_RELOAD: u32 = WM_APP + 22;
 pub const WM_POSE: u32 = WM_APP + 25;
 /// Something has started, or ended, that moves in place of the wallpaper.
 pub const WM_LOOK: u32 = WM_APP + 26;
+/// One of our windows is about to come to the front. See `sys::suite::ready`.
+pub const WM_READY: u32 = WM_APP + 27;
 
 unsafe extern "system" fn host_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     let r = match m {
@@ -291,6 +293,15 @@ unsafe fn border(h: HWND) -> i32 {
     unsafe {
         let dpi = GetDpiForWindow(h);
         GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi)
+    }
+}
+
+thread_local!(static SIDEWAYS: Cell<bool> = const { Cell::new(false) });
+
+/// The pointer is on something that goes left and right.
+pub fn sideways(on: bool) {
+    if SIDEWAYS.replace(on) != on {
+        unsafe { SetCursor(LoadCursorW(None, if on { IDC_SIZEWE } else { IDC_ARROW }).ok()) };
     }
 }
 
@@ -339,6 +350,10 @@ unsafe extern "system" fn app_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                 let k = GetDpiForWindow(h).max(96) as i32;
                 (*(lp.0 as *mut MINMAXINFO)).ptMinTrackSize = POINT { x: 520 * k / 96, y: 340 * k / 96 };
                 LRESULT(0)
+            }
+            WM_SETCURSOR if SIDEWAYS.get() && lp.0 as u32 & 0xffff == HTCLIENT => {
+                SetCursor(LoadCursorW(None, IDC_SIZEWE).ok());
+                LRESULT(1)
             }
             WM_ENTERSIZEMOVE => {
                 MODAL.set(true);

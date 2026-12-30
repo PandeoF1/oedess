@@ -200,7 +200,12 @@ pub fn entries(kind: MenuKind, l: Lang, space: Space) -> Vec<Entry> {
         }
         // Their entries come from Windows, or from the application itself.
         MenuKind::Card(w) => {
-            vec![Entry::new(S::RemoveWidget.get(l), "", Action::Widget(w)), Entry::new(S::ChooseWidgets.get(l), "", Action::ChooseWidgets)]
+            vec![
+                Entry::new(S::TuneWidget.get(l), "", Action::TuneWidget(w)),
+                Entry::new(S::RemoveWidget.get(l), "", Action::Widget(w)),
+                Entry::rule(),
+                Entry::new(S::ChooseWidgets.get(l), "", Action::ChooseWidgets),
+            ]
         }
         MenuKind::Snow => vec![
             Entry::new(S::SweepSnow.get(l), "", Action::Sweep),

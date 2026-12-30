@@ -4,6 +4,23 @@ What changed for the people who use oedess, version by version. [En français](d
 
 The dates are those of the work. What can be downloaded is on the [releases page](https://github.com/PandeoF1/oedess/releases).
 
+## Next
+
+### Added
+
+- A page for the widgets in the settings: each one is previewed there, and has its own background (glass, color or none), color and accent. A right click on a widget leads to it.
+- **Glass for Discord**, in Settings, Extensions. It needs Vencord, a separate project. Discord forbids modified apps: oedess says so before anything changes.
+- Music: the edge of the library can be dragged, down to its covers or to nothing. A button and Ctrl+B hide it.
+
+### Changed
+
+- The weather and the sun are on the same glass as the other widgets. The color of the sky is now a choice.
+
+### Fixed
+
+- A window of ours that came to the front showed what had been behind it for a moment, up to a second. It is now drawn before it goes there.
+- An application carried past the separator of the dock leaves it when it is not open, instead of coming back.
+
 ## 0.6.1 - 2026-12-30
 
 ### Fixed

@@ -20,6 +20,9 @@ impl App {
 
     pub(super) fn redraw_desk(&mut self) {
         self.screens.iter_mut().for_each(Screen::redraw_widgets);
+        if self.tried().is_some() {
+            self.redraw_settings();
+        }
     }
 
     /// Gives the keyboard to the desktop of monitor `i`.
