@@ -4,6 +4,12 @@ What changed for the people who use oedess, version by version. [En français](d
 
 The dates are those of the work. What can be downloaded is on the [releases page](https://github.com/PandeoF1/oedess/releases).
 
+## Next
+
+### Fixed
+
+- An application carried past the separator of the dock leaves it when it is not open, instead of coming back.
+
 ## 0.6.1 - 2026-12-30
 
 ### Fixed

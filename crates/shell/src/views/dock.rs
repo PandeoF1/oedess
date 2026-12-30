@@ -224,8 +224,9 @@ impl DockView {
                 self.slots.swap(i, i + 1);
                 return true;
             }
-            // Beyond it are only applications that are open.
-            if me.pinned && !n.item.pinned && me.running && x > rule {
+            // Beyond it are only applications that are open: another one is taken out of the dock there. One that comes from the
+            // launcher is not, that is the opposite of what it came for.
+            if me.pinned && !n.item.pinned && (me.running || d.pinned) && x > rule {
                 self.slots[i].item.pinned = false;
                 return true;
             }
@@ -503,7 +504,8 @@ impl DockView {
                 let far = (d.up - base - t.dock_pad - size * 0.5).min(thick - size * 1.1 - base - t.dock_pad);
                 (cx, size, lift) = (d.x + d.grab, size * 1.06, (lift + 8.0).max(if d.up > base + bar_h { far } else { 0.0 }));
             }
-            let leaving = dragged.is_some_and(|d| d.up > self.span.2 + PULL && d.pinned);
+            let out = !s.item.pinned && !s.item.running;
+            let leaving = dragged.is_some_and(|d| d.pinned && (out || d.up > self.span.2 + PULL));
             if size < 2.0 {
                 continue;
             }
@@ -807,6 +809,10 @@ mod tests {
             // Open ones have their own side, and come over.
             assert_eq!(take(&["A", "B", "c.", "d."], "d", "c"), ("A B d c".into(), false), "{edge:?}");
             assert_eq!(take(&["A", "B", "c.", "d."], "d", "A"), ("d A B c".into(), true), "{edge:?}");
+            assert_eq!(take(&["A.", "B", "c.", "d."], "A", "c"), ("B c A d".into(), false), "{edge:?}");
+            // One that is not open has no place there: it leaves the dock.
+            assert_eq!(take(&["A", "B", "c."], "B", "c"), ("A c B".into(), false), "{edge:?}");
+            assert_eq!(take(&["A", "B", "c.", "d."], "A", "c"), ("B c A d".into(), false), "{edge:?}");
         }
     }
 }

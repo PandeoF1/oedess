@@ -4,6 +4,12 @@ Ce qui change pour ceux qui utilisent oedess, version par version. [In English](
 
 Les dates sont celles du travail. Ce qui peut être téléchargé se trouve sur la [page des versions](https://github.com/PandeoF1/oedess/releases).
 
+## Prochaine version
+
+### Corrigé
+
+- Une application glissée au-delà du séparateur du dock en sort quand elle n'est pas ouverte, au lieu de revenir.
+
 ## 0.6.1 - 2026-12-30
 
 ### Corrigé
