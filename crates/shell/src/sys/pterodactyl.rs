@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use oedess_core::json::Json;
 use oedess_core::pterodactyl::*;
+use oedess_core::racks::Racks;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize,
@@ -59,6 +60,20 @@ impl Account {
         let file = file();
         let _ = file.parent().map(std::fs::create_dir_all);
         std::fs::write(file, sealed).is_ok()
+    }
+
+    /// The order one has put the servers of this panel in.
+    pub fn racks(&self) -> Racks {
+        std::fs::read_to_string(self.racks_file()).map_or_else(|_| Racks::default(), |t| Racks::read(&t))
+    }
+
+    pub fn arranged(&self, r: &Racks) {
+        let _ = std::fs::write(self.racks_file(), r.write());
+    }
+
+    fn racks_file(&self) -> std::path::PathBuf {
+        let host = self.panel.split_once("://").map_or("", |p| p.1).replace(':', "_");
+        file().with_file_name(format!("servers-{host}.txt"))
     }
 
     pub fn forget() {

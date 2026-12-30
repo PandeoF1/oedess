@@ -17,7 +17,8 @@ use super::*;
 use crate::sys::apps;
 use crate::sys::pterodactyl::{Account, Ask, Console, Ear, LONGEST, News, Power, Tell, Told, Web, Work};
 use crate::views::servers::{
-    Door, Folder, Haul, Layout, Paper, Past, Servers, ServersView, Wish, Writing, grid, layout, reason, rows, screen, sheet,
+    Carry, Door, Folder, Haul, Held, Layout, Line, Paper, Past, Servers, ServersView, Wish, Writing, grid, layout, reason, rows, screen,
+    sheet,
 };
 use crate::views::terminal::inside;
 
@@ -137,6 +138,7 @@ impl Board {
 
     fn enter(&mut self, a: Account) {
         self.m.address = a.panel.trim_start_matches("https://").to_owned();
+        self.m.racks = a.racks();
         let web = Web::new(a.clone(), self.tell.clone());
         web.ask(Ask::Servers);
         (self.web, self.account) = (Some(web), Some(a));
@@ -393,11 +395,14 @@ impl Suite {
                 }
                 let id = b.id();
                 b.m.all = all;
+                b.m.racks.welcome(b.m.all.iter().map(|s| s.id.as_str()));
                 match b.m.all.iter().position(|s| Some(&s.id) == id.as_ref()) {
                     Some(n) => b.m.at = Some(n),
                     None => {
                         (b.m.at, b.console) = (None, None);
-                        b.choose(0, keep);
+                        // The one on top.
+                        let first = b.m.lines().iter().find_map(|l| if let Line::Server(n, _) = l.0 { Some(n) } else { None });
+                        b.choose(first.unwrap_or(0), keep);
                     }
                 }
                 b.round_at = Some(Instant::now());
@@ -619,15 +624,29 @@ impl Suite {
     }
 
     pub(super) fn servers_pressed(&mut self, i: usize, at: (f32, f32), right: bool) {
-        let (clicks, held, l) = (self.wins[i].clicks.0, Mods::now(), self.servers_layout(i));
+        let (clicks, l) = (self.wins[i].clicks.0, self.servers_layout(i));
         let node = self.wins[i].s.nodes.iter().rev().find(|n| n.rect.contains(at.0, at.1) && n.action.is_some());
         let hit = node.and_then(|n| n.action.clone());
         let Some(b) = self.board(i) else { return };
         // A click elsewhere ends what was being written there.
-        if matches!(b.m.writing, Some((Writing::Name | Writing::Folder, _))) {
+        if matches!(b.m.writing, Some((Writing::Name | Writing::Folder | Writing::Group(_), _))) {
             self.servers_written(i, true);
             return self.wins[i].down = None;
         }
+        // The list of servers: something of it is taken along, or has a menu.
+        let held = match &hit {
+            Some(Action::Suite(Do::Servers(Wish::Choose(n)))) => b.m.all.get(*n).map(|s| Held::Server(s.id.clone())),
+            Some(Action::Suite(Do::Servers(Wish::Fold(g)))) => Some(Held::Group(*g)),
+            _ => None,
+        };
+        if right && b.m.door == Door::Open && (held.is_some() || hit.is_none() && l.list.contains(at.0, at.1)) {
+            return self.servers_list_menu(i, at, held);
+        }
+        if let Some(what) = held {
+            b.m.carry = Some(Carry { what, from: at, at, on: false });
+            return self.wins[i].down = None;
+        }
+        let held = Mods::now();
         if let Some(Action::Suite(Do::Servers(Wish::Pick(n)))) = hit {
             let already = b.m.folder.picked.contains(&n);
             if right {
@@ -696,7 +715,118 @@ impl Suite {
         self.board(i)?.m.paper.as_mut()?.text.as_mut()
     }
 
+    /// The new order is worth keeping.
+    fn servers_arranged(&mut self, i: usize) {
+        if let Some(b) = self.board(i)
+            && let Some(a) = b.account.clone().or_else(Account::load)
+        {
+            a.arranged(&b.m.racks);
+        }
+        self.wins[i].touch();
+    }
+
+    /// Whoever has gone elsewhere holds nothing any more.
+    pub(super) fn servers_let_go(&mut self, i: usize) {
+        if let Some(b) = self.board(i) {
+            b.m.carry = None;
+        }
+    }
+
+    /// What is carried through the list follows the hand. Returns whether something is.
+    fn servers_carries(&mut self, i: usize, at: (f32, f32)) -> bool {
+        let list = self.servers_layout(i).list;
+        let Some(b) = self.board(i) else { return false };
+        let Some(c) = &mut b.m.carry else { return false };
+        c.at = at;
+        c.on |= (at.0 - c.from.0).hypot(at.1 - c.from.1) > 6.0;
+        if c.on {
+            // Near an end of the list, what is beyond comes into sight.
+            if at.1 > list.bottom() - 24.0 {
+                b.m.scroll.target += 14.0;
+            } else if at.1 < list.y + 24.0 {
+                b.m.scroll.target -= 14.0;
+            }
+            // No click any more.
+            self.wins[i].s.input.pressed = None;
+            self.wins[i].touch();
+        }
+        true
+    }
+
+    pub(super) fn servers_released(&mut self, i: usize) {
+        let Some(l) = self.board(i).is_some_and(|b| b.m.carry.is_some()).then(|| self.servers_layout(i)) else { return };
+        let Some(b) = self.board(i) else { return };
+        // Let go far away from the list, it stays where it was.
+        let Some(c) = b.m.carry.take().filter(|c| c.on && c.at.0 < l.side.right() + 40.0) else { return };
+        let y = c.at.1 - l.list.y + b.m.scroll.value;
+        match c.what {
+            Held::Server(id) => {
+                let to = b.m.spot_at(y).0;
+                b.m.racks.put(&id, to);
+            }
+            Held::Group(g) => {
+                let to = b.m.group_at(y).0;
+                b.m.racks.shift(g, to);
+            }
+        }
+        self.servers_arranged(i);
+    }
+
+    /// What can be done with a server or a group in the list, without a mouse to carry it.
+    fn servers_list_menu(&mut self, i: usize, at: (f32, f32), of: Option<Held>) {
+        let l = self.lang;
+        let Some(b) = self.board(i) else { return };
+        let r = &b.m.racks;
+        let one = |s: S, w| Choice::new(s.get(l), "", Do::Servers(w));
+        let mut v = vec![];
+        match of {
+            Some(Held::Server(id)) => {
+                let Some((g, n)) = r.spot(&id) else { return };
+                if n > 0 {
+                    v.push(one(S::PteroUp, Wish::Put(id.clone(), (g, n - 1))));
+                }
+                if n + 1 < r.section(g).len() {
+                    v.push(one(S::PteroDown, Wish::Put(id.clone(), (g, n + 2))));
+                }
+                v.push(Choice::rule());
+                for (k, group) in r.groups.iter().enumerate().filter(|(k, _)| Some(*k) != g) {
+                    let name = S::PteroInto.get(l).replace("{}", &group.name);
+                    v.push(Choice::new(name, "", Do::Servers(Wish::Put(id.clone(), (Some(k), usize::MAX)))));
+                }
+                if g.is_some() {
+                    v.push(one(S::PteroOutOf, Wish::Put(id.clone(), (None, usize::MAX))));
+                }
+                v.push(one(S::PteroNewGroup, Wish::NewGroup(Some(id))));
+            }
+            Some(Held::Group(g)) => {
+                v.push(one(S::Rename, Wish::NameGroup(g)));
+                if g > 0 {
+                    v.push(one(S::PteroUp, Wish::Shift(g, g - 1)));
+                }
+                if g + 1 < r.groups.len() {
+                    v.push(one(S::PteroDown, Wish::Shift(g, g + 2)));
+                }
+                v.push(Choice::rule());
+                v.push(one(S::PteroUngroup, Wish::Ungroup(g)));
+            }
+            None => v.push(one(S::PteroNewGroup, Wish::NewGroup(None))),
+        }
+        if v[0].action.is_none() {
+            v.remove(0);
+        }
+        self.servers_pop(i, at, v);
+    }
+
+    fn servers_pop(&mut self, i: usize, at: (f32, f32), choices: Vec<Choice>) {
+        let w = &mut self.wins[i];
+        (w.pop, w.down) = (Some(Pop { at, choices }), None);
+        (w.s.input.focus, w.s.input.pressed) = (None, None);
+    }
+
     pub(super) fn servers_moved(&mut self, i: usize, at: (f32, f32)) {
+        if self.servers_carries(i, at) {
+            return;
+        }
         let w = &self.wins[i];
         let Some(from) = w.down.filter(|_| w.s.input.pressed.is_none() && w.clicks.0 == 1) else { return };
         if (from.0 - at.0).abs() + (from.1 - at.1).abs() < 3.0 {
@@ -780,6 +910,13 @@ impl Suite {
                 }
             }
             Writing::Folder if fine => b.work(Work::Folder(name)),
+            Writing::Group(g) => {
+                if keep {
+                    b.m.racks.rename(g, &f.text);
+                }
+                b.command();
+                self.servers_arranged(i);
+            }
             _ => {}
         }
         self.wins[i].touch();
@@ -813,6 +950,9 @@ impl Suite {
         let shortcut = m.ctrl && !m.alt;
         self.wins[i].touch();
         let Some(b) = self.board(i) else { return };
+        if vk == VK_ESCAPE && b.m.carry.take().is_some_and(|c| c.on) {
+            return self.wins[i].swallow = true;
+        }
         if shortcut && vk == VK_C && !b.m.files && b.m.picked.is_some() {
             self.wins[i].swallow = true;
             return self.servers_copy(i);
@@ -1074,9 +1214,7 @@ impl Suite {
             // Nothing between two groups of which one is empty.
             v.dedup_by(|a, b| a.action.is_none() && b.action.is_none());
         }
-        let w = &mut self.wins[i];
-        (w.pop, w.down) = (Some(Pop { at, choices: v }), None);
-        (w.s.input.focus, w.s.input.pressed) = (None, None);
+        self.servers_pop(i, at, v);
     }
 
     /// These files go into the folder in sight. Those that are there already are asked about.
@@ -1142,6 +1280,7 @@ impl Suite {
 
     pub(super) fn servers_act(&mut self, i: usize, w: Wish) {
         let (l, h, keep) = (self.lang, self.wins[i].s.hwnd, self.keep());
+        let list = self.servers_layout(i).list;
         self.wins[i].touch();
         let Some(b) = self.board(i) else { return };
         // It would take the file that is being written away.
@@ -1188,6 +1327,39 @@ impl Suite {
             Wish::Choose(n) if Some(n) != b.m.at => {
                 b.choose(n, keep);
                 self.name(i);
+            }
+            Wish::Fold(_) | Wish::NewGroup(_) | Wish::NameGroup(_) | Wish::Ungroup(_) | Wish::Put(..) | Wish::Shift(..) => {
+                let r = &mut b.m.racks;
+                let mut named = None;
+                match w {
+                    Wish::Fold(g) => {
+                        if let Some(g) = r.groups.get_mut(g) {
+                            g.folded = !g.folded;
+                        }
+                    }
+                    Wish::NewGroup(id) => {
+                        let g = r.add(S::PteroNewGroup.get(l));
+                        if let Some(id) = id {
+                            r.put(&id, (Some(g), 0));
+                        }
+                        named = Some(g);
+                    }
+                    Wish::NameGroup(g) => named = Some(g),
+                    Wish::Ungroup(g) => r.remove(g),
+                    Wish::Put(id, to) => r.put(&id, to),
+                    Wish::Shift(g, to) => r.shift(g, to),
+                    _ => {}
+                }
+                b.command();
+                if let Some(g) = named.filter(|g| *g < b.m.racks.groups.len()) {
+                    let name = b.m.racks.groups[g].name.clone();
+                    let all = name.len();
+                    b.m.writing = Some((Writing::Group(g), Field::new(name, all)));
+                    // It may be further down than one can see.
+                    let y = b.m.lines().iter().find(|x| x.0 == Line::Group(g)).map_or(0.0, |x| x.1);
+                    b.m.scroll.target = b.m.scroll.target.clamp((y + 90.0 - list.h).max(0.0).min(y), y);
+                }
+                self.servers_arranged(i);
             }
             Wish::Files(on) if on != b.m.files => {
                 b.m.files = on;

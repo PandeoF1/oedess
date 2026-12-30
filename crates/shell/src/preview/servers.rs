@@ -3,6 +3,7 @@
 use oedess_core::editor::Editor;
 use oedess_core::listing::Item;
 use oedess_core::pterodactyl::{Entry, Kind, Rights, Server, State, Usage};
+use oedess_core::racks::Racks;
 
 use crate::views::servers::{Door, Folder, Paper, Servers};
 
@@ -56,6 +57,7 @@ pub fn demo(scene: &str, (cols, rows): (usize, usize)) -> Servers {
         let address = format!("play.example.com:{port}");
         m.all.push(Server { id, name: name.into(), address, memory: 4 * gib, disk: 20 * gib, cpu: 200.0, ..Server::default() });
     }
+    m.racks = Racks::read("open\tMinecraft\nserver\t0\nserver\t1\nopen\tOthers\nserver\t2\nserver\t3\nfolded\tOld events\n");
     (m.at, m.rights, m.on) = (Some(0), Rights::all(), true);
     let usage = m.usage["0"];
     for i in 0..90 {

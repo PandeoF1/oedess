@@ -12,6 +12,7 @@ use oedess_core::geom::Rect;
 use oedess_core::listing::{self, Sort};
 use oedess_core::motion::Spring;
 use oedess_core::pterodactyl::{Closed, Entry, Kind, Rights, Server, State, Trouble, Usage, steps};
+use oedess_core::racks::{Racks, Spot};
 use oedess_core::text::{Lang, S, bytes, decimal, duration, rate};
 use oedess_core::vt::{Term, width};
 
@@ -44,6 +45,41 @@ pub enum Writing {
     Folder,
     /// Something in the file that is open.
     Find,
+    /// The name of a group of servers.
+    Group(usize),
+}
+
+/// Something of the list of servers.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Held {
+    Server(String),
+    Group(usize),
+}
+
+/// What the hand carries through the list.
+pub struct Carry {
+    pub what: Held,
+    pub from: (f32, f32),
+    pub at: (f32, f32),
+    /// It has moved: no click any more.
+    pub on: bool,
+}
+
+/// A row of the list of servers.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Line {
+    /// Which one of `all`, and where it stands.
+    Server(usize, Spot),
+    Group(usize),
+    /// A group nobody is in.
+    Empty(usize),
+}
+
+/// Where what is carried would go, as a line between two rows or as the row that takes it in.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Mark {
+    Between(f32),
+    Into(f32, f32),
 }
 
 /// What can be asked of this window.
@@ -55,6 +91,15 @@ pub enum Wish {
     Enter,
     Leave,
     Choose(usize),
+    /// Shows or hides the servers of a group.
+    Fold(usize),
+    /// With this server in it, if any.
+    NewGroup(Option<String>),
+    NameGroup(usize),
+    Ungroup(usize),
+    Put(String, Spot),
+    /// Before the group that is there now.
+    Shift(usize, usize),
     Files(bool),
     Power(Power),
     Copy(String),
@@ -213,6 +258,8 @@ pub struct Servers {
     /// What was typed cannot be right, and why.
     pub wrong: Option<S>,
     pub all: Vec<Server>,
+    pub racks: Racks,
+    pub carry: Option<Carry>,
     pub usage: HashMap<String, Usage>,
     pub at: Option<usize>,
     pub rights: Rights,
@@ -244,6 +291,8 @@ impl Default for Servers {
             trouble: None,
             wrong: None,
             all: vec![],
+            racks: Racks::default(),
+            carry: None,
             usage: HashMap::new(),
             at: None,
             rights: Rights::default(),
@@ -297,12 +346,80 @@ impl Servers {
     }
 
     pub fn list_depth(&self, r: Rect) -> f32 {
-        (self.all.len() as f32 * CARD - r.h + 4.0).max(0.0)
+        (self.lines().last().map_or(0.0, |(_, y, h)| y + h) - r.h + 4.0).max(0.0)
+    }
+
+    /// The rows of the list, each with where it begins and how high it is.
+    pub fn lines(&self) -> Vec<(Line, f32, f32)> {
+        let (mut out, mut y) = (vec![], 0.0);
+        let mut add = |l: Line, h: f32| {
+            out.push((l, y, h));
+            y += h;
+        };
+        let known = |g: Option<usize>| {
+            let one = move |(k, id): (usize, &String)| Some(Line::Server(self.all.iter().position(|s| s.id == *id)?, (g, k)));
+            self.racks.section(g).iter().enumerate().filter_map(one)
+        };
+        known(None).for_each(|l| add(l, CARD));
+        for (g, group) in self.racks.groups.iter().enumerate() {
+            add(Line::Group(g), HEADER);
+            if !group.folded {
+                let mut any = false;
+                known(Some(g)).for_each(|l| {
+                    any = true;
+                    add(l, CARD);
+                });
+                if !any {
+                    add(Line::Empty(g), HEADER);
+                }
+            }
+        }
+        out
+    }
+
+    /// Where a server let go at this height of the list goes.
+    pub fn spot_at(&self, y: f32) -> (Spot, Mark) {
+        let folded = |g: usize| self.racks.groups[g].folded;
+        let lines = self.lines();
+        for &(l, top, h) in &lines {
+            if y >= top + h {
+                continue;
+            }
+            return match l {
+                Line::Server(_, (g, k)) if y < top + h * 0.5 => ((g, k), Mark::Between(top)),
+                Line::Server(_, (g, k)) => ((g, k + 1), Mark::Between(top + h)),
+                // Its upper edge still belongs to what is above.
+                Line::Group(g) if y < top + h * 0.3 && (g == 0 || !folded(g - 1)) => {
+                    let above = g.checked_sub(1);
+                    ((above, self.racks.section(above).len()), Mark::Between(top))
+                }
+                Line::Group(g) => ((Some(g), if folded(g) { self.racks.section(Some(g)).len() } else { 0 }), Mark::Into(top, h)),
+                Line::Empty(g) => ((Some(g), 0), Mark::Into(top, h)),
+            };
+        }
+        // Below everything is outside of every group.
+        let end = lines.iter().filter(|(l, ..)| matches!(l, Line::Server(_, (None, _)))).map(|(_, y, h)| y + h).next_back();
+        ((None, self.racks.loose.len()), Mark::Between(end.unwrap_or(0.0)))
+    }
+
+    /// Before which group one let go at this height goes.
+    pub fn group_at(&self, y: f32) -> (usize, Mark) {
+        let lines = self.lines();
+        let end = lines.last().map_or(0.0, |(_, y, h)| y + h);
+        let tops: Vec<f32> = lines.iter().filter(|(l, ..)| matches!(l, Line::Group(_))).map(|l| l.1).collect();
+        for (g, top) in tops.iter().enumerate() {
+            if y < (top + tops.get(g + 1).unwrap_or(&end)) * 0.5 {
+                return (g, Mark::Between(*top));
+            }
+        }
+        (tops.len(), Mark::Between(end))
     }
 }
 
 /// Height of a server in the list.
 const CARD: f32 = 58.0;
+/// And of the name of a group.
+const HEADER: f32 = 32.0;
 
 /// Where everything is in a window of this size.
 #[derive(Clone, Copy, Debug)]
@@ -566,14 +683,34 @@ impl ServersView<'_> {
             let at = Rect::new(l.side.x + 14.0, l.side.y + 12.0, 22.0, 22.0);
             ui.d.glyph(Glyph::Pterodactyl, at, t.accent);
             let label = ui.tr(S::Pterodactyl);
-            ui.d.text(label, STRONG, Rect::new(at.right() + 9.0, at.y, l.side.w - 60.0, 22.0), Align::Left, t.text);
+            ui.d.text(label, STRONG, Rect::new(at.right() + 9.0, at.y, l.side.w - 90.0, 22.0), Align::Left, t.text);
+            let r = Rect::new(l.side.right() - 38.0, l.side.y + 9.0, 28.0, 28.0);
+            let label = ui.tr(S::PteroNewGroup);
+            ui.icon_button(id("new-group"), r, Glyph::Plus, 14.0, label, act(Wish::NewGroup(None)));
         }
+        let carry = m.carry.as_ref().filter(|c| c.on);
         let was = ui.d.clip.replace(l.list);
-        for (i, s) in m.all.iter().enumerate() {
-            let r = Rect::new(l.list.x, l.list.y + i as f32 * CARD - m.scroll.value, l.list.w, CARD - 4.0);
+        let top = l.list.y - m.scroll.value;
+        for (line, y, h) in m.lines() {
+            let r = Rect::new(l.list.x, top + y, l.list.w, h - 4.0);
             if r.bottom() < l.list.y || r.y > l.list.bottom() {
                 continue;
             }
+            let i = match line {
+                Line::Server(i, _) => i,
+                Line::Group(g) => {
+                    self.group(ui, l, r, g);
+                    continue;
+                }
+                Line::Empty(_) => {
+                    if !l.slim {
+                        let hint = ui.tr(S::PteroDropHere);
+                        ui.d.text(hint, CAPTION, Rect::new(r.x + 30.0, r.y, r.w - 36.0, r.h), Align::Left, t.text_dim.fade(0.8));
+                    }
+                    continue;
+                }
+            };
+            let s = &m.all[i];
             let (u, on) = (m.use_of(s), m.at == Some(i));
             let (state, c) = state_of(s, &u);
             let nid = id(("server", &s.id));
@@ -591,6 +728,10 @@ impl ServersView<'_> {
                 ui.d.fill(r, 11.0, t.text.alpha(if t.dark { 0.13 } else { 0.10 }));
             } else {
                 ui.wash(r, 11.0, touch, t.text);
+            }
+            if carry.is_some_and(|c| matches!(&c.what, Held::Server(id) if *id == s.id)) {
+                // It is in the hand.
+                ui.d.fill(r, 11.0, t.accent.alpha(0.18));
             }
             if l.slim {
                 // Its first letter, and how it is.
@@ -610,7 +751,33 @@ impl ServersView<'_> {
             ui.d.text(&under, CAPTION, Rect::new(r.x + 30.0, r.y + 27.0, r.w - 40.0, 18.0), Align::Left, t.text_dim);
             ui.focus_ring(nid, r, 11.0);
         }
+        if let Some(c) = carry {
+            let y = c.at.1 - top;
+            let mark = match c.what {
+                Held::Server(_) => m.spot_at(y).1,
+                Held::Group(_) => m.group_at(y).1,
+            };
+            match mark {
+                Mark::Between(y) => {
+                    let y = (top + y - 3.0).clamp(l.list.y, l.list.bottom() - 2.0);
+                    ui.d.fill(Rect::new(l.list.x + 4.0, y, l.list.w - 8.0, 2.0), 1.0, t.accent);
+                }
+                Mark::Into(y, h) => ui.d.stroke(Rect::new(l.list.x + 1.0, top + y, l.list.w - 2.0, h - 4.0), 10.0, 1.5, t.accent),
+            }
+        }
         ui.d.clip = was;
+        if let Some(c) = carry {
+            let name = match &c.what {
+                Held::Server(id) => m.all.iter().find(|s| s.id == *id).map(|s| s.name.as_str()),
+                Held::Group(g) => m.racks.groups.get(*g).map(|g| g.name.as_str()),
+            };
+            // Below the hand: where it goes stays in sight.
+            let name = name.unwrap_or_default();
+            let w = ui.d.measure(name, BODY_MEDIUM, 220.0).ceil() + 26.0;
+            let r = Rect::new(c.at.0 + 12.0, c.at.1 + 14.0, w, 30.0);
+            frame::sheet(ui, r, 10.0);
+            ui.d.text(name, BODY_MEDIUM, r.inset_xy(12.0, 0.0), Align::Left, t.text);
+        }
         let foot = Rect::new(l.side.x + 6.0, l.side.bottom() - 38.0, l.side.w - 12.0, 32.0);
         let label = ui.tr(S::PteroLeave);
         if l.slim {
@@ -622,6 +789,50 @@ impl ServersView<'_> {
         ui.d.glyph(Glyph::SignOut, Rect::new(foot.x + 9.0, foot.y + 9.0, 14.0, 14.0), t.text_dim);
         ui.d.text(label, BODY, Rect::new(foot.x + 30.0, foot.y, foot.w - 36.0, foot.h), Align::Left, t.text_dim);
         ui.focus_ring(id("leave"), foot, 10.0);
+    }
+
+    /// The name of a group, that shows and hides its servers.
+    fn group(&self, ui: &mut Ui, l: &Layout, r: Rect, g: usize) {
+        let (t, m) = (ui.t, self.m);
+        let group = &m.racks.groups[g];
+        let here = || group.all.iter().filter_map(|id| m.all.iter().find(|s| s.id == *id));
+        let runs = here().filter(|s| s.closed.is_none() && m.use_of(s).state == Some(State::Running)).count();
+        if let Some((_, w)) = m.writing.as_ref().filter(|w| w.0 == Writing::Group(g)) {
+            ui.d.fill(r, 10.0, t.text.alpha(0.11));
+            ui.d.stroke(r, 10.0, 1.5, t.accent);
+            ui.writing(w, BODY, r.inset_xy(if l.slim { 6.0 } else { 12.0 }, 0.0), t.text);
+            return ui.label(id("group-name"), r, ui.tr(S::PteroNewGroup).into());
+        }
+        let nid = id(("group", g));
+        let touch = ui.node(Node {
+            id: nid,
+            rect: r,
+            role: Role::Toggle,
+            label: format!("{}, {runs}/{}", group.name, here().count()),
+            action: Some(act(Wish::Fold(g))),
+            alt: None,
+            checked: Some(!group.folded),
+            range: None,
+        });
+        ui.wash(r, 10.0, touch, t.text);
+        if m.carry.as_ref().is_some_and(|c| c.on && c.what == Held::Group(g)) {
+            ui.d.fill(r, 10.0, t.accent.alpha(0.18));
+        }
+        ui.focus_ring(nid, r, 10.0);
+        if l.slim {
+            let short: String = group.name.chars().take(4).collect();
+            ui.d.text(&short, CAPTION_BOLD, r, Align::Center, t.text_dim);
+            return;
+        }
+        let g = if group.folded { Glyph::Right } else { Glyph::Below };
+        ui.d.glyph(g, Rect::new(r.x + 9.0, r.y + (r.h - 12.0) * 0.5, 12.0, 12.0), t.text_dim);
+        let count = format!("{runs}/{}", here().count());
+        let w = ui.d.measure(&count, CAPTION, 60.0).ceil();
+        ui.d.text(&count, CAPTION, Rect::new(r.right() - w - 10.0, r.y, w + 2.0, r.h), Align::Left, t.text_dim);
+        if runs > 0 {
+            self.dot(ui, (r.right() - w - 21.0, r.y + r.h * 0.5), Color::hex(GREEN));
+        }
+        ui.d.text(&group.name, CAPTION_BOLD, Rect::new(r.x + 30.0, r.y, r.w - w - 66.0, r.h), Align::Left, t.text_dim);
     }
 
     fn dot(&self, ui: &mut Ui, (x, y): (f32, f32), c: Color) {
@@ -1109,6 +1320,43 @@ mod tests {
                 assert!(l.tiles.bottom() <= l.body.y || l.tiles.h == 0.0);
             }
         }
+    }
+
+    #[test]
+    fn what_is_carried_goes_where_the_line_shows() {
+        let server = |id: &str| Server { id: id.into(), ..Default::default() };
+        let racks = Racks::read("server\ta\nserver\tgone\nserver\tb\nopen\tOne\nserver\tc\nfolded\tTwo\nserver\td\nopen\tThree\n");
+        let m = Servers { all: ["a", "b", "c", "d"].map(server).into(), racks, ..Default::default() };
+        let all: Vec<Line> = m.lines().iter().map(|l| l.0).collect();
+        let wanted = [
+            Line::Server(0, (None, 0)),
+            Line::Server(1, (None, 2)),
+            Line::Group(0),
+            Line::Server(2, (Some(0), 0)),
+            Line::Group(1),
+            Line::Group(2),
+            Line::Empty(2),
+        ];
+        assert_eq!(all, wanted);
+        let tops: Vec<f32> = m.lines().iter().map(|l| l.1).collect();
+        for (y, spot) in [
+            (-20.0, (None, 0)),
+            (tops[1] - 1.0, (None, 1)),
+            (tops[1] + 1.0, (None, 2)),
+            // The edge of a group is still outside, its name is not.
+            (tops[2] + 2.0, (None, 3)),
+            (tops[2] + 20.0, (Some(0), 0)),
+            (tops[4] - 3.0, (Some(0), 1)),
+            // A folded one takes it in, whatever is above.
+            (tops[4] + 20.0, (Some(1), 1)),
+            (tops[5] + 2.0, (Some(2), 0)),
+            (tops[6] + 9.0, (Some(2), 0)),
+            (tops[6] + 500.0, (None, 3)),
+        ] {
+            assert_eq!(m.spot_at(y).0, spot, "{y}");
+        }
+        assert_eq!([0.0, tops[2] + 60.0, tops[4] + 20.0, 900.0].map(|y| m.group_at(y).0), [0, 1, 2, 3]);
+        assert_eq!(m.spot_at(tops[4] + 20.0).1, Mark::Into(tops[4], HEADER));
     }
 
     #[test]

@@ -9,7 +9,7 @@ Les dates sont celles du travail. Ce qui peut être téléchargé se trouve sur 
 ### Ajouté
 
 - Une page pour les widgets dans les réglages : chacun y a son aperçu, son fond (verre, couleur ou aucun), sa couleur et son accent. Un clic droit sur un widget y mène.
-- **Pterodactyl**, dans Réglages, Extensions : vos serveurs dans une fenêtre de verre, qui se trouve dans le lanceur et s'épingle au dock comme un programme. Console en direct, démarrer, redémarrer, arrêter et tuer, processeur, mémoire, réseau et disque, et les fichiers, avec un éditeur. Il lui faut l'adresse du panel et une clé client, que Windows chiffre sur le PC.
+- **Pterodactyl**, dans Réglages, Extensions : vos serveurs dans une fenêtre de verre, qui se trouve dans le lanceur et s'épingle au dock comme un programme. Console en direct, démarrer, redémarrer, arrêter et tuer, processeur, mémoire, réseau et disque, et les fichiers, avec un éditeur. La liste se range à la main, et en groupes qui se replient. Il lui faut l'adresse du panel et une clé client, que Windows chiffre sur le PC.
 - Le lanceur trouve les pages des réglages et nos propres fenêtres sous d'autres noms, en français et en anglais (« parametres », « settings », « reglages dock », « serveurs »), et pardonne une faute de frappe.
 - Les pages des réglages défilent quand elles dépassent de la fenêtre.
 - **Du verre pour Discord**, dans Réglages, Extensions. Il demande Vencord, un projet à part. Discord interdit les applis modifiées : oedess le dit avant de changer quoi que ce soit.

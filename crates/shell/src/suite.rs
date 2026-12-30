@@ -881,6 +881,7 @@ impl Suite {
         } else {
             (w.pop, w.down) = (None, None);
             (w.s.input.pressed, w.s.input.keyboard) = (None, false);
+            self.servers_let_go(i);
         }
         if on && std::mem::take(&mut self.game) {
             (0..self.wins.len()).for_each(|i| self.glaze(i));
@@ -1135,6 +1136,7 @@ impl Suite {
         let action = hit.and_then(|n| n.action.clone());
         let free = w.pop.is_none() && w.doubt.is_none();
         self.music_released(i);
+        self.servers_released(i);
         match (action, right) {
             // Files answer when the button goes down.
             (Some(Action::Suite(Do::Pick(_))), _) if free => self.files_released(i, at),

@@ -280,11 +280,16 @@ impl Hand {
         (0..3).for_each(|_| self.beat());
     }
 
+    /// What goes by this name, or begins with it.
+    fn find(&self, label: &str) -> Option<(f32, f32)> {
+        let all = || self.s.wins[0].s.nodes.iter().rev().filter(|n| n.action.is_some() && n.rect.w > 4.0);
+        all().find(|n| n.label == label).or_else(|| all().find(|n| n.label.starts_with(label))).map(|n| n.rect.center())
+    }
+
     #[track_caller]
     fn spot(&self, label: &str) -> (f32, f32) {
-        let all = &self.s.wins[0].s.nodes;
-        let n = all.iter().rev().find(|n| n.label == label && n.action.is_some() && n.rect.w > 4.0);
-        n.unwrap_or_else(|| panic!("no {label} in {:?}", all.iter().map(|n| &n.label).collect::<Vec<_>>())).rect.center()
+        let all = || self.s.wins[0].s.nodes.iter().map(|n| &n.label).collect::<Vec<_>>();
+        self.find(label).unwrap_or_else(|| panic!("no {label} in {:?}", all()))
     }
 
     fn click_at(&mut self, at: (f32, f32), right: bool) {
@@ -300,7 +305,7 @@ impl Hand {
     fn click(&mut self, label: &str) {
         // What has just been asked for may take a frame or two to be there.
         let end = Instant::now() + Duration::from_secs(3);
-        while Instant::now() < end && !self.s.wins[0].s.nodes.iter().any(|n| n.label == label && n.action.is_some() && n.rect.w > 4.0) {
+        while Instant::now() < end && self.find(label).is_none() {
             self.beat();
         }
         // Not twice at the same place within a moment, unless it is meant.
@@ -314,6 +319,26 @@ impl Hand {
         // However long the pictures took in between, on a busy computer: the second click is a quick one.
         self.s.wins[0].clicks.1 = Instant::now();
         self.s.event(Event::Down(self.h, false));
+        self.s.event(Event::Up(self.h, false));
+        (0..3).for_each(|_| self.beat());
+    }
+
+    /// Takes something of the list along, and lets go of it further on. `seen`: what the picture taken on the way is called.
+    #[track_caller]
+    fn carry(&mut self, label: &str, by: (f32, f32), seen: &str) {
+        let (at, k) = (self.spot(label), self.s.wins[0].s.scale);
+        for n in 0..=4 {
+            let (x, y) = (at.0 + by.0 * n as f32 * 0.25, at.1 + by.1 * n as f32 * 0.25);
+            self.s.event(Event::Move(self.h, (x * k) as i32, (y * k) as i32));
+            self.beat();
+            if n == 0 {
+                self.s.event(Event::Down(self.h, false));
+            }
+        }
+        if !seen.is_empty() {
+            self.beat();
+            self.keep(seen);
+        }
         self.s.event(Event::Up(self.h, false));
         (0..3).for_each(|_| self.beat());
     }
@@ -552,6 +577,51 @@ fn a_server_is_looked_after() {
     assert!(!shown(&hand, "Start") && !shown(&hand, "Kill"));
     // Only what a client may ask was asked.
     assert_eq!(asked("/api/application"), 0);
+
+    // The list goes in the order one wants, by hand and by the menu, and in groups.
+    let order = |h: &mut Hand| {
+        let m = &h.b().m;
+        let line = |l: &(Line, f32, f32)| match l.0 {
+            Line::Server(n, _) => m.all[n].name.clone(),
+            Line::Group(g) => format!("[{}]", m.racks.groups[g].name),
+            Line::Empty(_) => "-".into(),
+        };
+        m.lines().iter().map(line).collect::<Vec<_>>()
+    };
+    assert_eq!(order(&mut hand), ["Survival", "Creative", "Old one"]);
+    let at_first = hand.b().m.at;
+    hand.carry("Old one,", (0.0, -300.0), "");
+    assert_eq!(order(&mut hand), ["Old one", "Survival", "Creative"]);
+    // Nothing was opened for that, and what is let go far away stays where it was.
+    hand.carry("Creative,", (500.0, -300.0), "");
+    assert!(order(&mut hand)[0] == "Old one" && hand.b().m.at == at_first);
+    hand.click("New group");
+    hand.write("Friends");
+    hand.key(VK_RETURN);
+    assert_eq!(order(&mut hand), ["Old one", "Survival", "Creative", "[Friends]", "-"]);
+    let (from, to) = (hand.spot("Creative,"), hand.spot("Friends,"));
+    hand.carry("Creative,", (0.0, to.1 - from.1), "carried");
+    assert_eq!(order(&mut hand), ["Old one", "Survival", "[Friends]", "Creative"]);
+    hand.choose("Old one,", "Move to “Friends”");
+    assert_eq!(order(&mut hand), ["Survival", "[Friends]", "Creative", "Old one"]);
+    hand.keep("groups");
+    hand.click("Friends,");
+    assert_eq!(order(&mut hand), ["Survival", "[Friends]"]);
+    hand.click("Friends,");
+    hand.choose("Old one,", "New group");
+    hand.key(VK_ESCAPE);
+    hand.choose("New group,", "Move up");
+    assert_eq!(order(&mut hand), ["Survival", "[New group]", "Old one", "[Friends]", "Creative"]);
+    hand.choose("New group,", "Ungroup");
+    assert_eq!(order(&mut hand), ["Survival", "Old one", "[Friends]", "Creative"]);
+    // The panel tells its list again, and another start reads what was kept.
+    hand.b().ask(Ask::Servers);
+    let end = Instant::now() + Duration::from_secs(1);
+    while Instant::now() < end {
+        hand.beat();
+    }
+    assert_eq!(order(&mut hand), ["Survival", "Old one", "[Friends]", "Creative"]);
+    assert_eq!(Account::load().unwrap().racks(), hand.b().m.racks);
 
     // Then it rests until the next look at the others.
     hand.b().quiet_at = Some(Instant::now());

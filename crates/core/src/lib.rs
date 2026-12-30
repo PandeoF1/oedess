@@ -23,6 +23,7 @@ pub mod path;
 pub mod phone;
 pub mod prism;
 pub mod pterodactyl;
+pub mod racks;
 pub mod recent;
 pub mod search;
 pub mod smbios;

@@ -517,6 +517,13 @@ strings! {
     PteroStranger: "The machine of this server refuses the console: type the address of the panel exactly as in the browser.",
         "La machine de ce serveur refuse la console : tapez l’adresse du panel exactement comme dans le navigateur.";
     PteroNone: "No server here", "Aucun serveur ici";
+    PteroNewGroup: "New group", "Nouveau groupe";
+    PteroUngroup: "Ungroup", "Dégrouper";
+    PteroOutOf: "Take out of the group", "Sortir du groupe";
+    PteroInto: "Move to “{}”", "Mettre dans « {} »";
+    PteroUp: "Move up", "Monter";
+    PteroDown: "Move down", "Descendre";
+    PteroDropHere: "Drag a server here", "Glissez un serveur ici";
     PteroLeave: "Sign out", "Se déconnecter";
     PteroLeaveAsk: "Sign out of this panel?", "Se déconnecter de ce panel ?";
     PteroLeaveHint: "The key is erased from this PC. It still exists on the panel.",
