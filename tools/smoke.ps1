@@ -62,6 +62,7 @@ public static class Win {
     [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int w, int t, uint f);
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint c);
     [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(System.Drawing.Point p);
     [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint f);
@@ -771,12 +772,16 @@ if (Want 'snow') {
     Shot '27-snow-cleared'
     Check "it can be cleared away (menu: $($null -ne $e))" $away
     # Nobody wants it on a film.
-    $film = "Add-Type -AssemblyName System.Windows.Forms; `$f = New-Object Windows.Forms.Form -Property @{ Text = 'Film'; Width = 800; Height = 500; BackColor = 'Black' }; `$f.Add_Shown({ `$f.Activate() }); [void]`$f.ShowDialog()"
+    $film = "Add-Type -AssemblyName System.Windows.Forms; `$f = New-Object Windows.Forms.Form -Property @{ Text = 'Film'; Width = 800; Height = 500; Left = 1000; Top = 300; StartPosition = 'Manual'; BackColor = 'Black' }; `$f.Add_Shown({ `$f.Activate() }); [void]`$f.ShowDialog()"
     $f = Start-Process powershell.exe -PassThru -WindowStyle Minimized -ArgumentList '-NoProfile', '-EncodedCommand', ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($film)))
     [void](Until 20 { [Win]::Named('Film') -ne [IntPtr]::Zero })
-    $h = [Win]::Named('Film'); [void][Win]::ShowWindow($h, 9); Start-Sleep 1; [void][Win]::SetForegroundWindow($h)
+    $h = [Win]::Named('Film'); [void][Win]::ShowWindow($h, 9); Start-Sleep 1
+    # Windows may refuse to bring it to the front for a script, never for a click.
+    Click 1400 600
+    $front = Until 5 { [Win]::GetForegroundWindow() -eq $h }
     $ms = [Win]::Cover($h, [Win]::Ours('Snow'), 1920, 1080)
-    Check ("it never falls on what fills the screen ({0:N0} ms)" -f $ms) ($ms -lt 1000)
+    if ($ms -ge 1000) { Shot '27-snow-on-the-film' }
+    Check ("it never falls on what fills the screen ({0:N0} ms, in front: {1})" -f $ms, $front) ($ms -lt 1000)
     $f | Stop-Process -Force -ErrorAction SilentlyContinue
     Check 'but goes on afterwards' (Until 5 { [Win]::IsWindowVisible([Win]::Ours('Snow')) })
     Edit-Config '(\[snow\][^\r\n]*\s+enabled = )true' '${1}false'
