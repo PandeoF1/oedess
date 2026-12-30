@@ -352,8 +352,8 @@ strings! {
     DiscordFailed: "The settings of Vencord could not be read or written. Nothing was changed there.",
         "Les réglages de Vencord n’ont pas pu être lus ou écrits. Ils n’ont pas changé.";
     Steam: "Glass for Steam", "Verre pour Steam";
-    SteamHint: "Steam in the look of Œdess, over your blurred wallpaper. Needs SteamInRust, a separate Steam client.",
-        "Steam aux couleurs d’Œdess, sur votre fond d’écran flouté. Demande SteamInRust, un client Steam à part.";
+    SteamHint: "The windows behind Steam show through it. Needs SteamInRust, a separate Steam client.",
+        "Steam laisse voir ce qu’il a derrière lui. Demande SteamInRust, un client Steam à part.";
     SteamWarning: "SteamInRust is not made by Valve, nor by us. You sign in to it with your Steam account, at your own risk. The usual Steam stays installed.",
         "SteamInRust n’est fait ni par Valve, ni par nous. Vous y connectez votre compte Steam, à vos risques. Le Steam habituel reste installé.";
     SteamMissing: "SteamInRust is missing, and its page has just opened. Install it, open it once, then apply the theme here.",
@@ -362,8 +362,8 @@ strings! {
         "Le thème est prêt. Dans SteamInRust, ouvrez les réglages, Apparence, et choisissez Œdess glass.";
     SteamRunning: "Quit SteamInRust first, from its icon near the clock, then try again.",
         "Quittez d’abord SteamInRust, par son icône près de l’heure, puis réessayez.";
-    SteamOn: "In place. It follows your wallpaper and your colors each time SteamInRust starts.",
-        "En place. Il suit votre fond d’écran et vos couleurs à chaque démarrage de SteamInRust.";
+    SteamOn: "In place. SteamInRust shows it when it starts, and is only see-through while Œdess runs.",
+        "En place. SteamInRust le montre à son démarrage. Il faut Œdess ouvert pour voir au travers.";
     SteamFailed: "The theme could not be written. SteamInRust keeps its own.",
         "Le thème n’a pas pu être écrit. SteamInRust garde le sien.";
     ApplyAnyway: "Apply anyway", "Appliquer quand même";

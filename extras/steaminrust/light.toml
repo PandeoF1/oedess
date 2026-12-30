@@ -1,6 +1,6 @@
 [tokens]
 dark = false
-bg = "#EEF1F5"
+bg = "#EEF1F5B8"
 chrome = "#F6F8FA"
 surface = "#FFFFFF"
 surface_hover = "#FFFFFF"

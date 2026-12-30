@@ -13,7 +13,7 @@ Les dates sont celles du travail. Ce qui peut être téléchargé se trouve sur 
 - Le lanceur trouve les pages des réglages et nos propres fenêtres sous d'autres noms, en français et en anglais (« parametres », « settings », « reglages dock », « serveurs »), et pardonne une faute de frappe.
 - Les pages des réglages défilent quand elles dépassent de la fenêtre.
 - **Du verre pour Discord**, dans Réglages, Extensions. Il demande Vencord, un projet à part. Discord interdit les applis modifiées : oedess le dit avant de changer quoi que ce soit.
-- **Du verre pour Steam**, dans Réglages, Extensions : des panneaux de verre sur votre fond d'écran flouté, à vos couleurs. Il demande SteamInRust, un client Steam à part qui n'est pas fait par Valve : oedess le dit avant de changer quoi que ce soit.
+- **Du verre pour Steam**, dans Réglages, Extensions : Steam laisse voir ce qu'il a derrière lui, à vos couleurs. Il demande SteamInRust, un client Steam à part qui n'est pas fait par Valve : oedess le dit avant de changer quoi que ce soit.
 - Musique : le bord de la bibliothèque se tire, jusqu'aux pochettes seules ou jusqu'à disparaître. Un bouton et Ctrl+B la masquent.
 
 ### Modifié

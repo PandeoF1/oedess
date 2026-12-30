@@ -1,10 +1,10 @@
 # Œdess glass for SteamInRust
 
-The Islands style of Œdess on [SteamInRust](https://github.com/madonchik123/SteamInRust), a Steam client written in Rust: panes of glass over your wallpaper, blurred, light or dark as Œdess is, with its accent.
+The Islands style of Œdess on [SteamInRust](https://github.com/madonchik123/SteamInRust), a Steam client written in Rust: panes of glass that show what is behind the window, light or dark as Œdess is, with its accent.
 
 **SteamInRust is not made by Valve, nor by us.** You sign in to it with your Steam account, at your own risk. Œdess neither contains nor downloads it.
 
-Its window cannot be seen through on Windows. What shows behind the panes is the wallpaper, not the windows underneath.
+The theme alone only leaves the pages clear. It is Œdess, while it runs, that asks Windows to show what is behind them, blurred. Without it, the pages are dark.
 
 ## From Œdess
 
@@ -13,5 +13,4 @@ Settings, Extensions, *Glass for Steam*: *Apply*. If SteamInRust is running, or 
 ## By hand
 
 1. Copy `theme.toml` to `%APPDATA%\SteamInRust\SteamInRust\config\themes\oedess-glass`. For the light one, replace its `[tokens]` with those of `light.toml`.
-2. Next to it, in a folder called `images`, put three slices of a blurred picture: `top.png` (the first 6 % of its height), `tabs.png` (the next 6 %) and `page.png` (the rest).
-3. In SteamInRust, Settings, Appearance: choose *Œdess glass*.
+2. In SteamInRust, Settings, Appearance: choose *Œdess glass*.

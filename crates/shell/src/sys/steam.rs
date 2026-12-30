@@ -1,31 +1,29 @@
 //! Puts the glass theme of `extras/steaminrust` into SteamInRust, a client of Steam that Valve has no part in, and takes it out. We
-//! neither contain nor fetch that client. Its window cannot be seen through: the theme brings the wallpaper, blurred.
+//! neither contain nor fetch that client. The theme leaves its pages clear, and Windows is asked to show what is behind them.
 
-use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::Result;
 use std::path::{Path, PathBuf};
 
-use windows::Win32::Foundation::RECT;
-use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
+use windows::Win32::Foundation::{HWND, TRUE};
+use windows::Win32::Graphics::Dwm::*;
+use windows::Win32::Graphics::Gdi::{CreateRectRgn, DeleteObject};
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_SZ, RegGetValueW};
-use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN};
+use windows::Win32::UI::Controls::MARGINS;
 use windows::core::{PCWSTR, w};
 
 use super::discord::running;
 use super::firefox::{read, write};
-use super::pictures::Source;
-use super::{from_wide, wallpaper};
-use crate::gfx::image::{self, Image};
+use super::from_wide;
 use oedess_core::color::Color;
-use oedess_core::steam::{ID, SLICES, before, choose, chosen, ground, made, theme};
+use oedess_core::steam::{ID, before, choose, chosen, theme};
 
 /// Where SteamInRust is found, for the user to install.
 pub const PAGE: &str = "https://github.com/madonchik123/SteamInRust/releases/latest";
 const PROGRAM: &str = "steam-rs.exe";
+/// How the path of the program ends, for its windows to be known by.
+pub const KEY: &str = "\\steam-rs.exe";
 /// What it goes back to when it is not known what was there before us: the look it starts with.
 const FIRST: &str = "client";
-/// Of the pictures. They are out of focus: the client stretches them without it being seen.
-const WIDTH: u32 = 480;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum State {
@@ -77,20 +75,14 @@ impl Home {
         if on { State::On } else { State::Off }
     }
 
-    /// Writes the theme, unless it is already made of the same.
-    fn put(&self, shade: Shade, of: &Source) -> Result<()> {
+    fn put(&self, shade: Shade) -> Result<()> {
         let had = read(&self.sheet())?;
         let was = match read(&self.settings).ok().as_deref().and_then(chosen) {
             Some(id) if id != ID => id.to_owned(),
             _ => before(&had).unwrap_or(FIRST).to_owned(),
         };
-        let new = theme(shade.dark, shade.accent, &was, &stamp(shade, of));
-        let pictures = self.theme.join("images");
-        if made(&had) != made(&new) || SLICES.iter().any(|s| !pictures.join(s.0).is_file()) {
-            std::fs::create_dir_all(&pictures)?;
-            draw(&pictures, of, shade.dark)?;
-        }
-        write(&self.sheet(), &had, &new)
+        std::fs::create_dir_all(&self.theme)?;
+        write(&self.sheet(), &had, &theme(shade.dark, shade.accent, &was))
     }
 
     fn choose(&self, id: &str) -> Option<Result<()>> {
@@ -104,39 +96,10 @@ impl Home {
             self.choose(before(&had).unwrap_or(FIRST)).unwrap_or(Ok(()))?;
         }
         write(&self.sheet(), &had, "")?;
-        let pictures = self.theme.join("images");
-        for (name, _) in SLICES {
-            let _ = std::fs::remove_file(pictures.join(name));
-        }
-        // Only if they are empty.
-        let _ = std::fs::remove_dir(pictures);
+        // Only if it is empty.
         let _ = std::fs::remove_dir(&self.theme);
         Ok(())
     }
-}
-
-/// Changes with anything the pictures are made of. The name of the wallpaper itself is nobody's business.
-fn stamp(shade: Shade, of: &Source) -> String {
-    let mut h = DefaultHasher::new();
-    let written = of.path.as_ref().and_then(|p| p.metadata().ok()?.modified().ok());
-    (env!("CARGO_PKG_VERSION"), shade.dark, format!("{of:?}"), written).hash(&mut h);
-    format!("{:016x}", h.finish())
-}
-
-fn draw(folder: &Path, of: &Source, dark: bool) -> Result<()> {
-    let (w, h) = of.size;
-    let picture = of.path.as_ref().and_then(|p| image::load(p, of.screen, of.size, of.fit, of.background).ok());
-    let [r, g, b] = of.background;
-    let mut px = picture.map_or_else(|| [b, g, r, 255].repeat((w * h) as usize), |p| p.px);
-    ground(&mut px, w as usize, h as usize, dark);
-    let mut from = 0;
-    for (name, end) in SLICES {
-        let to = ((h as f32 * end) as u32).clamp(from + 1, h);
-        let row = |y: u32| (y * w * 4) as usize;
-        image::save_png(&Image { w, h: to - from, px: px[row(from)..row(to)].to_vec() }, &folder.join(name))?;
-        from = to;
-    }
-    Ok(())
 }
 
 fn home() -> Option<Home> {
@@ -157,34 +120,41 @@ fn there(home: &Home) -> bool {
     told.into_iter().chain(usual).any(|p| p.join(PROGRAM).is_file()) || home.settings.is_file()
 }
 
-/// How things are, or nothing without Steam.
-pub fn present() -> Option<State> {
-    let home = home()?;
-    if there(&home) {
-        return Some(home.state());
-    }
-    told(w!("Software\\Valve\\Steam"), w!("SteamPath")).map(|_| State::Bare)
-}
-
-/// With the main screen, that starts at the origin.
-fn source() -> Source {
-    let (w, h) = unsafe { (GetSystemMetrics(SM_CXSCREEN).max(1), GetSystemMetrics(SM_CYSCREEN).max(1)) };
-    let size = (WIDTH, (WIDTH * h as u32 / w as u32).clamp(SLICES.len() as u32 * 20, 4 * WIDTH));
-    wallpaper::source(RECT { left: 0, top: 0, right: w, bottom: h }, size)
-}
-
 fn put(home: &Home, shade: Shade) -> bool {
-    let com = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok();
-    let done = home.put(shade, &source());
-    if com {
-        unsafe { CoUninitialize() };
-    }
-    done.inspect_err(|e| crate::log(&format!("the theme of SteamInRust: {e}"))).is_ok()
+    home.put(shade).inspect_err(|e| crate::log(&format!("the theme of SteamInRust: {e}"))).is_ok()
 }
 
-/// Our own look or the wallpaper may have changed. The client shows it the next time it starts.
-pub fn follow(shade: Shade) {
-    std::thread::spawn(move || home().filter(|h| h.state() == State::On).map(|h| put(&h, shade)));
+/// How things are, or nothing without Steam. Our own look may have changed since: the client shows it the next time it starts.
+pub fn present(shade: Shade) -> Option<State> {
+    let home = home()?;
+    if !there(&home) {
+        return told(w!("Software\\Valve\\Steam"), w!("SteamPath")).map(|_| State::Bare);
+    }
+    let state = home.state();
+    if state == State::On {
+        put(&home, shade);
+    }
+    Some(state)
+}
+
+/// Has Windows show what is behind a window of the client, blurred, wherever it paints nothing.
+pub fn clear(window: isize, dark: bool) {
+    let h = HWND(window as _);
+    unsafe {
+        // An empty region: what the client leaves clear is, without a blur of its own.
+        let none = CreateRectRgn(0, 0, -1, -1);
+        let seen = DWM_BLURBEHIND { dwFlags: DWM_BB_ENABLE | DWM_BB_BLURREGION, fEnable: TRUE, hRgnBlur: none, ..Default::default() };
+        // From the bottom: from the top, Windows would draw its own buttons under those of the client.
+        let all = MARGINS { cyBottomHeight: 20_000, ..Default::default() };
+        let done = DwmEnableBlurBehindWindow(h, &seen).and_then(|()| DwmExtendFrameIntoClientArea(h, &all));
+        let _ = DeleteObject(none.into());
+        let (dark, kind) = (i32::from(dark), DWMSBT_TRANSIENTWINDOW);
+        let _ = DwmSetWindowAttribute(h, DWMWA_USE_IMMERSIVE_DARK_MODE, (&raw const dark).cast(), 4);
+        let done = done.and_then(|()| DwmSetWindowAttribute(h, DWMWA_SYSTEMBACKDROP_TYPE, (&raw const kind).cast(), 4));
+        if let Err(e) = done {
+            crate::log(&format!("the glass of SteamInRust: {e}"));
+        }
+    }
 }
 
 /// Puts the theme on, or says what stands in the way.
@@ -221,50 +191,41 @@ pub fn undress() -> Option<Wait> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gfx::image::Fit;
 
-    /// With the wallpaper of this PC, to be opened by the client with `--theme-dir`.
+    /// On the window of a client opened with `--theme-dir`: `OEDESS_SEEN` says where the theme goes, `OEDESS_WINDOW` which window.
     #[test]
-    #[ignore = "writes where OEDESS_SEEN says"]
-    fn the_theme_to_look_at() {
-        let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
-        let to = PathBuf::from(std::env::var_os("OEDESS_SEEN").unwrap());
-        for (dark, name) in [(true, "steam-dark"), (false, "steam-light")] {
-            let home = Home { settings: to.join("none"), theme: to.join(name) };
-            home.put(Shade { dark, accent: Color::hex(0x3d8bff) }, &source()).unwrap();
+    #[ignore = "changes a window of another program"]
+    fn the_glass_to_look_at() {
+        let told = |k| std::env::var(k).unwrap();
+        let dark = told("OEDESS_DARK") == "1";
+        let home = Home { settings: "none".into(), theme: told("OEDESS_SEEN").into() };
+        home.put(Shade { dark, accent: Color::hex(0x3d8bff) }).unwrap();
+        if let Ok(w) = told("OEDESS_WINDOW").parse() {
+            clear(w, dark);
         }
     }
 
     #[test]
     fn the_theme_leaves_the_client_as_it_was() {
-        let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
         let root = std::env::temp_dir().join(format!("oedess-steam-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let home = Home::new(&root);
         let shade = Shade { dark: true, accent: Color::hex(0xff7a45) };
-        let of = |background| Source { path: None, screen: (1920, 1080), size: (480, 270), fit: Fit::Fill, background };
 
         // Never opened: the theme waits there to be chosen.
-        home.put(shade, &of([200, 40, 40])).unwrap();
+        home.put(shade).unwrap();
         assert!(home.choose(ID).is_none() && home.state() == State::Off);
 
         let mine = "{\n    \"prefs\": \"(skin:(id:\\\"oled\\\",accent:None),zoom:1.0,client_look_started:true)\",\n}";
         std::fs::create_dir_all(home.settings.parent().unwrap()).unwrap();
         std::fs::write(&home.settings, mine).unwrap();
-        home.put(shade, &of([200, 40, 40])).unwrap();
+        home.put(shade).unwrap();
         home.choose(ID).unwrap().unwrap();
         assert_eq!(home.state(), State::On);
-        let pictures = home.theme.join("images");
-        let heights: Vec<_> = SLICES.iter().map(|s| std::fs::read(pictures.join(s.0)).unwrap()[20..24].to_vec()).collect();
-        assert_eq!(heights.iter().map(|h| u32::from_be_bytes(h[..].try_into().unwrap())).sum::<u32>(), 270);
-
-        // Nothing new, nothing written; another wallpaper, other pictures, and it still knows what was there.
-        let page = pictures.join("page.png");
-        std::fs::write(&page, "ours").unwrap();
-        home.put(shade, &of([200, 40, 40])).unwrap();
-        assert_eq!(std::fs::read(&page).unwrap(), b"ours");
-        home.put(shade, &of([40, 40, 200])).unwrap();
-        assert_ne!(std::fs::read(&page).unwrap(), b"ours");
+        // Another look of ours, and it still knows what was there.
+        home.put(Shade { dark: false, ..shade }).unwrap();
+        let sheet = std::fs::read_to_string(home.sheet()).unwrap();
+        assert!(sheet.starts_with("# before: oled\n") && sheet.contains("dark = false"));
 
         home.take().unwrap();
         assert_eq!(std::fs::read_to_string(&home.settings).unwrap(), mine);

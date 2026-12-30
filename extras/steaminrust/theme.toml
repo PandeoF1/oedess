@@ -1,5 +1,5 @@
-# The glass of Œdess for SteamInRust. The three pictures are slices of one: the wallpaper, blurred, from the top bar to the page.
-# Œdess writes them, and the colors of [tokens] with it. See README.md.
+# The glass of Œdess for SteamInRust. The pages are left clear: what is behind the window shows through once Windows is asked for it,
+# which Œdess does. Without it, they are dark and no less readable. Œdess also writes the colors of the first table. See README.md.
 format = 1
 id = "oedess-glass"
 name = "Œdess glass"
@@ -9,7 +9,7 @@ extends = "steaminrust"
 
 [tokens]
 dark = true
-bg = "#14171C"
+bg = "#14171C73"
 chrome = "#101318"
 surface = "#262B33"
 surface_hover = "#3A414C"
@@ -36,20 +36,20 @@ radius = 16
 radius_small = 10
 
 [backgrounds]
-page = { image = "images/page.png", fit = "stretch" }
-store = { image = "images/page.png", fit = "stretch" }
-library = { image = "images/page.png", fit = "stretch" }
-community = { image = "images/page.png", fit = "stretch" }
-profile = { image = "images/page.png", fit = "stretch" }
-downloads = { image = "images/page.png", fit = "stretch" }
+page = "transparent"
+store = "transparent"
+library = "transparent"
+community = "transparent"
+profile = "transparent"
+downloads = "transparent"
 
 # ---- the bars, with nothing between them and the page ----
 
 [components.top_bar]
-normal = { fill = { image = "images/top.png", fit = "stretch" }, border = "transparent" }
+normal = { fill = "bg", border = "transparent" }
 
 [components.page_bar]
-normal = { fill = { image = "images/tabs.png", fit = "stretch" }, border = "transparent" }
+normal = { fill = "bg", border = "transparent" }
 
 [components.status_bar]
 normal = { fill = "chrome", border = "text@0.1" }
@@ -294,7 +294,7 @@ normal = { fill = "text@0.06", text = "text", icon = "text_dim" }
 hover = { fill = "text@0.12" }
 
 [components.friends_panel]
-normal = { fill = { image = "images/page.png", fit = "stretch" } }
+normal = { fill = "bg" }
 
 [components.friends_box]
 radius = "large"
