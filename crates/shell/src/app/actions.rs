@@ -392,9 +392,22 @@ impl App {
                 self.redraw_settings();
                 return Ok(());
             }
+            Action::Discord(what) => {
+                self.model.discord_waits = match what {
+                    Dress::Warn => Some(discord::Wait::Warned),
+                    Dress::On | Dress::Off => discord::dress(what == Dress::On),
+                };
+                self.model.discord = discord::present();
+                self.redraw_settings();
+                if self.model.discord_waits == Some(discord::Wait::Vencord) {
+                    return self.act(Action::Open(discord::PAGE.into()));
+                }
+                return Ok(());
+            }
             Action::Tab(t) => {
                 if t == Tab::Plugins {
                     (self.model.firefox, self.model.firefox_failed) = (firefox::present(), false);
+                    (self.model.discord, self.model.discord_waits) = (discord::present(), None);
                 }
                 if let Some((s, v)) = &mut self.settings {
                     v.tab = t;

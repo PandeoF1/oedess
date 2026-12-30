@@ -1023,7 +1023,7 @@ impl App {
                         self.keep_dark();
                         // A game sets its hook as it starts, or as it comes to the front: let it finish.
                         self.winkey_at = Some(Instant::now() + Duration::from_millis(900));
-                        self.clear_firefox();
+                        self.clear_others();
                         self.refresh_at = Some(Instant::now());
                     }
                     EVENT_OBJECT_LOCATIONCHANGE if lp != self.front => {

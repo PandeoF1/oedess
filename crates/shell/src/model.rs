@@ -1,5 +1,6 @@
 //! What the views show. Filled by `sys` on a real desktop and by `preview` when rendering pictures.
 
+use crate::sys::discord;
 use oedess_core::calendar::Date;
 use oedess_core::config::{City, Island, Knob, Module, Spot, Widget, WidgetLook};
 use oedess_core::field::Field;
@@ -86,6 +87,8 @@ pub enum Action {
     Outlook(bool),
     /// Our theme, in Firefox.
     Firefox(bool),
+    /// The same in Discord, that forbids it.
+    Discord(Dress),
     /// A day of the calendar.
     Day(Date),
     /// Of the program that plays, 0..=1.
@@ -947,9 +950,21 @@ pub struct Model {
     pub firefox: Option<State>,
     /// It could not be put on or taken off.
     pub firefox_failed: bool,
+    /// The same in Discord, and what stands in the way.
+    pub discord: Option<discord::State>,
+    pub discord_waits: Option<discord::Wait>,
     /// Windows is set to show no animations.
     pub motionless: bool,
     pub config_error: Option<String>,
+}
+
+/// What is asked about our theme for Discord.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Dress {
+    /// Says first what Discord thinks of it. Looking at another page is a no.
+    Warn,
+    On,
+    Off,
 }
 
 #[cfg(test)]

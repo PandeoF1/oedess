@@ -68,8 +68,8 @@ use crate::sys::tray::Tray;
 use crate::sys::weather::{self, Forecast};
 use crate::sys::winkey::{self, PHANTOM, WinKey};
 use crate::sys::{
-    about, agenda, caption, clipboard, commands, config_dir, firefox, heat, helper, look, menus, net, outlook, pads, phone, pictures,
-    prism, stats, suite, taskbar, thermometer, wallpaper,
+    about, agenda, caption, clipboard, commands, config_dir, discord, firefox, heat, helper, look, menus, net, outlook, pads, phone,
+    pictures, prism, stats, suite, taskbar, thermometer, wallpaper,
 };
 use crate::trace;
 use crate::ui::{Id, Input, Node, Role, Ui};
@@ -659,10 +659,11 @@ impl App {
         prism::enable(me.cfg.plugins.prism);
         me.model.prism = prism::present();
         me.model.firefox = firefox::present();
+        me.model.discord = discord::present();
         me.load_pins();
         me.refresh();
         me.configure(true)?;
-        me.clear_firefox();
+        me.clear_others();
         Ok(me)
     }
 
@@ -1025,7 +1026,7 @@ impl App {
             self.winkey_at = None;
             self.winkey.iter().for_each(WinKey::renew);
             // Again, for one that was slow to hear that it is no longer in front.
-            self.clear_firefox();
+            self.clear_others();
         }
         if due(self.trim_at) {
             self.trim_at = None;
@@ -1579,13 +1580,17 @@ impl App {
         self.cfg.glass.mode == GlassMode::Live && !self.saver && self.theme.dock.tint.a < 1.0 && able
     }
 
-    /// With our theme on, Firefox stays made of glass behind other windows.
-    fn clear_firefox(&self) {
-        if self.model.firefox != Some(firefox::State::On) || self.saver {
+    /// With our theme on, Firefox and Discord stay made of glass behind other windows.
+    fn clear_others(&self) {
+        let ours = [
+            (self.model.firefox == Some(firefox::State::On), "\\firefox.exe"),
+            (self.model.discord == Some(discord::State::On), "\\discord.exe"),
+        ];
+        if !ours.iter().any(|o| o.0) || self.saver {
             return;
         }
         let front = unsafe { GetForegroundWindow() }.0 as isize;
-        let behind = self.wins.iter().filter(|w| w.hwnd != front && w.key.ends_with("\\firefox.exe"));
+        let behind = self.wins.iter().filter(|w| w.hwnd != front && ours.iter().any(|o| o.0 && w.key.ends_with(o.1)));
         behind.for_each(|w| firefox::keep_clear(w.hwnd));
     }
 

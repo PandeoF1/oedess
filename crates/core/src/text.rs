@@ -339,6 +339,19 @@ strings! {
         "Retiré. Firefox retrouve son apparence une fois redémarré.";
     FirefoxFailed: "A file of the Firefox profile could not be read or written.",
         "Un fichier du profil de Firefox n’a pas pu être lu ou écrit.";
+    Discord: "Glass for Discord", "Verre pour Discord";
+    DiscordHint: "The windows behind Discord show through it. Needs Vencord, a separate project that loads themes into it.",
+        "Discord laisse voir ce qu’il a derrière lui. Demande Vencord, un projet à part qui y charge des thèmes.";
+    DiscordWarning: "Discord forbids modified apps: your account could be suspended. The risk is low, but real. An update of Discord can also break the theme, or keep Discord from starting until Vencord is repaired.",
+        "Discord interdit les applis modifiées : votre compte pourrait être suspendu. Le risque est faible, mais réel. Une mise à jour de Discord peut aussi casser le thème, ou l’empêcher de démarrer tant que Vencord n’est pas réparé.";
+    DiscordVencord: "Vencord is missing, and its page has just opened. Install it, then apply the theme here.",
+        "Il manque Vencord, et sa page vient de s’ouvrir. Installez-le, puis appliquez le thème ici.";
+    DiscordRunning: "Quit Discord first, from its icon near the clock, then try again.",
+        "Quittez d’abord Discord, par son icône près de l’heure, puis réessayez.";
+    DiscordOn: "In place. Discord shows it when it starts.", "En place. Discord le montre à son démarrage.";
+    DiscordFailed: "The settings of Vencord could not be read or written. Nothing was changed there.",
+        "Les réglages de Vencord n’ont pas pu être lus ou écrits. Ils n’ont pas changé.";
+    ApplyAnyway: "Apply anyway", "Appliquer quand même";
     Apply: "Apply", "Appliquer";
     TakeOff: "Take off", "Retirer";
     PrismMissing: "Prism Launcher is not installed on this PC.", "Prism Launcher n’est pas installé sur ce PC.";

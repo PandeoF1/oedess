@@ -9,6 +9,7 @@ pub mod caption;
 pub mod clipboard;
 pub mod commands;
 pub mod desktop;
+pub mod discord;
 pub mod displays;
 pub mod files;
 pub mod firefox;

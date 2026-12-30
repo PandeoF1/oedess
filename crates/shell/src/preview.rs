@@ -1040,6 +1040,8 @@ fn demo(p: &mut Painter, lang: Lang) -> Result<Model> {
         prism: true,
         firefox: Some(oedess_core::firefox::State::Off),
         firefox_failed: false,
+        discord: Some(crate::sys::discord::State::Off),
+        discord_waits: None,
         motionless: true,
         dock,
         bar: Bar {

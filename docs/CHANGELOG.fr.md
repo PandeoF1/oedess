@@ -9,6 +9,7 @@ Les dates sont celles du travail. Ce qui peut être téléchargé se trouve sur 
 ### Ajouté
 
 - Une page pour les widgets dans les réglages : chacun y a son aperçu, son fond (verre, couleur ou aucun), sa couleur et son accent. Un clic droit sur un widget y mène.
+- **Du verre pour Discord**, dans Réglages, Extensions. Il demande Vencord, un projet à part. Discord interdit les applis modifiées : oedess le dit avant de changer quoi que ce soit.
 - Musique : le bord de la bibliothèque se tire, jusqu'aux pochettes seules ou jusqu'à disparaître. Un bouton et Ctrl+B la masquent.
 
 ### Modifié

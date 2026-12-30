@@ -1,5 +1,7 @@
 use std::collections::HashMap;
 
+use crate::model::Dress;
+use crate::sys::discord::{self, Wait};
 use oedess_core::color::Color;
 use oedess_core::config::{
     Appearance, City, Config, Confirm, DeskIcons, Edge, GlassMode, Ground, IconLook, Island, Knob, Mirror, Module, Motion, Place, Screens,
@@ -903,6 +905,29 @@ fn plugins(ui: &mut Ui, p: &mut Page, c: &Config, m: &Model, edit: Option<&(Writ
                 State::On => S::FirefoxOn,
                 State::Leaving => S::FirefoxLeaving,
                 State::Off => S::FirefoxHint,
+            },
+        );
+    }
+    if let Some(state) = m.discord {
+        let on = state == discord::State::On;
+        let (does, what) = match (on, m.discord_waits) {
+            (true, _) => (S::TakeOff, Dress::Off),
+            (_, None) => (S::Apply, Dress::Warn),
+            (_, Some(Wait::Warned)) => (S::ApplyAnyway, Dress::On),
+            // Already warned.
+            _ => (S::Apply, Dress::On),
+        };
+        let g = p.group(ui, 1);
+        p.button(ui, (g, 0), S::Discord, does, Action::Discord(what));
+        p.hint(
+            ui,
+            match m.discord_waits {
+                Some(Wait::Warned) => S::DiscordWarning,
+                Some(Wait::Vencord) => S::DiscordVencord,
+                Some(Wait::Running) => S::DiscordRunning,
+                Some(Wait::Failed) => S::DiscordFailed,
+                None if on => S::DiscordOn,
+                None => S::DiscordHint,
             },
         );
     }

@@ -485,7 +485,7 @@ if (Want 'launcher') {
     if ($e) { $x, $y = Middle $e; Click $x $y }
     Send '12*3.5'
     Shot '16-sum'
-    Check 'the launcher works out sums' ($null -ne (Find '^(Launcher|Lanceur)$' '(^|\D)42(\D|$)'))
+    Check 'the launcher works out sums' (Until 3 { $null -ne (Find '^(Launcher|Lanceur)$' '(^|\D)42(\D|$)') })
     Send '^a'; Send 'shut do'
     Shot '16-actions'
     $e = Find '^(Launcher|Lanceur)$' '^(Shut Down|.teindre)$'
@@ -549,9 +549,12 @@ if (Want 'edges') {
     if ($e) { $x, $y = Middle $e; Click $x $y }
     [void](Until 5 { [Win]::Settings() -ne [IntPtr]::Zero }); Start-Sleep 1
     Shot '18-widget-page'
-    $e = Find 'dess . ' '^(None|Aucun)$'
-    if ($e) { $x, $y = Middle $e; Click $x $y }
-    Check 'a widget has a look of its own' (Until 5 { (Get-Content $config -Raw) -match '(?s)\[widgets\.looks\.weather\][^\[]*ground = "none"' })
+    # The page slides in, and only says where things are once it stands still: on a slow machine the first click may miss.
+    Check 'a widget has a look of its own' (Until 10 {
+        $e = Find 'dess . ' '^(None|Aucun)$'
+        if ($e) { $x, $y = Middle $e; Click $x $y }
+        (Get-Content $config -Raw) -match '(?s)\[widgets\.looks\.weather\][^\[]*ground = "none"'
+    })
     Shot '18-widget-dressed'
     [void][Win]::SetForegroundWindow([Win]::Settings()); Send '{ESC}'
     $notepad | Stop-Process -ErrorAction SilentlyContinue

@@ -1,0 +1,58 @@
+/**
+ * @name Œdess glass
+ * @description The Islands style of Œdess for Discord. Needs the acrylic window material of Vencord.
+ * @version 0.1.0
+ * @author oedess
+ */
+
+/* Colours and shapes come from extras/firefox/chrome/glass.css. */
+:is(.theme-dark, .theme-darker, .theme-midnight) {
+  --glass-tint: rgb(26 29 35 / 0.55);
+  --glass-card: rgb(255 255 255 / 0.055);
+  --glass-float: rgb(34 38 46 / 0.86);
+  --glass-hover: rgb(255 255 255 / 0.1);
+  --glass-hairline: rgb(255 255 255 / 0.13);
+  --glass-rim: inset 1px 1px 0 -0.5px rgb(255 255 255 / 0.26), inset -1px -1px 0 -0.5px rgb(255 255 255 / 0.1);
+}
+.theme-light {
+  --glass-tint: rgb(244 246 249 / 0.6);
+  --glass-card: rgb(255 255 255 / 0.42);
+  --glass-float: rgb(246 248 251 / 0.9);
+  --glass-hover: rgb(16 18 22 / 0.08);
+  --glass-hairline: rgb(16 18 22 / 0.1);
+  --glass-rim: inset 1px 1px 0 -0.5px rgb(255 255 255 / 0.85), inset -1px -1px 0 -0.5px rgb(255 255 255 / 0.45);
+}
+
+/* What lies on what: the window is tinted once, the islands a little more, and what floats has to hide the text under it. */
+:is(.theme-dark, .theme-darker, .theme-midnight, .theme-light) {
+  --background-base-lowest: transparent !important;
+  --app-frame-background: transparent !important;
+  --background-base-lower: var(--glass-card) !important;
+  --background-base-low: var(--glass-card) !important;
+  --chat-background-default: var(--glass-card) !important;
+  --input-background-default: var(--glass-card) !important;
+  --background-surface-high: var(--glass-float) !important;
+  --background-surface-higher: var(--glass-float) !important;
+  --background-surface-highest: var(--glass-float) !important;
+  --modal-background: var(--glass-float) !important;
+  --border-subtle: var(--glass-hairline) !important;
+}
+html { background: transparent !important; }
+body { background: var(--glass-tint) !important; }
+
+/* These cover the whole window: a tint there would count twice. */
+[class*="appMount_"], [class*="app_"] > [class*="bg_"], [class*="layers_"] > [class*="layer_"] { background: transparent !important; }
+
+/* Islands. */
+nav[class*="guilds_"] ~ [class*="base_"], [class*="sidebar_"] > nav, [class*="chat_"] > [class*="content_"] > main {
+  border-radius: 14px;
+}
+[class*="panels_"] { border-radius: 14px !important; box-shadow: var(--glass-rim); }
+
+/* What floats: glass over the rest of Discord. */
+[role="menu"], [role="dialog"] [class*="root_"], [class*="autocomplete_"], [class*="tooltip_"] {
+  border-radius: 14px;
+  background: var(--glass-float) !important;
+  box-shadow: var(--glass-rim), 0 12px 32px rgb(0 0 0 / 0.35) !important;
+  backdrop-filter: blur(24px) saturate(1.4);
+}

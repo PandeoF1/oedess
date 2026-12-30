@@ -56,6 +56,7 @@ What stays on the computer: the settings, the arrangement of the desktop and the
 - It takes the place of the Start menu, of Alt+Tab and of the bubbles of notifications. Each can be given back in the settings.
 - It starts with Windows if the box is ticked in the installer or in the settings.
 - A theme goes into the profiles of Firefox if you switch it on, and comes out of them when you switch it off.
+- The same for Discord, by way of Vencord if you have installed it: one theme and two settings of Vencord. Discord itself is not touched.
 - The temperature of Intel processors needs a small reader that runs with the rights of an administrator. It is only set up when you ask for it, after the question of Windows, and does nothing else.
 
 To uninstall: Settings of Windows → Apps → oedess. This gives the taskbar back and takes away the program, the key to the calendar and, after the same question of Windows, the reader. The settings and the compiled shaders stay in the two folders above, and can be deleted. For the portable version, switch off what you switched on (starting with Windows, the reader), quit oedess, and delete its file.
