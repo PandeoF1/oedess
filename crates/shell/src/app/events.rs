@@ -73,6 +73,11 @@ impl App {
                     self.act(if self.panel() == Some(PanelKind::Launcher) { Action::Page(by) } else { Action::Month(by) })?;
                 }
             }
+            Event::Wheel(h, d) if self.settings.as_ref().is_some_and(|(s, _)| s.hwnd.0 as isize == h) => {
+                if let Some((s, v)) = &mut self.settings {
+                    s.dirty |= v.wheel(d);
+                }
+            }
             Event::Wheel(h, d) if self.tasks.as_ref().is_some_and(|(s, _)| s.hwnd.0 as isize == h) => {
                 self.wheel += d * 3.0;
                 let by = self.wheel.trunc();

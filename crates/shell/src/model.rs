@@ -16,6 +16,7 @@ use crate::gfx::icons::IconId;
 use crate::sys::gpu::Card;
 use crate::sys::player::Track;
 use crate::views::music::Tune;
+use crate::views::servers::Wish;
 
 pub const SAMPLES: usize = 48;
 
@@ -402,6 +403,7 @@ pub enum Do {
     Hidden(bool),
 
     Music(Tune),
+    Servers(Wish),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

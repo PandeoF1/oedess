@@ -9,6 +9,8 @@ The dates are those of the work. What can be downloaded is on the [releases page
 ### Added
 
 - A page for the widgets in the settings: each one is previewed there, and has its own background (glass, color or none), color and accent. A right click on a widget leads to it.
+- **Pterodactyl**, in Settings, Extensions: a button next to the logo opens your servers in a window of glass. Live console, start, restart, stop and kill, processor, memory, network and disk, and the files, with an editor. It takes the address of the panel and a client key, which Windows encrypts on the PC.
+- The pages of the settings scroll when they are longer than the window.
 - **Glass for Discord**, in Settings, Extensions. It needs Vencord, a separate project. Discord forbids modified apps: oedess says so before anything changes.
 - Music: the edge of the library can be dragged, down to its covers or to nothing. A button and Ctrl+B hide it.
 

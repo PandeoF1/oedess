@@ -10,6 +10,7 @@ use crate::gfx::atlas::{TextStyle, Weight};
 use crate::gfx::draw::{Align, IconDraw};
 use crate::gfx::glyphs::Glyph;
 use crate::model::{Action, Charge, Isle, Link, MenuKind, Model, PanelKind, Playing, TrayIcon, WindowOp};
+use crate::sys::suite::Kind;
 use crate::ui::{BODY, BODY_MEDIUM, Id, Node, Role, STRONG, Touch, Ui, id};
 
 const PAD: f32 = 8.0;
@@ -21,6 +22,8 @@ pub struct BarView<'a> {
     pub left: &'a [Module],
     pub center: &'a [Module],
     pub right: &'a [Module],
+    /// The button that opens the servers, next to the logo.
+    pub servers: bool,
     pub height: f32,
     pub margin: f32,
     /// Left and right ends of the part of the screen the bar spreads over.
@@ -45,6 +48,7 @@ enum What {
     App(TrayIcon),
     /// A button of the window in front.
     Window(WindowOp, Glyph, S),
+    Servers,
 }
 
 /// Those that a title bar has, in the same order.
@@ -103,12 +107,16 @@ impl BarView<'_> {
         let width = |p: &[Piece]| p.iter().map(|p| p.width).sum::<f32>();
         let mut sides = [self.left, self.center, self.right]
             .map(|modules| modules.iter().flat_map(|&k| self.measure(ui, k, m)).collect::<Vec<Piece>>());
+        if self.servers {
+            let after = sides[0].iter().take_while(|p| matches!(p.what, What::Module(Module::Logo))).count();
+            sides[0].insert(after, Piece { what: What::Servers, width: 20.0 + 2.0 * PAD });
+        }
         // On a narrow screen the menus go first: they are shortcuts, not information.
         let mut room = to - from - width(&sides[2]) - 2.0 * edge - 36.0;
         // The middle one moves aside when the right one reaches that far, and goes when that is not enough.
         let middle = width(&sides[1]);
         let center = ((to - from - middle) * 0.5).min(room - middle + edge + 18.0);
-        if center < width(&sides[0][..sides[0].len().min(2)]) + edge + 18.0 {
+        if center < width(&sides[0][..sides[0].len().min(2 + self.servers as usize)]) + edge + 18.0 {
             sides[1].clear();
         }
         if !sides[1].is_empty() {
@@ -229,6 +237,7 @@ impl BarView<'_> {
             What::Menu(k, s) => (id(("menu", k)), s.clone(), Action::Menu(*k)),
             What::Window(op, _, s) => (id(("window", *s as usize)), s.get(ui.lang).to_owned(), Action::Window(*op)),
             &What::Module(k) => (module_id(k), describe(ui, k, m), act(k)),
+            What::Servers => (id("servers"), S::Pterodactyl.get(ui.lang).to_owned(), Action::Open(Kind::Servers.target())),
         };
         let island_here = matches!(what, What::Module(Module::Media)) && self.center.contains(&Module::Media);
         // Next to the pill, a drop for the player that is not on display.
@@ -290,6 +299,7 @@ impl BarView<'_> {
         let square = Rect::new(inner.x, r.y + (r.h - GLYPH) * 0.5, GLYPH, GLYPH);
         match what {
             What::App(_) => {}
+            What::Servers => ui.d.glyph(Glyph::Pterodactyl, square.inset(-1.0).translate(1.0, 0.0), ink),
             What::Window(_, g, _) => {
                 let (cx, cy) = r.center();
                 ui.d.glyph(g, Rect::new(cx - 7.0, cy - 7.0, 14.0, 14.0), ink);

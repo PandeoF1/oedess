@@ -29,6 +29,7 @@ pub mod pictures;
 pub mod places;
 pub mod player;
 pub mod prism;
+pub mod pterodactyl;
 pub mod pty;
 pub mod spotify;
 pub mod stats;
@@ -68,7 +69,13 @@ pub fn local_dir() -> std::path::PathBuf {
 /// The tests have folders of their own: those of whoever runs them are none of their business.
 fn own(folder: &str) -> std::path::PathBuf {
     if cfg!(test) {
-        return std::env::temp_dir().join(format!("oedess-home-{}", std::process::id())).join(folder);
+        static HOME: std::sync::LazyLock<std::path::PathBuf> = std::sync::LazyLock::new(|| {
+            let home = std::env::temp_dir().join(format!("oedess-home-{}", std::process::id()));
+            // Windows gives the same numbers again: what an earlier run left there is not ours.
+            let _ = std::fs::remove_dir_all(&home);
+            home
+        });
+        return HOME.join(folder);
     }
     std::path::PathBuf::from(std::env::var_os(folder).unwrap_or_default()).join("oedess")
 }

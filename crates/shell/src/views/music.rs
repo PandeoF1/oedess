@@ -1444,7 +1444,7 @@ impl MusicView<'_> {
 const CAPTION_12: TextStyle = TextStyle::new(12.0, Weight::Regular);
 
 /// A piece of glass on the glass: the same picture, bent once more.
-fn pane(ui: &mut Ui, r: Rect, radius: f32) {
+pub(super) fn pane(ui: &mut Ui, r: Rect, radius: f32) {
     let t = ui.t;
     ui.d.shadow(r, None, radius, 16.0, 5.0, 0.0, Color::BLACK.alpha(if t.dark { 0.22 } else { 0.10 }));
     ui.d.fill(r, radius, t.text.alpha(if t.dark { 0.055 } else { 0.0 }));

@@ -22,16 +22,18 @@ pub enum Kind {
     Terminal,
     Files,
     Music,
+    Servers,
 }
 
 impl Kind {
-    pub const ALL: [Self; 3] = [Self::Terminal, Self::Files, Self::Music];
+    pub const ALL: [Self; 4] = [Self::Terminal, Self::Files, Self::Music, Self::Servers];
 
     pub fn key(self) -> &'static str {
         match self {
             Self::Terminal => "terminal",
             Self::Files => "files",
             Self::Music => "music",
+            Self::Servers => "pterodactyl",
         }
     }
 
@@ -49,6 +51,7 @@ impl Kind {
             Self::Terminal => S::OwnTerminal,
             Self::Files => S::OwnFiles,
             Self::Music => S::OwnMusic,
+            Self::Servers => S::Pterodactyl,
         }
         .get(l)
     }
@@ -65,16 +68,18 @@ pub fn of(target: &str) -> Option<Kind> {
 
 /// For the search.
 pub fn programs(l: Lang) -> impl Iterator<Item = Program> {
-    Kind::ALL.into_iter().map(move |k| Program {
-        name: k.name(l).into(),
-        target: k.target(),
-        key: k.target(),
-        folded: search::fold(k.name(l)),
-    })
+    let all = Kind::ALL.into_iter().filter(|k| *k != Kind::Servers || SERVERS.load(Relaxed));
+    all.map(move |k| Program { name: k.name(l).into(), target: k.target(), key: k.target(), folded: search::fold(k.name(l)) })
 }
 
 /// Names are asked for deep inside of the list of windows, that knows nothing of languages.
 static FRENCH: AtomicBool = AtomicBool::new(false);
+/// Whoever has no server does not look for that window.
+static SERVERS: AtomicBool = AtomicBool::new(false);
+
+pub fn offer_servers(on: bool) {
+    SERVERS.store(on, Relaxed);
+}
 
 pub fn speak(l: Lang) {
     FRENCH.store(l == Lang::Fr, Relaxed);

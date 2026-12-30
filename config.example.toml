@@ -131,6 +131,7 @@ gpu_temperature = true
 
 [plugins]
 prism = true                # the Minecraft instances of Prism Launcher, in the search and in the dock
+pterodactyl = false         # a button in the bar, and a window for the servers one has on a Pterodactyl panel
 
 [displays]
 disable = false             # turning a screen off: false covers it in black, true takes it out of the desktop for a while

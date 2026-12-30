@@ -4,6 +4,7 @@
 //! the visual checks in CI.
 
 mod music;
+mod servers;
 
 use std::f32::consts::{PI, TAU};
 use std::path::PathBuf;
@@ -41,6 +42,7 @@ use crate::views::frame::{self, Frame, STRIP};
 use crate::views::menu::Space;
 use crate::views::music::MusicView;
 use crate::views::notices::{self, Bubble};
+use crate::views::servers::{self as board, ServersView};
 use crate::views::settings::SettingsView;
 use crate::views::switcher::{self, Switcher};
 use crate::views::tasks::{self, TasksView};
@@ -153,6 +155,7 @@ fn parse(args: &[String]) -> std::result::Result<Args, String> {
                 a.config.widgets.looks.extend(Config::parse(&src)?.widgets.looks);
             }
             "--widgets" => a.config.widgets.enabled = v == "on",
+            "--servers" => a.config.plugins.pterodactyl = v == "on",
             // One of the themes of the music.
             "--look" => {
                 let l = LOOKS.iter().find(|l| l.name.eq_ignore_ascii_case(v)).ok_or("unknown look")?;
@@ -281,6 +284,7 @@ fn draw(a: &Args) -> Result<()> {
         left: &a.config.bar.left,
         center: &a.config.bar.center,
         right: &a.config.bar.right,
+        servers: a.config.plugins.pterodactyl,
         height: theme.bar_height,
         margin: theme.bar_margin,
         zone: if a.config.bar.ultrawide == Wide::Center { ((a.size.0 - middle) * 0.5, (a.size.0 + middle) * 0.5) } else { (0.0, a.size.0) },
@@ -481,6 +485,18 @@ fn draw(a: &Args) -> Result<()> {
             let r = Rect::new((a.size.0 - s.0) * 0.5, (a.size.1 - s.1) * 0.5, s.0, s.1);
             shot.settle(r, Input { pointer: a.over, ..Default::default() }, |ui| {
                 view.ground(ui, s);
+                view.draw(ui, s);
+            })?;
+        }
+        // The window of the servers: a console, the files, one of them, and how to begin.
+        s if s.starts_with("servers") => {
+            let s = (a.size.0.min(1180.0), a.size.1.min(760.0));
+            let l = board::layout(s, false);
+            let m = servers::demo(&a.scene, board::grid(&l, cell, a.scale));
+            let view = ServersView { m: &m, cell, zoomed: false, front: true, today: Date::new(2026, 12, 26), local: |t| t };
+            let r = Rect::new((a.size.0 - s.0) * 0.5, (a.size.1 - s.1) * 0.5, s.0, s.1);
+            shot.settle(r, Input { pointer: a.over, ..Default::default() }, |ui| {
+                frame::ground(ui, s, false, 0.25);
                 view.draw(ui, s);
             })?;
         }

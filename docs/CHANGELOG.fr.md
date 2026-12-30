@@ -9,6 +9,8 @@ Les dates sont celles du travail. Ce qui peut être téléchargé se trouve sur 
 ### Ajouté
 
 - Une page pour les widgets dans les réglages : chacun y a son aperçu, son fond (verre, couleur ou aucun), sa couleur et son accent. Un clic droit sur un widget y mène.
+- **Pterodactyl**, dans Réglages, Extensions : un bouton à côté du logo ouvre vos serveurs dans une fenêtre de verre. Console en direct, démarrer, redémarrer, arrêter et tuer, processeur, mémoire, réseau et disque, et les fichiers, avec un éditeur. Il lui faut l'adresse du panel et une clé client, que Windows chiffre sur le PC.
+- Les pages des réglages défilent quand elles dépassent de la fenêtre.
 - **Du verre pour Discord**, dans Réglages, Extensions. Il demande Vencord, un projet à part. Discord interdit les applis modifiées : oedess le dit avant de changer quoi que ce soit.
 - Musique : le bord de la bibliothèque se tire, jusqu'aux pochettes seules ou jusqu'à disparaître. Un bouton et Ctrl+B la masquent.
 

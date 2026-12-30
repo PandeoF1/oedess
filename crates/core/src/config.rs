@@ -795,11 +795,13 @@ impl Music {
 pub struct Plugins {
     /// The Minecraft instances of Prism Launcher are found in the launcher, and have their own icon in the dock.
     pub prism: bool,
+    /// A button in the bar opens the servers one has on a Pterodactyl panel.
+    pub pterodactyl: bool,
 }
 
 impl Default for Plugins {
     fn default() -> Self {
-        Self { prism: true }
+        Self { prism: true, pterodactyl: false }
     }
 }
 
