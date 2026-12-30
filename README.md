@@ -1,6 +1,6 @@
 <p align="center"><img src="assets/logo.png" width="112" alt=""></p>
 <h1 align="center">Œdess</h1>
-<p align="center">A liquid glass desktop for Windows 11: dock, menu bar, launcher, terminal, files and music.<br>One 3.9 MB program written in Rust, without WinUI or a background service. Only the music borrows a web view, while it plays.</p>
+<p align="center">A liquid glass desktop for Windows 11: dock, menu bar, launcher, terminal, files and music.<br>One 4.3 MB program written in Rust, without WinUI or a background service. Only the music borrows a web view, while it plays.</p>
 <p align="center">
   <a href="https://oedess.pandeo.fr">Website</a> ·
   <a href="https://github.com/PandeoF1/oedess/releases">Download</a> ·
@@ -40,7 +40,8 @@
 - **Screens off**: in black, or out of the desktop. `Ctrl+Alt+F10` turns off all the others, or everything back on.
 - **Merged title bars**, off by default: a maximized window lends its title bar to the menu bar.
 - **Prism Launcher**: Minecraft instances in the launcher and the dock.
-- **Pterodactyl**, off by default: your game servers, from the launcher or the dock. Console, start and stop, usage, files and an editor for them. It takes a client key, never one of the administration.
+- **Pterodactyl**, off by default: your game servers, from the launcher or the dock. Console, start and stop, usage, files and an editor for them. It takes a client key, never one of the administration. [Picture](docs/img/en/servers.jpg).
+- **Firefox, Discord and Steam** in glass, from Settings → Extensions. The last two go through separate projects, [Vencord](extras/discord) and [SteamInRust](extras/steaminrust).
 - **Updates** from GitHub, once a day: put in place while nobody is there, only announced, or never.
 - **Snow**, for those who look for it: it settles on windows, and can be rolled, thrown and piled up. [Picture](docs/img/en/snow.jpg).
 - **English and French**, in Settings → General.
