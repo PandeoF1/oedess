@@ -17,7 +17,7 @@ Les dates sont celles du travail. Ce qui peut être téléchargé se trouve sur 
 
 ### Corrigé
 
-- Une de nos fenêtres qui passait devant pouvait montrer pendant près d'une seconde ce qu'elle avait derrière elle avant.
+- Une de nos fenêtres qui passait devant montrait un moment, jusqu'à une seconde, ce qu'elle avait derrière elle avant. Elle est maintenant dessinée avant d'y aller.
 - Une application glissée au-delà du séparateur du dock en sort quand elle n'est pas ouverte, au lieu de revenir.
 
 ## 0.6.1 - 2026-12-30

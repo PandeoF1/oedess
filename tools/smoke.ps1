@@ -541,7 +541,8 @@ if (Want 'edges') {
     $e = $null
     [void](Until 8 { $null -ne ($script:e = Find '^(Desktop|Bureau)$' 'RAM') }); $e = $script:e
     Check 'widgets show up on the desktop' ($null -ne $e)
-    # From the menu of one of them to its own look.
+    # From the menu of one of them, that no window covers, to its own look.
+    $e = Find '^(Desktop|Bureau)$' '^(Choose a city|Choisir une ville)'
     if ($e) { $x, $y = Middle $e; Click $x $y -Right }
     $e = Find '.' '^(Customize this widget|Personnaliser ce widget)'
     if ($e) { $x, $y = Middle $e; Click $x $y }
@@ -549,7 +550,7 @@ if (Want 'edges') {
     Shot '18-widget-page'
     $e = Find 'dess . ' '^(None|Aucun)$'
     if ($e) { $x, $y = Middle $e; Click $x $y }
-    Check 'a widget has a look of its own' (Until 5 { (Get-Content $config -Raw) -match '(?s)\[widgets\.looks\.system\][^\[]*ground = "none"' })
+    Check 'a widget has a look of its own' (Until 5 { (Get-Content $config -Raw) -match '(?s)\[widgets\.looks\.weather\][^\[]*ground = "none"' })
     Shot '18-widget-dressed'
     [void][Win]::SetForegroundWindow([Win]::Settings()); Send '{ESC}'
     $notepad | Stop-Process -ErrorAction SilentlyContinue

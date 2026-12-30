@@ -499,6 +499,7 @@ pub fn focus(hwnd: isize) {
         if IsIconic(h).as_bool() {
             let _ = ShowWindowAsync(h, SW_RESTORE);
         }
+        super::suite::ready(h);
         let _ = SetForegroundWindow(h);
     }
 }

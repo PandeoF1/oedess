@@ -670,6 +670,14 @@ fn one_can_listen_to_music() {
     let after = greens(&mut hand);
     println!("green through the glass: {before}, {during} while it poses, then {after}");
     assert!(during + 20 < before && after.abs_diff(before) <= 2);
+    // About to come to the front, it is drawn at once with what will be behind it there: nothing but the wallpaper.
+    hand.s.wins[0].front = false;
+    SEEN.take();
+    hand.s.event(Event::Message(WM_READY, h as usize, 0));
+    let i = SEEN.take().expect("drawn before it answers");
+    let ready = i.px.chunks_exact(4).map(|p| p[1] as u64).sum::<u64>() / (i.w * i.h) as u64;
+    assert!(ready.abs_diff(during) <= 4, "{ready}, not {during}");
+    hand.s.wins[0].front = true;
     hand.s.wins[0].behind = had;
     hand.s.wins[0].s.picture.jump(glass);
     hand.click("Full view");

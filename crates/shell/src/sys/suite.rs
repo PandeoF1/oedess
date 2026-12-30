@@ -3,13 +3,14 @@
 
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
-use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, WPARAM};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, WPARAM};
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
+use windows::Win32::System::Threading::{CreateEventW, EVENT_MODIFY_STATE, OpenEventW, ResetEvent, SetEvent, WaitForSingleObject};
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::w;
+use windows::core::{PCWSTR, w};
 
 use crate::model::Program;
-use crate::window::{WM_ASKED, WM_LOOK, WM_POSE, WM_RELOAD};
+use crate::window::{WM_ASKED, WM_LOOK, WM_POSE, WM_READY, WM_RELOAD};
 use oedess_core::search;
 use oedess_core::text::{Lang, S};
 
@@ -137,6 +138,37 @@ pub fn reload() {
 pub fn look() {
     if let Some(h) = host() {
         let _ = unsafe { PostMessageW(Some(h), WM_LOOK, WPARAM(0), LPARAM(0)) };
+    }
+}
+
+const DRAWN: PCWSTR = w!("Local\\oedess-ready");
+
+/// Has one of our windows drawn as it will be in front, before it goes there: Windows shows at once what a window holds, and what was
+/// behind it so far is not what will be. Not posted and forgotten, but not waited for any longer than a hand would notice.
+pub fn ready(h: HWND) {
+    unsafe {
+        if kind_of(h).is_none() || !IsWindowVisible(h).as_bool() || IsIconic(h).as_bool() || h == GetForegroundWindow() {
+            return;
+        }
+        let mut pid = 0;
+        GetWindowThreadProcessId(h, Some(&mut pid));
+        let (Some(to), true) = (host(), pid != std::process::id()) else { return };
+        let Ok(drawn) = CreateEventW(None, false, false, DRAWN) else { return };
+        let _ = ResetEvent(drawn);
+        if PostMessageW(Some(to), WM_READY, WPARAM(h.0 as usize), LPARAM(0)).is_ok() {
+            WaitForSingleObject(drawn, 90);
+        }
+        let _ = CloseHandle(drawn);
+    }
+}
+
+/// The answer to it.
+pub fn is_ready() {
+    unsafe {
+        if let Ok(e) = OpenEventW(EVENT_MODIFY_STATE, false, DRAWN) {
+            let _ = SetEvent(e);
+            let _ = CloseHandle(e);
+        }
     }
 }
 

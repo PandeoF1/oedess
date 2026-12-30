@@ -743,7 +743,9 @@ impl Suite {
                 let now = Instant::now();
                 if let Some(w) = self.wins.iter_mut().find(|w| w.id() as usize == wp && w.behind.is_some()) {
                     if lp == 0 {
-                        w.take_at.get_or_insert(now.max(w.taken + BEHIND));
+                        // The first picture of a window is not a film.
+                        let film = w.behind.as_ref().is_some_and(Behind::whole);
+                        w.take_at.get_or_insert(if film { now.max(w.taken + BEHIND) } else { now });
                     } else {
                         w.look_at = Some(now + Duration::from_millis(50));
                     }
@@ -761,6 +763,12 @@ impl Suite {
             }
             WM_RELOAD => self.reload_at = Some(Instant::now() + Duration::from_millis(30)),
             WM_POSE => self.poses(wp != 0),
+            WM_READY => {
+                if let Some(i) = self.wins.iter().position(|w| w.id() == wp as isize) {
+                    self.comes(i);
+                }
+                door::is_ready();
+            }
             WM_LOOK => (0..self.wins.len()).for_each(|i| self.look(i)),
             WM_SETTINGCHANGE | WM_DWMCOLORIZATIONCOLORCHANGED => {
                 // They come in bursts.
@@ -778,6 +786,38 @@ impl Suite {
     fn poses(&mut self, on: bool) {
         self.pose = on.then(|| Instant::now() + Duration::from_secs(60));
         self.wins.iter_mut().filter(|w| w.behind.is_some()).for_each(|w| (w.s.dirty, w.s.stale, w.not_before) = (true, true, None));
+    }
+
+    /// It is about to be before all others: draws it with what will then be behind it.
+    fn comes(&mut self, i: usize) {
+        if self.wins[i].hidden || self.wins[i].front {
+            return;
+        }
+        if std::mem::take(&mut self.game) {
+            (0..self.wins.len()).for_each(|i| self.glaze(i));
+        }
+        let (area, own) = (self.seen(i).0, self.wins[i].s.screen_rect());
+        let w = &mut self.wins[i];
+        let Some(b) = &mut w.behind else { return };
+        // What goes wrong here will again in a moment, where it is dealt with.
+        if b.look(w.s.hwnd, own, area, true).is_err() {
+            return;
+        }
+        let end = Instant::now() + Duration::from_millis(50);
+        while !b.whole() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(2));
+            b.take(&self.p.gfx);
+        }
+        if !b.some() || b.film {
+            return;
+        }
+        // Nobody has seen it change yet.
+        w.s.picture.jump(1.0);
+        (w.s.stale, w.look_at, w.take_at) = (true, None, None);
+        if let Err(e) = self.draw(i) {
+            crate::log(&format!("windows: {e}"));
+        }
+        self.shine(i);
     }
 
     fn placed(&mut self, i: usize, hidden: bool) {
@@ -913,7 +953,13 @@ impl Suite {
         let w = &mut self.wins[i];
         let Some(b) = &mut w.behind else { return };
         b.wide = modal();
-        if let Err(e) = b.look(w.s.hwnd, own, area) {
+        let seen = b.look(w.s.hwnd, own, area, false);
+        if seen.as_ref().is_err_and(|e| e.code() == RPC_E_CANTCALLOUT_ININPUTSYNCCALL) {
+            // Somebody waits for an answer to a message, and until then nothing can be asked of others.
+            w.look_at = Some(Instant::now() + Duration::from_millis(5));
+            return;
+        }
+        if let Err(e) = seen {
             crate::log(&format!("the windows behind cannot be seen, Windows blurs instead: {e}"));
             self.blind = true;
             return (0..self.wins.len()).for_each(|i| self.glaze(i));

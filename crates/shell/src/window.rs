@@ -262,6 +262,8 @@ pub const WM_RELOAD: u32 = WM_APP + 22;
 pub const WM_POSE: u32 = WM_APP + 25;
 /// Something has started, or ended, that moves in place of the wallpaper.
 pub const WM_LOOK: u32 = WM_APP + 26;
+/// One of our windows is about to come to the front. See `sys::suite::ready`.
+pub const WM_READY: u32 = WM_APP + 27;
 
 unsafe extern "system" fn host_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     let r = match m {

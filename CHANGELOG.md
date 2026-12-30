@@ -17,7 +17,7 @@ The dates are those of the work. What can be downloaded is on the [releases page
 
 ### Fixed
 
-- A window of ours that came to the front could show what had been behind it for up to a second.
+- A window of ours that came to the front showed what had been behind it for a moment, up to a second. It is now drawn before it goes there.
 - An application carried past the separator of the dock leaves it when it is not open, instead of coming back.
 
 ## 0.6.1 - 2026-12-30
