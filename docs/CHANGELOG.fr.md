@@ -6,8 +6,18 @@ Les dates sont celles du travail. Ce qui peut être téléchargé se trouve sur 
 
 ## Prochaine version
 
+### Ajouté
+
+- Une page pour les widgets dans les réglages : chacun y a son aperçu, son fond (verre, couleur ou aucun), sa couleur et son accent. Un clic droit sur un widget y mène.
+- Musique : le bord de la bibliothèque se tire, jusqu'aux pochettes seules ou jusqu'à disparaître. Un bouton et Ctrl+B la masquent.
+
+### Modifié
+
+- La météo et le soleil ont le même verre que les autres widgets. La couleur du ciel devient un choix.
+
 ### Corrigé
 
+- Une de nos fenêtres qui passait devant pouvait montrer pendant près d'une seconde ce qu'elle avait derrière elle avant.
 - Une application glissée au-delà du séparateur du dock en sort quand elle n'est pas ouverte, au lieu de revenir.
 
 ## 0.6.1 - 2026-12-30

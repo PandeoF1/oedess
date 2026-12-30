@@ -6,8 +6,18 @@ The dates are those of the work. What can be downloaded is on the [releases page
 
 ## Next
 
+### Added
+
+- A page for the widgets in the settings: each one is previewed there, and has its own background (glass, color or none), color and accent. A right click on a widget leads to it.
+- Music: the edge of the library can be dragged, down to its covers or to nothing. A button and Ctrl+B hide it.
+
+### Changed
+
+- The weather and the sun are on the same glass as the other widgets. The color of the sky is now a choice.
+
 ### Fixed
 
+- A window of ours that came to the front could show what had been behind it for up to a second.
 - An application carried past the separator of the dock leaves it when it is not open, instead of coming back.
 
 ## 0.6.1 - 2026-12-30

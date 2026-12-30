@@ -189,7 +189,7 @@ impl App {
                     // Shown at once; the player will say where it really went.
                     (m.track.position, m.since) = (v * m.track.length, Instant::now());
                     p.tell(Note::Seek(m.track.source.clone(), v));
-                    self.screens.iter_mut().for_each(Screen::redraw_widgets);
+                    self.redraw_desk();
                     self.redraw_popup();
                 }
                 return Ok(());
@@ -296,6 +296,23 @@ impl App {
                 self.edit(|src| config::edit(src, "widgets.items", Some(list.clone().into())));
                 return Ok(());
             }
+            Action::TuneWidget(w) => {
+                // From the menu of the card.
+                self.close_popup(false);
+                self.open_settings()?;
+                if let Some((s, v)) = &mut self.settings {
+                    (v.tab, v.widget, s.dirty) = (Tab::Widgets, w, true);
+                }
+                self.feed();
+                self.sample_at = Instant::now();
+                return Ok(());
+            }
+            Action::Dress(key, v) => {
+                if let Some(w) = self.tried() {
+                    self.set(&format!("widgets.looks.{}.{key}", w.key()), v);
+                }
+                return Ok(());
+            }
             Action::City(c) => {
                 let mut cities = self.cfg.widgets.cities.clone();
                 match cities.iter().position(|x| *x == c) {
@@ -383,6 +400,7 @@ impl App {
                     v.tab = t;
                     s.dirty = true;
                 }
+                self.feed();
                 return Ok(());
             }
             Action::TaskPick(name) => {

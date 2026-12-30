@@ -1,7 +1,7 @@
 //! What the views show. Filled by `sys` on a real desktop and by `preview` when rendering pictures.
 
 use oedess_core::calendar::Date;
-use oedess_core::config::{City, Island, Knob, Module, Spot, Widget};
+use oedess_core::config::{City, Island, Knob, Module, Spot, Widget, WidgetLook};
 use oedess_core::field::Field;
 use oedess_core::firefox::State;
 use oedess_core::history::History;
@@ -112,6 +112,10 @@ pub enum Action {
     Set(&'static str, Setting),
     Widget(Widget),
     ChooseWidgets,
+    /// The one being set, on the page of the settings; from there, or from its own menu.
+    TuneWidget(Widget),
+    /// Something about its look.
+    Dress(&'static str, Setting),
     /// Show or hide a piece of the bar.
     Piece(Module),
     /// The place whose glass is being set, on the page of the settings.
@@ -312,6 +316,7 @@ pub enum Tab {
     Bar,
     Music,
     Notices,
+    Desktop,
     Widgets,
     Plugins,
     Launcher,
@@ -911,6 +916,8 @@ pub struct Model {
     /// Universal time, in minutes since midnight.
     pub utc: u32,
     pub world: Vec<WorldClock>,
+    /// What widgets look like, where that is not as usual.
+    pub looks: std::collections::HashMap<Widget, WidgetLook>,
     pub drives: Vec<Drive>,
     pub flow: Traffic,
     pub files: Vec<DeskFile>,

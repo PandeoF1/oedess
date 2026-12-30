@@ -851,7 +851,7 @@ impl App {
                                 if let Some(old) = self.model.desk_icons.insert(path.to_owned(), id) {
                                     self.p.icons.remove(old);
                                 }
-                                self.screens.iter_mut().for_each(Screen::redraw_widgets);
+                                self.redraw_desk();
                             }
                         }
                         // The window has already given a better one.

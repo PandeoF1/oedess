@@ -878,6 +878,9 @@ impl App {
         if now >= self.beat_at && self.beats() {
             self.beat_at = now + Duration::from_secs(1);
             self.screens.iter_mut().filter(|s| !s.widgets_covered).for_each(Screen::redraw_widgets);
+            if self.tried() == Some(Widget::Media) {
+                self.redraw_settings();
+            }
             if self.panel() == Some(PanelKind::Media) {
                 self.redraw_popup();
             }
@@ -889,7 +892,7 @@ impl App {
             if (&d, &t) != (&self.model.bar.date, &self.model.bar.time) {
                 (self.model.bar.date, self.model.bar.time) = (d, t);
                 self.redraw_bar();
-                self.screens.iter_mut().for_each(Screen::redraw_widgets);
+                self.redraw_desk();
                 self.read_calendar();
                 self.read_desk();
             }
@@ -1260,6 +1263,7 @@ impl App {
         self.closing.retain(|p| !p.reveal.closed());
         if self.settings.as_ref().is_some_and(|(_, v)| v.reveal.closed()) {
             self.settings = None;
+            self.feed();
         }
         if self.tasks.as_ref().is_some_and(|(_, v)| v.reveal.closed()) {
             self.tasks = None;
@@ -1334,8 +1338,13 @@ impl App {
         self.screens.iter().position(|s| [&s.bar, &s.dock, &s.widgets].into_iter().flatten().any(is))
     }
 
+    /// Whether it is somewhere to be seen: on the desktop, or on the page of the settings where one is trying it.
     fn widget(&self, w: Widget) -> bool {
-        self.cfg.widgets.enabled && self.cfg.widgets.items.contains(&w)
+        self.cfg.widgets.enabled && self.cfg.widgets.items.contains(&w) || self.tried() == Some(w)
+    }
+
+    fn tried(&self) -> Option<Widget> {
+        self.settings.as_ref().filter(|(_, v)| v.tab == Tab::Widgets).map(|(_, v)| v.widget)
     }
 
     fn load(&mut self, jobs: Vec<Job>) {
@@ -1401,6 +1410,7 @@ impl App {
         self.refresh_at = Some(Instant::now());
         self.model.dark = self.theme.dark;
         self.watch_updates();
+        self.model.looks.clone_from(&self.cfg.widgets.looks);
         (self.model.launcher.buttons, self.model.launcher.commands) = (self.cfg.launcher.buttons, self.cfg.launcher.commands);
         self.read_calendar();
         if self.widget(Widget::System) {
@@ -1510,33 +1520,7 @@ impl App {
         self.watch_notices();
         self.watch_snow()?;
         self.arrange_desk();
-        let media = |m: &[Module]| m.contains(&Module::Media);
-        let b = &self.cfg.bar;
-        let wanted = b.enabled && (media(&b.left) || media(&b.center) || media(&b.right)) || self.widget(Widget::Media);
-        if wanted != self.player.is_some() {
-            self.player = wanted.then(|| Player::start(self.ctl, WM_PLAYER));
-            if !wanted {
-                let gone = self.model.playing.take().into_iter().chain(self.model.others.drain(..));
-                gone.filter_map(|p| p.cover).for_each(|id| self.p.icons.remove(id));
-            }
-        }
-        let address = self.cfg.calendar.address.trim();
-        if address != self.agenda_address {
-            self.agenda_address = address.to_owned();
-            (self.agenda, self.events, self.model.agenda) = (None, Vec::new(), Agenda { linked: !address.is_empty(), failed: false });
-            self.agenda_at = self.model.agenda.linked.then(Instant::now);
-            self.read_calendar();
-        }
-        let world = self.widget(Widget::World);
-        self.zones = look::zones(if world { &self.cfg.widgets.cities[..self.cfg.widgets.cities.len().min(4)] } else { &[] });
-        self.read_desk();
-        let city = if self.widget(Widget::Weather) || self.widget(Widget::Sun) { self.cfg.weather.city.trim() } else { "" };
-        if city != self.weather_city {
-            self.weather_city = city.to_owned();
-            (self.model.weather, self.model.weather_failed, self.weather) = (None, false, None);
-            self.weather_at = (!city.is_empty()).then(Instant::now);
-        }
-
+        self.feed();
         // Now and then Explorer loses a strip that replaces another one. Look again in a moment.
         let thick = |s: &Option<taskbar::Strip>| s.as_ref().map_or(0, |s| s.thickness as u32);
         let strips =
@@ -1880,6 +1864,36 @@ impl App {
         }
     }
 
+    /// Goes and gets what the widgets show, and nothing that none of them does.
+    fn feed(&mut self) {
+        let media = |m: &[Module]| m.contains(&Module::Media);
+        let b = &self.cfg.bar;
+        let wanted = b.enabled && (media(&b.left) || media(&b.center) || media(&b.right)) || self.widget(Widget::Media);
+        if wanted != self.player.is_some() {
+            self.player = wanted.then(|| Player::start(self.ctl, WM_PLAYER));
+            if !wanted {
+                let gone = self.model.playing.take().into_iter().chain(self.model.others.drain(..));
+                gone.filter_map(|p| p.cover).for_each(|id| self.p.icons.remove(id));
+            }
+        }
+        let address = self.cfg.calendar.address.trim();
+        if address != self.agenda_address {
+            self.agenda_address = address.to_owned();
+            (self.agenda, self.events, self.model.agenda) = (None, Vec::new(), Agenda { linked: !address.is_empty(), failed: false });
+            self.agenda_at = self.model.agenda.linked.then(Instant::now);
+            self.read_calendar();
+        }
+        let world = self.widget(Widget::World);
+        self.zones = look::zones(if world { &self.cfg.widgets.cities[..self.cfg.widgets.cities.len().min(4)] } else { &[] });
+        self.read_desk();
+        let city = if self.widget(Widget::Weather) || self.widget(Widget::Sun) { self.cfg.weather.city.trim() } else { "" };
+        if city != self.weather_city {
+            self.weather_city = city.to_owned();
+            (self.model.weather, self.model.weather_failed, self.weather) = (None, false, None);
+            self.weather_at = (!city.is_empty()).then(Instant::now);
+        }
+    }
+
     /// What the widgets show and that changes slowly.
     fn read_desk(&mut self) {
         self.model.world = look::world(&self.zones, self.lang);
@@ -1909,7 +1923,7 @@ impl App {
     fn beats(&self) -> bool {
         let card = self.widget(Widget::Media) && self.screens.iter().any(|s| s.widgets.is_some() && !s.widgets_covered);
         self.model.playing.as_ref().is_some_and(|p| p.track.playing && p.track.length >= 1.0)
-            && (card || self.panel() == Some(PanelKind::Media))
+            && (card || self.tried() == Some(Widget::Media) || self.panel() == Some(PanelKind::Media))
     }
 
     fn ask_weather(&mut self) {
@@ -1992,7 +2006,7 @@ impl App {
 
     fn agenda_changed(&mut self) -> Result<()> {
         self.read_calendar();
-        self.screens.iter_mut().for_each(Screen::redraw_widgets);
+        self.redraw_desk();
         self.redraw_settings();
         if self.panel() == Some(PanelKind::Calendar) {
             self.fit_popup()?;
@@ -2072,7 +2086,7 @@ impl App {
             let hours = hours.into_iter().map(|(hour, code, daylight, heat)| Hour { hour, code, daylight, heat }).collect();
             self.model.weather = Some(Weather { city, now, code, daylight, high, low, hours, sun, offset });
         }
-        self.screens.iter_mut().for_each(Screen::redraw_widgets);
+        self.redraw_desk();
     }
 
     /// The player announced something.
@@ -2109,7 +2123,7 @@ impl App {
         }
         self.find_voice();
         self.redraw_bar();
-        self.screens.iter_mut().for_each(Screen::redraw_widgets);
+        self.redraw_desk();
         // Players come and go: the list of the others with them.
         if matches!(self.panel(), Some(PanelKind::Media | PanelKind::Control)) { self.fit_popup() } else { Ok(()) }
     }
@@ -2644,9 +2658,10 @@ impl App {
         let shown = |m| [&self.cfg.bar.left, &self.cfg.bar.center, &self.cfg.bar.right].iter().any(|l| l.contains(&m));
         let detail = matches!(self.panel(), Some(PanelKind::Cpu | PanelKind::Memory | PanelKind::Gpu));
         let bar = shown(Module::Cpu) || shown(Module::Memory) || shown(Module::Gpu);
-        let card = [Widget::System, Widget::Network, Widget::Memory].iter().any(|w| self.widget(*w));
+        let card = MEASURED.iter().any(|w| self.widget(*w));
         detail
             || self.tasks.is_some()
+            || self.tried().is_some_and(|w| MEASURED.contains(&w))
             || self.screens.iter().any(|s| bar && s.bar.is_some() && !s.fullscreen || card && s.widgets.is_some() && !s.widgets_covered)
     }
 
@@ -2696,8 +2711,8 @@ impl App {
         }
         self.redraw_bar();
         self.read_traffic();
-        if [Widget::System, Widget::Network, Widget::Memory].iter().any(|w| self.widget(*w)) {
-            self.screens.iter_mut().for_each(Screen::redraw_widgets);
+        if MEASURED.iter().any(|w| self.widget(*w)) {
+            self.redraw_desk();
         }
     }
 
@@ -2916,6 +2931,8 @@ fn home(screens: &[Screen], r: &RECT) -> usize {
 
 /// How far the desktop stays from the right and from the bottom, in pixels.
 const SHY: i32 = 4;
+/// Those that show how the computer is doing: somebody has to measure it.
+const MEASURED: [Widget; 3] = [Widget::System, Widget::Network, Widget::Memory];
 
 fn shrink(r: RECT, by: f32) -> RECT {
     let d = by as i32;

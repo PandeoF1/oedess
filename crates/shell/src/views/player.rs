@@ -183,9 +183,10 @@ fn volume(ui: &mut Ui, r: Rect, p: &Playing) {
 }
 
 /// The same on the desktop, with a larger cover.
-pub fn card(ui: &mut Ui, r: Rect, radius: f32, m: &Model) {
+/// `on_cover`: it is written on the cover, rather than on what is there already.
+pub fn card(ui: &mut Ui, r: Rect, radius: f32, m: &Model, on_cover: bool) {
     let t = ui.t;
-    if let Some(p) = &m.playing {
+    if let Some(p) = m.playing.as_ref().filter(|_| on_cover) {
         ground(ui, r, radius, p);
     }
     let a = r.inset(16.0);

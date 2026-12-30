@@ -538,7 +538,20 @@ if (Want 'edges') {
     # Widgets, and a dock on the side
     $area = [Win]::WorkArea()
     Edit-Config '(\[widgets\]\s*enabled = )false' '${1}true'
-    Check 'widgets show up on the desktop' ($null -ne (Find '^(Desktop|Bureau)$' 'RAM'))
+    $e = $null
+    [void](Until 8 { $null -ne ($script:e = Find '^(Desktop|Bureau)$' 'RAM') }); $e = $script:e
+    Check 'widgets show up on the desktop' ($null -ne $e)
+    # From the menu of one of them to its own look.
+    if ($e) { $x, $y = Middle $e; Click $x $y -Right }
+    $e = Find '.' '^(Customize this widget|Personnaliser ce widget)'
+    if ($e) { $x, $y = Middle $e; Click $x $y }
+    [void](Until 5 { [Win]::Settings() -ne [IntPtr]::Zero }); Start-Sleep 1
+    Shot '18-widget-page'
+    $e = Find 'dess . ' '^(None|Aucun)$'
+    if ($e) { $x, $y = Middle $e; Click $x $y }
+    Check 'a widget has a look of its own' (Until 5 { (Get-Content $config -Raw) -match '(?s)\[widgets\.looks\.system\][^\[]*ground = "none"' })
+    Shot '18-widget-dressed'
+    [void][Win]::SetForegroundWindow([Win]::Settings()); Send '{ESC}'
     $notepad | Stop-Process -ErrorAction SilentlyContinue
     Edit-Config '(?m)^visibility = "smart"' 'visibility = "always"'
     # Explorer sometimes loses a strip that replaces another. It must be asked again within seconds, every time.

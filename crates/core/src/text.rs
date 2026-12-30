@@ -144,8 +144,8 @@ strings! {
     AppIcons: "Applications in the bar", "Applications dans la barre";
     WidgetsLabel: "Desktop", "Bureau";
     ShowWidgets: "Show widgets on the desktop", "Afficher les widgets sur le bureau";
-    WidgetClock: "Digital clock", "Horloge numérique";
-    WidgetDial: "Clock with hands", "Horloge à aiguilles";
+    WidgetClock: "Digital clock", "Numérique";
+    WidgetDial: "Analog clock", "À aiguilles";
     WidgetWeather: "Weather", "Météo";
     WidgetMedia: "Music", "Musique";
     DeskIcons: "Desktop icons", "Icônes du bureau";
@@ -226,7 +226,7 @@ strings! {
     Disk: "Disk", "Disque";
     Free: "free", "libres";
     ShortProcessor: "CPU", "CPU";
-    WidgetWorld: "World clocks", "Heures du monde";
+    WidgetWorld: "World clocks", "Monde";
     WidgetSun: "Sun", "Soleil";
     WidgetNetwork: "Network", "Réseau";
     WidgetDisks: "Disks", "Disques";
@@ -533,6 +533,15 @@ strings! {
     MusicWide: "Wide", "Large";
     MusicSlim: "Slim", "Fine";
     MusicNone: "None", "Aucune";
+    WidgetsTab: "Widgets", "Widgets";
+    OnDesktop: "On the desktop", "Sur le bureau";
+    WidgetGround: "Background", "Fond";
+    GroundGlass: "Glass", "Verre";
+    GroundColor: "Color", "Couleur";
+    GroundSky: "Sky", "Ciel";
+    GroundNone: "None", "Aucun";
+    WidgetColor: "Color of the background", "Couleur du fond";
+    TuneWidget: "Customize this widget…", "Personnaliser ce widget…";
     MusicFold: "Show or hide the library", "Afficher ou masquer la bibliothèque";
     MusicEdge: "Width of the library", "Largeur de la bibliothèque";
     MusicDeck: "Player", "Lecteur";

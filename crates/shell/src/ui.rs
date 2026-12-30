@@ -156,6 +156,15 @@ impl Ui<'_> {
         s.get(self.lang)
     }
 
+    /// Draws something with another theme than the rest.
+    pub fn dressed(&mut self, t: &Theme, f: impl for<'x> FnOnce(&mut Ui<'x>)) {
+        let own = self.t;
+        // SAFETY: `f` does not know how long the theme lives, and so cannot keep it; it is out of here before `t` is gone.
+        self.t = unsafe { &*std::ptr::from_ref(t) };
+        f(self);
+        self.t = own;
+    }
+
     /// The glass drawn from now on reflects the pointer, if it may.
     pub fn mirror(&mut self) {
         if self.t.mirror == Mirror::Off || self.d.mirror {

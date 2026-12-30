@@ -1080,7 +1080,7 @@ impl Suite {
             self.wins[i].s.input.pressed = Some(id);
             let width = self.cfg.music.side_width;
             if let Some(p) = self.player(i) {
-                p.caught = Some(width).filter(|_| id == side_edge());
+                p.caught = (id == side_edge()).then_some(width);
                 // The edge of the library follows the hand over the whole window, from where it was caught.
                 let rect = if id == side_edge() { Rect::new(at.0 - range.value, 0.0, range.max, 1.0) } else { rect };
                 p.hold = Some(Hold(rect, range, on));

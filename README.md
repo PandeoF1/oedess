@@ -31,7 +31,7 @@
 - **Terminal**: tabs, PowerShell, command prompt, Git Bash and WSL.
 - **Files**: tabs, list or grid, thumbnails, search, drag and drop, recycle bin.
 - **Music**: your Spotify account in a window lit by the cover that plays, with nine styles, one of which follows the settings of oedess. It needs Spotify Premium. See [Music](#music).
-- **Desktop**: that of Windows, ours, or without icons. On ours, files and widgets go where you put them.
+- **Desktop**: that of Windows, ours, or without icons. On ours, files and widgets go where you put them, and each widget has a look of its own.
 - **Notifications**: bubbles of glass below the bar instead of those of Windows, and a bell that lists those that wait. [Picture](docs/img/en/bubbles.jpg).
 - **Panels**: control centre, calendar, network, battery, processor, memory, graphics card, controllers, volume, music.
 - **Task manager** made of glass.

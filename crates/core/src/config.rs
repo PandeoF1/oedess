@@ -3,7 +3,7 @@
 //! Every field has a default, unknown keys are ignored and out-of-range numbers are clamped, so a typo never prevents the
 //! shell from starting. `None` means "whatever the chosen style says".
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use crate::text::Lang;
 use serde::Deserialize;
@@ -168,6 +168,17 @@ choice!(
     Widget {
         Weather = "weather", World = "world-clocks", Media = "music", Calendar = "calendar", Sun = "sun", Clock = "clock",
         Network = "network", System = "system", Disks = "disks", Date = "date", Dial = "dial", Memory = "memory",
+    }
+);
+choice!(
+    /// What a widget is written on.
+    Ground {
+        /// That of all the others.
+        Glass = "glass",
+        /// Glass with a colour: that of the sky, of the cover, or any other.
+        Color = "color",
+        /// The wallpaper itself.
+        None = "none",
     }
 );
 choice!(
@@ -556,6 +567,39 @@ pub struct Widgets {
     pub items: Vec<Widget>,
     /// Of the world clocks. Four of them fit.
     pub cities: Vec<City>,
+    /// What each looks like, where that is not as usual.
+    pub looks: HashMap<Widget, WidgetLook>,
+}
+
+/// What one widget looks like.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct WidgetLook {
+    /// Without one, what suits it: see `ground`.
+    pub ground: Option<Ground>,
+    /// Of the glass, when it has one: `auto` for its own, or `#rrggbb`.
+    pub color: String,
+    /// How much of that colour there is, 0.1..=1.
+    pub strength: f32,
+    /// Of what stands out: today, a level, a curve. `auto` or `#rrggbb`.
+    pub accent: String,
+}
+
+impl Default for WidgetLook {
+    fn default() -> Self {
+        Self { ground: None, color: "auto".into(), strength: 0.65, accent: "auto".into() }
+    }
+}
+
+impl WidgetLook {
+    pub fn ground(&self, w: Widget) -> Ground {
+        self.ground.unwrap_or(match w {
+            Widget::Date => Ground::None,
+            // The cover of what plays.
+            Widget::Media => Ground::Color,
+            _ => Ground::Glass,
+        })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -884,7 +928,12 @@ impl Default for Launcher {
 
 impl Default for Widgets {
     fn default() -> Self {
-        Self { enabled: false, items: Widget::ALL[..8].to_vec(), cities: vec![City::NewYork, City::London, City::Dubai, City::Tokyo] }
+        Self {
+            enabled: false,
+            items: Widget::ALL[..8].to_vec(),
+            cities: vec![City::NewYork, City::London, City::Dubai, City::Tokyo],
+            looks: HashMap::new(),
+        }
     }
 }
 
@@ -916,6 +965,7 @@ impl Config {
         (m.strength, m.covers) = (within(m.strength, 0.0, 1.0, 0.5), within(m.covers, 110.0, 230.0, 150.0));
         m.side_width = within(m.side_width, 200.0, 420.0, 244.0);
         m.glass.tidy();
+        c.widgets.looks.values_mut().for_each(|l| l.strength = within(l.strength, 0.1, 1.0, 0.65));
         c.power.countdown = c.power.countdown.min(120);
         let s = &mut c.snow;
         (s.amount, s.size) = (within(s.amount, 0.1, 2.0, 1.0), within(s.size, 0.5, 2.0, 1.0));
@@ -1025,6 +1075,21 @@ pub fn edit(src: &str, path: &str, value: Option<Value>) -> Result<String, Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_widget_has_its_own_look() {
+        let src = "[widgets.looks.world-clocks]\nground = \"color\"\ncolor = \"#ff5a5f\"\nstrength = 7.0\n";
+        let c = Config::parse(src).unwrap();
+        let l = &c.widgets.looks[&Widget::World];
+        assert_eq!((l.ground(Widget::World), l.color.as_str(), l.strength, l.accent.as_str()), (Ground::Color, "#ff5a5f", 1.0, "auto"));
+        // As usual: glass for all, but for the date, which never had any, and the music, which has its cover.
+        let usual = WidgetLook::default();
+        let other: Vec<_> = Widget::ALL.iter().filter(|w| usual.ground(**w) != Ground::Glass).collect();
+        assert_eq!(other, [&Widget::Media, &Widget::Date]);
+        // What the settings write is what is read.
+        let src = edit(src, "widgets.looks.weather.ground", Some(Ground::None.key().into())).unwrap();
+        assert_eq!(Config::parse(&src).unwrap().widgets.looks[&Widget::Weather].ground, Some(Ground::None));
+    }
 
     #[test]
     fn the_old_switch_of_the_desktop_still_works() {

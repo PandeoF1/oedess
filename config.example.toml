@@ -117,6 +117,13 @@ items = ["weather", "world-clocks", "music", "calendar", "sun", "clock", "networ
 # mumbai | bangkok | beijing | seoul | tokyo | sydney | auckland | reunion. Four of them fit.
 cities = ["new-york", "london", "dubai", "tokyo"]
 
+# Each widget may have a look of its own, under its name. The settings do it with a preview.
+# [widgets.looks.weather]
+# ground = "color"          # glass (as the others) | color | none (right on the wallpaper)
+# color = "auto"            # auto (the sky for the weather and the sun, the cover for the music) | "#rrggbb"
+# strength = 0.65           # 0.1..1: how much of it there is
+# accent = "auto"           # of what stands out: today, a level, a curve
+
 [monitor]
 interval = 3.0              # seconds between samples while no panel is open
 cpu_temperature = true      # in the bar and on the desktop
