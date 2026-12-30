@@ -188,6 +188,29 @@ mod tests {
         assert_eq!(about("C:\\a", None, Lang::En), "C:");
     }
 
+    /// `cargo test what_a_search_leaves_behind -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn what_a_search_leaves_behind() {
+        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        let say = |what: &str| {
+            std::thread::sleep(std::time::Duration::from_millis(1500));
+            let c = crate::sys::own::cost();
+            println!("{what}: {:.1} MB, {:.1} MB reserved, {} handles", c.memory as f64 / 1e6, c.reserved as f64 / 1e6, c.handles);
+        };
+        say("before");
+        for _ in 0..3 {
+            let f = Finder::start(HWND::default(), 0, Lang::En);
+            for q in ["re", "rea", "read"] {
+                f.ask(q);
+                let _ = f.answers.recv_timeout(std::time::Duration::from_secs(5));
+            }
+            say("open");
+            drop(f);
+            say("closed");
+        }
+    }
+
     /// `cargo test the_index_answers -- --ignored --nocapture`. Counts, and shows no name.
     #[test]
     #[ignore]
