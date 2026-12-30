@@ -56,6 +56,18 @@ impl Kind {
         .get(l)
     }
 
+    /// What else people call it, in both languages, ready to be searched.
+    pub fn words(self) -> &'static [&'static str] {
+        match self {
+            Self::Terminal => {
+                &["terminal", "console", "command prompt", "invite de commandes", "shell", "powershell", "cmd", "bash", "wsl"]
+            }
+            Self::Files => &["files", "folders", "explorer", "fichiers", "dossiers", "explorateur"],
+            Self::Music => &["music", "songs", "playlists", "spotify", "musique", "chansons"],
+            Self::Servers => &["pterodactyl", "game servers", "panel", "hosting", "serveurs", "hebergement"],
+        }
+    }
+
     /// Number of its picture in the executable. The first is the one of oedess itself.
     pub fn icon(self) -> u16 {
         self as u16 + 2
@@ -66,20 +78,14 @@ pub fn of(target: &str) -> Option<Kind> {
     Kind::from(target.strip_prefix(SCHEME)?)
 }
 
-/// For the search.
-pub fn programs(l: Lang) -> impl Iterator<Item = Program> {
-    let all = Kind::ALL.into_iter().filter(|k| *k != Kind::Servers || SERVERS.load(Relaxed));
+/// For the search. Whoever has no server does not look for that window.
+pub fn programs(l: Lang, servers: bool) -> impl Iterator<Item = Program> {
+    let all = Kind::ALL.into_iter().filter(move |k| *k != Kind::Servers || servers);
     all.map(move |k| Program { name: k.name(l).into(), target: k.target(), key: k.target(), folded: search::fold(k.name(l)) })
 }
 
 /// Names are asked for deep inside of the list of windows, that knows nothing of languages.
 static FRENCH: AtomicBool = AtomicBool::new(false);
-/// Whoever has no server does not look for that window.
-static SERVERS: AtomicBool = AtomicBool::new(false);
-
-pub fn offer_servers(on: bool) {
-    SERVERS.store(on, Relaxed);
-}
 
 pub fn speak(l: Lang) {
     FRENCH.store(l == Lang::Fr, Relaxed);

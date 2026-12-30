@@ -83,6 +83,8 @@ struct Args {
     /// The place whose glass is being set.
     spot: Spot,
     widget: Widget,
+    /// What is typed in the launcher.
+    query: String,
     tab: Tab,
     config: Config,
     lang: Lang,
@@ -102,6 +104,7 @@ fn parse(args: &[String]) -> std::result::Result<Args, String> {
         opening: None,
         spot: Spot::All,
         widget: Widget::Weather,
+        query: String::new(),
         tab: Tab::Appearance,
         config: Config::default(),
         lang: Lang::Fr,
@@ -155,7 +158,7 @@ fn parse(args: &[String]) -> std::result::Result<Args, String> {
                 a.config.widgets.looks.extend(Config::parse(&src)?.widgets.looks);
             }
             "--widgets" => a.config.widgets.enabled = v == "on",
-            "--servers" => a.config.plugins.pterodactyl = v == "on",
+            "--query" => a.query = v.clone(),
             // One of the themes of the music.
             "--look" => {
                 let l = LOOKS.iter().find(|l| l.name.eq_ignore_ascii_case(v)).ok_or("unknown look")?;
@@ -253,7 +256,11 @@ fn draw(a: &Args) -> Result<()> {
         (model.launcher.query, model.launcher.sum) = (sum.into(), oedess_core::sum::solve(sum));
     }
     if a.scene == "actions" {
-        let q = if a.lang == Lang::Fr { "éte" } else { "shut" };
+        let q = match (a.query.as_str(), a.lang) {
+            ("", Lang::Fr) => "éte",
+            ("", _) => "shut",
+            (q, _) => q,
+        };
         let found = Tool::ALL.into_iter().filter(|t| t.score(&oedess_core::search::fold(q), a.lang).is_some());
         (model.launcher.query, model.launcher.found) = (q.into(), found.map(Hit::Tool).collect());
     }
@@ -284,7 +291,6 @@ fn draw(a: &Args) -> Result<()> {
         left: &a.config.bar.left,
         center: &a.config.bar.center,
         right: &a.config.bar.right,
-        servers: a.config.plugins.pterodactyl,
         height: theme.bar_height,
         margin: theme.bar_margin,
         zone: if a.config.bar.ultrawide == Wide::Center { ((a.size.0 - middle) * 0.5, (a.size.0 + middle) * 0.5) } else { (0.0, a.size.0) },

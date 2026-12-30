@@ -40,7 +40,7 @@
 - **Screens off**: in black, or out of the desktop. `Ctrl+Alt+F10` turns off all the others, or everything back on.
 - **Merged title bars**, off by default: a maximized window lends its title bar to the menu bar.
 - **Prism Launcher**: Minecraft instances in the launcher and the dock.
-- **Pterodactyl**, off by default: your game servers from a button of the bar. Console, start and stop, usage, files and an editor for them. It takes a client key, never one of the administration.
+- **Pterodactyl**, off by default: your game servers, from the launcher or the dock. Console, start and stop, usage, files and an editor for them. It takes a client key, never one of the administration.
 - **Updates** from GitHub, once a day: put in place while nobody is there, only announced, or never.
 - **Snow**, for those who look for it: it settles on windows, and can be rolled, thrown and piled up. [Picture](docs/img/en/snow.jpg).
 - **English and French**, in Settings → General.

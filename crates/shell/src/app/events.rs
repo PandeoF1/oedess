@@ -880,7 +880,9 @@ impl App {
                             self.panes_again();
                             self.surfaces().for_each(|s| s.dirty = true);
                         }
-                        Done::Programs(list) => {
+                        Done::Programs(mut list) => {
+                            // Ours are added here: whoever made the list knows neither the language nor what is switched on.
+                            list.extend(suite::programs(self.lang, self.cfg.plugins.pterodactyl));
                             let l = &mut self.model.launcher;
                             l.loaded = true;
                             let same = l.programs.len() == list.len() && l.programs.iter().zip(&list).all(|(a, b)| a.target == b.target);

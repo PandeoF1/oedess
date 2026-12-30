@@ -491,8 +491,8 @@ strings! {
     OwnFiles: "Files", "Fichiers";
     OwnMusic: "Music", "Musique";
     Pterodactyl: "Pterodactyl", "Pterodactyl";
-    PteroHint: "A button next to the logo opens your servers: console, start and stop, usage, files. With a client key only, nothing of the administration.",
-        "Un bouton à côté du logo ouvre vos serveurs : console, marche et arrêt, ressources, fichiers. Avec une clé client seulement, rien de l’administration.";
+    PteroHint: "Your servers: console, start and stop, usage, files. Look for Pterodactyl in the launcher; a right click pins it to the dock.",
+        "Vos serveurs : console, marche et arrêt, ressources, fichiers. Cherchez Pterodactyl dans le lanceur ; un clic droit l’épingle au dock.";
     PteroDoor: "The address of your panel, and a client API key, made on its page “API Credentials”.",
         "L’adresse de votre panel, et une clé API client, créée sur sa page « API Credentials ».";
     PteroAddress: "panel.example.com", "panel.exemple.fr";

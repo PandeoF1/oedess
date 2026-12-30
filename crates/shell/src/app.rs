@@ -657,7 +657,6 @@ impl App {
         me.find_screens();
         suite::speak(me.lang);
         prism::enable(me.cfg.plugins.prism);
-        suite::offer_servers(me.cfg.plugins.pterodactyl);
         me.model.prism = prism::present();
         me.model.firefox = firefox::present();
         me.model.discord = discord::present();
@@ -1108,7 +1107,6 @@ impl App {
                     left: &cfg.bar.left,
                     center: &cfg.bar.center,
                     right: &cfg.bar.right,
-                    servers: cfg.plugins.pterodactyl,
                     height: theme.bar_height,
                     margin: theme.bar_margin,
                     zone,
@@ -1664,7 +1662,6 @@ impl App {
         }
         if old.plugins != self.cfg.plugins {
             prism::enable(self.cfg.plugins.prism);
-            suite::offer_servers(self.cfg.plugins.pterodactyl);
             self.windows.forget();
         }
         if !self.cfg.launcher.recent {

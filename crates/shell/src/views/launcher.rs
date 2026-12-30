@@ -6,11 +6,12 @@ use oedess_core::{search, sum};
 
 use super::dock::draw_icon;
 use super::panel::{GAP, PAD};
-use super::power;
+use super::{power, settings};
 use crate::gfx::atlas::{TextStyle, Weight};
 use crate::gfx::draw::Align;
 use crate::gfx::glyphs::Glyph;
-use crate::model::{Action, Hit, Launcher, Model, PanelKind, Setting, SystemOp, Tool};
+use crate::model::{Action, Hit, Launcher, Model, PanelKind, Program, Setting, SystemOp, Tab, Tool};
+use crate::sys::suite;
 use crate::ui::{BODY, BODY_MEDIUM, CAPTION, Id, Node, Role, Ui, id};
 
 pub const COLS: usize = 7;
@@ -28,7 +29,7 @@ const QUERY: TextStyle = TextStyle::new(17.0, Weight::Regular);
 const RESULT: TextStyle = TextStyle::new(56.0, Weight::Semibold);
 
 impl Tool {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 28] = [
         Self::ShutDown,
         Self::Restart,
         Self::Sleep,
@@ -44,6 +45,19 @@ impl Tool {
         Self::About,
         Self::Update,
         Self::Snow,
+        Self::Page(Tab::Appearance),
+        Self::Page(Tab::Glass),
+        Self::Page(Tab::Dock),
+        Self::Page(Tab::Bar),
+        Self::Page(Tab::Music),
+        Self::Page(Tab::Notices),
+        Self::Page(Tab::Launcher),
+        Self::Page(Tab::Desktop),
+        Self::Page(Tab::Widgets),
+        Self::Page(Tab::Plugins),
+        Self::Page(Tab::Snow),
+        Self::Page(Tab::Updates),
+        Self::Page(Tab::General),
     ];
 
     /// Its picture, its name, and what else people call it, ready to be searched.
@@ -56,7 +70,7 @@ impl Tool {
             Self::Sleep => (Glyph::Moon, S::DoSleep, &["sleep", "suspend", "veille", "suspendre", "dormir"]),
             Self::Lock => (Glyph::Padlock, S::DoLock, &["lock", "verrouiller"]),
             Self::SignOut => (Glyph::SignOut, S::DoSignOut, &["sign out", "log out", "logout", "deconnecter", "deconnexion"]),
-            Self::Settings => (Glyph::Mark, S::OwnSettings, &["settings", "preferences", "options", "reglages", "oedess"]),
+            Self::Settings => (Glyph::Mark, S::OwnSettings, SETTINGS),
             Self::WindowsSettings => (Glyph::Gear, S::PlainSettings, &["windows settings", "control panel", "parametres windows"]),
             Self::TaskManager => (Glyph::Processor, S::TaskManager, &["task manager", "processes", "gestionnaire des taches", "processus"]),
             Self::Screenshot => (Glyph::Capture, S::Screenshot, &["screenshot", "snip", "capture d ecran"]),
@@ -70,6 +84,10 @@ impl Tool {
             Self::Update => {
                 (Glyph::Download, S::LookUpdates, &["check for updates", "update", "upgrade", "mise a jour", "nouvelle version"])
             }
+            Self::Page(t) => {
+                let (_, glyph, name) = *settings::TABS.iter().find(|x| x.0 == t).unwrap();
+                (glyph, name, settings::words(t))
+            }
         }
     }
 
@@ -81,6 +99,7 @@ impl Tool {
             Self::SignOut => Action::Power(SystemOp::SignOut),
             Self::Lock => Action::System(SystemOp::Lock),
             Self::Settings => Action::OpenSettings,
+            Self::Page(t) => Action::SettingsPage(t),
             Self::WindowsSettings => Action::System(SystemOp::Settings),
             Self::TaskManager => Action::System(SystemOp::TaskManager),
             Self::Screenshot => Action::System(SystemOp::Screenshot),
@@ -95,15 +114,48 @@ impl Tool {
 
     /// How well it answers `query`, already folded. More is asked of it than of a program, which wins when both do as well.
     pub fn score(self, query: &str, l: Lang) -> Option<i32> {
-        const ENOUGH: i32 = 540;
-        const BEHIND: i32 = 30;
         if query.trim().chars().count() < 2 {
             return None;
         }
         let (_, name, words) = self.face();
-        let best = words.iter().filter_map(|w| search::score(w, query)).chain(search::score(&search::fold(name.get(l)), query)).max();
-        best.filter(|s| *s >= ENOUGH).map(|s| s - BEHIND)
+        let answers = |q: &str| {
+            let names = words.iter().copied();
+            names.filter_map(|w| search::score(w, q)).chain(search::score(&search::fold(name.get(l)), q)).max()
+        };
+        let Self::Page(tab) = self else { return behind(answers(query)?) };
+        // "dock settings" is about the dock.
+        let small = |w: &str| ["de", "du", "des", "la", "le", "les", "l", "the", "of"].contains(&w);
+        let mut asked = false;
+        let mut rest: Vec<&str> = query.split_whitespace().collect();
+        rest.retain(|w| {
+            let one = w.len() > 3 && SETTINGS.iter().any(|s| s.starts_with(w) || search::near(s, w));
+            asked |= one;
+            !one
+        });
+        if !asked {
+            // These two are found as what they are: the window, and the snow itself.
+            return if matches!(tab, Tab::Music | Tab::Snow) { None } else { behind(answers(query)?).map(|s| s - 10) };
+        }
+        rest.retain(|w| !small(w));
+        // The settings themselves, then their pages.
+        if rest.is_empty() { Some(200) } else { behind(answers(&rest.join(" "))?) }
     }
+}
+
+/// Whatever people call them.
+const SETTINGS: &[&str] =
+    &["settings", "parametres", "reglages", "preferences", "options", "configuration", "customize", "personnaliser", "oedess"];
+
+/// Behind a program that does as well. Letters from the middle of a word are not enough, a slip of the finger is.
+fn behind(score: i32) -> Option<i32> {
+    (score >= 540 || (search::NEAR - 60..=search::NEAR).contains(&score)).then(|| score - 30)
+}
+
+/// How well a program answers `query`, already folded. Ours go by more than one name.
+pub fn score(p: &Program, query: &str) -> Option<i32> {
+    let words = suite::of(&p.target).map_or(&[][..], |k| k.words());
+    let named = search::score(&p.folded, query);
+    named.max(words.iter().filter_map(|w| behind(search::score(w, query)?)).max())
 }
 
 /// What Enter or a click does.
@@ -314,12 +366,16 @@ fn cell(ui: &mut Ui, m: &Model, hit: Hit, r: Rect, first: bool) {
         (_, Some(p)) => (id(("program", &p.target)), &p.name[..], l.icons.get(&p.target).copied(), Glyph::App),
         _ => return,
     };
+    let label = match hit {
+        Hit::Tool(Tool::Page(_)) => format!("{}: {name}", ui.tr(S::OwnSettings)),
+        _ => name.into(),
+    };
     let touch = ui.node(Node {
         id: nid,
         rect: r,
         // The arrows go from one of these to the next. See `launcher_key`.
         role: if program.is_some() { Role::Button } else { Role::MenuItem },
-        label: name.into(),
+        label,
         action: Some(action),
         alt: program.map(|p| Action::Pin(p.target.clone(), true)),
         checked: None,
@@ -347,5 +403,62 @@ fn cell(ui: &mut Ui, m: &Model, hit: Hit, r: Rect, first: bool) {
         // A click goes to the first that is there, and the star lies on the program.
         let last = ui.nodes.len() - 1;
         ui.nodes.swap(last - 1, last);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What is found, the best first, as the launcher orders it: `plain` is a program of somebody else.
+    fn found(q: &str, l: Lang, plain: &[&str]) -> Vec<String> {
+        let q = search::fold(q);
+        let other = |n: &&str| Program { name: n.to_string(), target: n.to_string(), key: String::new(), folded: search::fold(n) };
+        let mut all: Vec<(i32, String)> =
+            plain.iter().map(other).chain(suite::programs(l, true)).filter_map(|p| Some((score(&p, &q)?, p.name))).collect();
+        all.extend(Tool::ALL.into_iter().filter_map(|t| Some((t.score(&q, l)?, format!("{t:?}")))));
+        all.sort_by_key(|(s, _)| -s);
+        all.into_iter().map(|f| f.1).collect()
+    }
+
+    #[test]
+    fn everything_goes_by_more_than_one_name() {
+        for l in [Lang::En, Lang::Fr] {
+            for q in
+                ["settings", "parametres", "Paramètres", "reglages", "regalgers", "réglage", "setings", "preferences", "options", "config"]
+            {
+                assert_eq!(found(q, l, &[])[0], "Settings", "{q}");
+            }
+            for (q, page) in [
+                ("reglages dock", "Page(Dock)"),
+                ("settings music", "Page(Music)"),
+                ("parametres de la neige", "Page(Snow)"),
+                ("verre", "Page(Glass)"),
+                ("transparency", "Page(Glass)"),
+                ("langue", "Page(General)"),
+                ("barre des taches", "Page(Bar)"),
+                ("couleurs", "Page(Appearance)"),
+                ("theme", "Page(Appearance)"),
+                ("discord", "Page(Plugins)"),
+                ("meteo", "Page(Widgets)"),
+                ("neige", "Snow"),
+                ("ptero", "Pterodactyl"),
+                ("pterodactly", "Pterodactyl"),
+                ("serveurs", "Pterodactyl"),
+                ("console", "Terminal"),
+            ] {
+                assert!(found(q, l, &[]).iter().take(2).any(|f| f == page), "{q}: {:?}", found(q, l, &[]));
+            }
+        }
+        // The settings, their pages after them, and what is called so elsewhere before.
+        let all = found("parametres", Lang::Fr, &["Paramètres", "Paint"]);
+        assert_eq!(all[..3], ["Paramètres", "Settings", "WindowsSettings"]);
+        assert!(all.len() == 16 && all[3..].iter().all(|f| f.starts_with("Page(")), "{all:?}");
+        // The real one goes first.
+        assert_eq!(found("spotify", Lang::Fr, &["Spotify"])[..2], ["Spotify", "Musique"]);
+        // Nothing where nothing was meant.
+        assert!(found("blender", Lang::Fr, &[]).is_empty() && found("steam", Lang::En, &["Steam"]) == ["Steam"]);
+        // Without a server, only the page that brings them.
+        assert!(suite::programs(Lang::Fr, false).all(|p| p.name != "Pterodactyl"));
     }
 }

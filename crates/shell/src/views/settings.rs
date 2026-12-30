@@ -64,7 +64,7 @@ pub fn size() -> (f32, f32) {
     (WIDTH + 2.0 * MARGIN, HEIGHT + 2.0 * MARGIN)
 }
 
-const TABS: [(Tab, Glyph, S); 13] = [
+pub const TABS: [(Tab, Glyph, S); 13] = [
     (Tab::Appearance, Glyph::Palette, S::Appearance),
     (Tab::Glass, Glyph::Drop, S::Glass),
     (Tab::Dock, Glyph::DockShape, S::Dock),
@@ -90,6 +90,57 @@ pub(crate) const ACCENTS: [(&str, u32); 8] = [
     ("#34b56a", 0x34b56a),
     ("#8a93a3", 0x8a93a3),
 ];
+
+/// What else people call a page or what is on it, in both languages, ready to be searched.
+pub fn words(t: Tab) -> &'static [&'static str] {
+    match t {
+        Tab::Appearance => &[
+            "appearance",
+            "theme",
+            "colors",
+            "accent",
+            "dark",
+            "light",
+            "animations",
+            "round corners",
+            "lock screen",
+            "apparence",
+            "couleurs",
+            "sombre",
+            "clair",
+            "coins arrondis",
+            "ecran de verrouillage",
+        ],
+        Tab::Glass => &["liquid glass", "transparency", "blur", "refraction", "tint", "verre", "transparence", "flou", "teinte"],
+        Tab::Dock => &["dock", "icon size", "magnification", "auto hide", "taille des icones", "grossissement", "masquer le dock"],
+        Tab::Bar => &["menu bar", "taskbar", "top bar", "islands", "barre des menus", "barre des taches", "ilots"],
+        Tab::Music => &["music", "spotify", "musique"],
+        Tab::Notices => &["notifications", "bubbles", "alerts", "bulles", "alertes"],
+        Tab::Launcher => &["launcher", "start menu", "windows key", "search", "lanceur", "menu demarrer", "touche windows", "recherche"],
+        Tab::Desktop => &["desktop icons", "bureau", "icones du bureau"],
+        Tab::Widgets => &["widgets", "weather", "clock", "meteo", "horloge"],
+        Tab::Plugins => &[
+            "extensions",
+            "plugins",
+            "integrations",
+            "prism",
+            "minecraft",
+            "pterodactyl",
+            "servers",
+            "serveurs",
+            "firefox",
+            "discord",
+            "outlook",
+            "teams",
+            "google calendar",
+            "agenda",
+            "temperature",
+        ],
+        Tab::Snow => &["snow", "neige"],
+        Tab::Updates => &["updates", "version", "mises a jour"],
+        Tab::General => &["general", "language", "english", "startup", "alt tab", "langue", "francais", "demarrage", "ouvrir au demarrage"],
+    }
+}
 
 fn text(path: &'static str, v: &str) -> Action {
     Action::Set(path, Setting::Text(v.into()))

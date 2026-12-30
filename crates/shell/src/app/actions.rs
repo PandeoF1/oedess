@@ -552,6 +552,10 @@ impl App {
                 self.open_settings()?;
                 self.act(Action::Tab(Tab::Snow))?;
             }
+            Action::SettingsPage(t) => {
+                self.open_settings()?;
+                self.act(Action::Tab(t))?;
+            }
             Action::ChooseWidgets => {
                 self.open_settings()?;
                 self.act(Action::Tab(Tab::Widgets))?;

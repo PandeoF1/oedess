@@ -116,6 +116,8 @@ pub enum Action {
     Set(&'static str, Setting),
     Widget(Widget),
     ChooseWidgets,
+    /// The settings, opened there.
+    SettingsPage(Tab),
     /// The one being set, on the page of the settings; from there, or from its own menu.
     TuneWidget(Widget),
     /// Something about its look.
@@ -311,7 +313,7 @@ pub enum SystemOp {
     ShutDown,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Tab {
     #[default]
     Appearance,
@@ -733,6 +735,8 @@ pub enum Tool {
     About,
     Update,
     Snow,
+    /// One of the settings.
+    Page(Tab),
 }
 
 /// One answer of the launcher.
