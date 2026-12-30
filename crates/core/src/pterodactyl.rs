@@ -158,10 +158,13 @@ fn server(a: &Json) -> Option<Server> {
     let doors = a.get("relationships").and_then(|r| r.get("allocations")?.get("data")).map_or(&[][..], Json::list);
     let doors = || doors.iter().filter_map(|d| d.get("attributes"));
     let door = doors().find(|d| is(d, "is_default")).or_else(|| doors().next());
-    let address = door.map_or(String::new(), |d| {
-        let host = Some(text(d, "ip_alias")).filter(|h| !h.is_empty()).unwrap_or_else(|| text(d, "ip"));
-        format!("{host}:{}", count(d, "port"))
+    let address = door.and_then(|d| {
+        // "Every address of the machine" leads nobody there. The name under which its files are reached does.
+        let machine = a.get("sftp_details").map_or(String::new(), |s| text(s, "ip"));
+        let host = [text(d, "ip_alias"), text(d, "ip"), machine].into_iter().find(|h| !matches!(h.as_str(), "" | "0.0.0.0" | "::"))?;
+        Some(format!("{host}:{}", count(d, "port")))
     });
+    let address = address.unwrap_or_default();
     let status = text(a, "status");
     let closed = match status.as_str() {
         _ if is(a, "is_suspended") || status == "suspended" => Some(Closed::Suspended),
@@ -439,6 +442,14 @@ mod tests {
         assert_eq!((all[0].address.as_str(), all[0].memory, all[0].cpu, all[0].closed), ("play.example.com:25565", 4 << 30, 200.0, None));
         assert_eq!(all[1].closed, Some(Closed::Suspended));
         assert_eq!(servers(&Json::parse("[]").unwrap()), None);
+        // A machine that listens everywhere, with and without a name.
+        for (sftp, wanted) in [(r#""sftp_details":{"ip":"node.example.com","port":2022},"#, "node.example.com:25593"), ("", "")] {
+            let j = format!(
+                r#"{{"data":[{{"attributes":{{"identifier":"a","name":"A",{sftp}"relationships":{{"allocations":{{"data":[
+                {{"attributes":{{"ip":"0.0.0.0","ip_alias":null,"port":25593,"is_default":true}}}}]}}}}}}}}]}}"#
+            );
+            assert_eq!(servers(&Json::parse(&j).unwrap()).unwrap().0[0].address, wanted);
+        }
     }
 
     #[test]
