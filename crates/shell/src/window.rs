@@ -767,15 +767,15 @@ impl Surface {
     }
 
     /// Nobody can see it for a while: gives back its pictures, which are as large as the monitor for the widgets. The next frame
-    /// takes them again.
-    pub fn nap(&mut self) -> Result<()> {
+    /// takes them again. Says whether there was something to give.
+    pub fn nap(&mut self) -> Result<bool> {
         if self.bare || self.napping {
-            return Ok(());
+            return Ok(false);
         }
         (self.rtv, self.under, self.kept) = (None, None, None);
         unsafe { self.swap.ResizeBuffers(0, 8, 8, DXGI_FORMAT_UNKNOWN, DXGI_SWAP_CHAIN_FLAG(0))? };
         (self.napping, self.dirty) = (true, true);
-        Ok(())
+        Ok(true)
     }
 
     /// Moves and resizes, in pixels. Does nothing when already there.

@@ -14,6 +14,44 @@ pub struct IconShape {
     pub lightness: f32,
     /// Shares of the outline that are near white and near black.
     pub outline: (f32, f32),
+    /// Lightness of its darkest and of its lightest parts, but for a few pixels.
+    pub levels: (f32, f32),
+    /// How far its colours go from `edge`.
+    pub reach: f32,
+    /// It fills its square with more than a symbol on a plain ground: a photograph, a drawing.
+    pub picture: bool,
+}
+
+/// Where `share` of what was counted lies below, 0..=1.
+fn below(counts: &[u32; 64], share: f32) -> f32 {
+    let all = counts.iter().sum::<u32>() as f32;
+    let mut sum = 0.0;
+    let at = counts.iter().position(|n| {
+        sum += *n as f32;
+        sum >= all * share
+    });
+    (at.unwrap_or(0) as f32 + 0.5) / 64.0
+}
+
+/// Its lightness from end to end, how far its colours go from that of its border, and whether it is a picture.
+fn contents(px: &[u8], edge: Color, full: bool) -> ((f32, f32), f32, bool) {
+    let (mut light, mut far) = ([0u32; 64], [0u32; 64]);
+    for p in px.chunks_exact(4).filter(|p| p[3] > 200) {
+        let [b, g, r] = [p[0], p[1], p[2]].map(|v| (v as f32 / p[3] as f32).min(1.0));
+        light[((0.2126 * r + 0.7152 * g + 0.0722 * b) * 63.9) as usize] += 1;
+        let d = ((r - edge.r).powi(2) + (g - edge.g).powi(2) + (b - edge.b).powi(2)).sqrt();
+        far[((d / 1.7321).min(1.0) * 63.9) as usize] += 1;
+    }
+    let levels = (below(&light, 0.04), below(&light, 0.96));
+    let reach = below(&far, 0.97) * 1.7321;
+    let within = |most: f32| {
+        let n = far.iter().enumerate().filter(|(i, _)| (*i as f32 + 0.5) / 64.0 * 1.7321 < most).map(|(_, n)| *n).sum::<u32>();
+        n as f32 / far.iter().sum::<u32>().max(1) as f32
+    };
+    // A symbol is far from its ground, which may go from one shade to the next, and there is little in between but its own outline.
+    let (ground, between) = (within(0.14f32.max(reach * 0.34)), within(reach * 0.66));
+    let symbol = reach > 0.24 && ground > 0.36 && between - ground < 0.24;
+    (levels, reach, full && !symbol)
 }
 
 impl IconShape {
@@ -162,7 +200,16 @@ pub fn analyze(px: &[u8], size: usize) -> IconShape {
     }
     if x1 <= x0 {
         let crop = [0.0, 0.0, 1.0, 1.0];
-        return IconShape { full_bleed: false, crop, edge: Color::CLEAR, lightness: 0.5, outline: (0.0, 0.0) };
+        return IconShape {
+            full_bleed: false,
+            crop,
+            edge: Color::CLEAR,
+            lightness: 0.5,
+            outline: (0.0, 0.0),
+            levels: (0.0, 1.0),
+            reach: 1.0,
+            picture: false,
+        };
     }
     let (w, h) = (x1 - x0, y1 - y0);
     let coverage = opaque as f32 / (w * h) as f32;
@@ -196,7 +243,11 @@ pub fn analyze(px: &[u8], size: usize) -> IconShape {
     let side = w.max(h) as f32;
     let (cx, cy) = ((x0 + x1) as f32 * 0.5, (y0 + y1) as f32 * 0.5);
     let s = size as f32;
+    let (levels, reach, picture) = contents(px, edge, full_bleed);
     IconShape {
+        levels,
+        reach,
+        picture,
         full_bleed,
         crop: [(cx - side * 0.5) / s, (cy - side * 0.5) / s, side / s, side / s],
         edge,
@@ -396,6 +447,25 @@ mod tests {
         let s = analyze(&px, 64);
         assert!(s.full_bleed);
         assert!((s.edge.b - 242.0 / 255.0).abs() < 0.01 && (s.edge.r - 88.0 / 255.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn a_drawing_is_not_taken_for_a_symbol() {
+        let disc = |x: f32, y: f32| (x - 0.5).hypot(y - 0.5) < 0.24;
+        let symbol = analyze(&draw(64, |x, y| Some(if disc(x, y) { [255; 3] } else { [88, 101, 242] })), 64);
+        assert!(!symbol.picture && symbol.reach > 0.5);
+        // The ground may be lit from above.
+        let lit = |y: f32| [0x8e, 0x95, 0xa1].map(|c: u8| (c as f32 * (1.12 - 0.45 * y)) as u8);
+        assert!(!analyze(&draw(64, |x, y| Some(if disc(x, y) { [255; 3] } else { lit(y) })), 64).picture);
+        // Every shade there is, from one corner to the other.
+        let photo = analyze(&draw(64, |x, y| Some([(x * 255.0) as u8, (y * 255.0) as u8, ((x + y) * 127.0) as u8])), 64);
+        assert!(photo.full_bleed && photo.picture && photo.levels.1 - photo.levels.0 > 0.5);
+        // Half and half, and all of one colour: neither has a symbol to take out.
+        assert!(analyze(&draw(64, |x, y| Some(if x + y < 1.0 { [240, 170, 30] } else { [20, 24, 40] })), 64).picture);
+        assert!(analyze(&draw(64, |_, _| Some([200, 60, 60])), 64).picture);
+        // One that does not fill its square keeps its own outline.
+        let alone = analyze(&draw(64, |x, y| disc(x, y).then_some([30, 40, 200])), 64);
+        assert!(!alone.full_bleed && !alone.picture && alone.levels.1 - alone.levels.0 < 0.05);
     }
 
     #[test]

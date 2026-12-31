@@ -226,7 +226,8 @@ float4 ps_ui(Varying i) : SV_Target
         return premul(float4(ground(i), 1), cover * i.c0.a);
     if (kind == KIND_ICON)
     {
-        // p: radius (0 = keep the icon's own outline), glyph amount (negative: repaint the greys); q: slice, 1 / slice scale; c1: colour of the icon's own tile
+        // p: radius (0 = keep the icon's own outline), glyph amount (negative: repaint the greys), 0, how far its colours go from its own tile; q: slice,
+        // 1 / slice scale; c1: colour of that tile and 1, or its darkest and lightest, 0 and 2 for a picture or 0 for a shape of its own
         float2 t = (i.px - i.rect.xy) / i.rect.zw;
         // Between two reductions, rather the sharper one.
         float4 c = t_icons.SampleBias(s_linear, float3(i.aux.xy + t * i.aux.zw, i.q.x), -0.6);
@@ -235,11 +236,32 @@ float4 ps_ui(Varying i) : SV_Target
         {
             // Keep only what stands out from the icon's own background, as light on glass.
             float3 flat = c.rgb / max(c.a, 0.001);
-            // Its own light and shade stay, whichever way round the ink is: with a dark one, what is bright is what gets little of it.
-            float l = smoothstep(0.1, 0.9, luma(flat));
-            float shade = luma(i.c0.rgb) < 0.5 ? 0.92 - 0.62 * l : 0.55 + 0.45 * l;
-            float glyph = i.c1.a > 0 ? smoothstep(0.10, 0.42, distance(flat, i.c1.rgb)) : shade;
-            float4 light = float4(i.c0.rgb, 1) * (c.a * glyph);
+            bool dark = luma(i.c0.rgb) < 0.5;
+            float4 light;
+            if (i.c1.a == 1)
+            {
+                float far = distance(flat, i.c1.rgb) / max(i.p.w, 0.01);
+                light = float4(i.c0.rgb, 1) * (c.a * smoothstep(0.14, 0.78, far));
+            }
+            else
+            {
+                // Its own light and shade, from end to end of what the ink can do.
+                float span = i.c1.g - i.c1.r;
+                float l = saturate((luma(flat) - i.c1.r) / max(span, 0.01));
+                if (i.c1.a == 2)
+                {
+                    // A picture stays one, in shades of the ink.
+                    float3 low = dark ? i.c0.rgb : i.c0.rgb * 0.07, high = dark ? 1 : i.c0.rgb;
+                    light = float4(lerp(low, high, l), 1) * (c.a * 0.94);
+                }
+                else
+                {
+                    // Whichever way round the ink is: with a dark one, what is bright is what gets little of it. All of one shade, it
+                    // is all ink.
+                    float shade = dark ? 0.95 - 0.70 * l : 0.34 + 0.66 * l;
+                    light = float4(i.c0.rgb, 1) * (c.a * lerp(dark ? 0.92 : 1, shade, smoothstep(0.05, 0.2, span)));
+                }
+            }
             c = lerp(c, light, i.p.y);
         }
         else if (i.p.y < 0)

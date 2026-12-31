@@ -717,6 +717,73 @@ fn resize(src: &[u8], w: usize, h: usize) -> Vec<u8> {
 mod tests {
     use super::*;
 
+    /// Draws the icons of the programs of this very computer, in the looks of one colour. They are nobody else's business: the sheet
+    /// goes where `OEDESS_SHEET` says, and nowhere else.
+    #[test]
+    #[ignore = "looks at the programs of this computer"]
+    fn a_sheet_of_real_icons() {
+        use crate::gfx::draw::Target;
+        use crate::gfx::image::{read_back, save_png};
+        use crate::paint::{Env, Painter};
+        use crate::ui::{BODY, Fades, Input};
+        use oedess_core::color::Color;
+        use oedess_core::config::{Config, IconLook};
+        use oedess_core::geom::Rect;
+        use oedess_core::style::{System, Theme};
+        let Some(to) = std::env::var_os("OEDESS_SHEET") else { return };
+        let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        let wanted: Vec<String> = std::env::var("OEDESS_NAMES").unwrap_or_default().split(',').map(|n| n.to_lowercase()).collect();
+        let all = super::apps::installed();
+        let named = |n: &String| all.iter().find(|p| p.name.to_lowercase().starts_with(n.as_str()));
+        let chosen: Vec<_> =
+            wanted.iter().filter(|n| !n.is_empty()).filter_map(named).chain(all.iter().step_by(all.len() / 40 + 1)).take(56).collect();
+        let mut p = Painter::new("Segoe UI", 1.0).unwrap();
+        let icons: Vec<_> = chosen.iter().map(|c| super::icon(&c.target).ok().and_then(|px| p.icons.insert(&p.gfx, &px).ok())).collect();
+        let (cell, across) = (92.0, 14);
+        let looks = [(IconLook::Mono, true), (IconLook::Mono, false), (IconLook::Tinted, true)];
+        let rows = icons.len().div_ceil(across);
+        let size = (cell * across as f32, cell * (rows * looks.len()) as f32);
+        let tex = p.gfx.texture(size.0 as u32, size.1 as u32, None, true).unwrap();
+        for (n, (look, dark)) in looks.into_iter().enumerate() {
+            let mut c = Config::default();
+            c.dock.icons = Some(look);
+            c.appearance = if dark { oedess_core::config::Appearance::Dark } else { oedess_core::config::Appearance::Light };
+            let theme = Theme::resolve(&c, &System { accent: Color::hex(0x3d8bff), ..Default::default() });
+            let rtv = tex.rtv.clone().unwrap();
+            let target = Target { rtv: &rtv, size, origin: (0.0, 0.0), scale: 1.0, clear: n == 0, backdrop: [0.0; 4] };
+            let (input, mut fades) = (Input::default(), Fades::default());
+            let env = Env {
+                backdrop: None,
+                theme: &theme,
+                lang: oedess_core::text::Lang::En,
+                input: &input,
+                fades: &mut fades,
+                dt: 0.0,
+                still: true,
+                lamp: false,
+                picture: 0.0,
+            };
+            p.paint(&target, env, |ui| {
+                let top = n as f32 * rows as f32 * cell;
+                let ground = Rect::new(0.0, top, size.0, rows as f32 * cell);
+                ui.d.gradient(
+                    ground,
+                    0.0,
+                    Color::hex(if dark { 0x101a6a } else { 0xb9cfe8 }),
+                    Color::hex(if dark { 0x2d56d8 } else { 0xe9eef6 }),
+                );
+                for (i, icon) in icons.iter().enumerate() {
+                    let r = Rect::new((i % across) as f32 * cell + 14.0, top + (i / across) as f32 * cell + 8.0, 60.0, 60.0);
+                    crate::views::dock::draw_icon(ui, *icon, crate::gfx::glyphs::Glyph::App, r);
+                    let line = Rect::new(r.x - 12.0, r.bottom() + 1.0, 84.0, 16.0);
+                    ui.d.text(&chosen[i].name, BODY, line, crate::gfx::draw::Align::Center, theme.text);
+                }
+            })
+            .unwrap();
+        }
+        save_png(&read_back(&p.gfx, &tex.tex).unwrap(), std::path::Path::new(&to)).unwrap();
+    }
+
     #[test]
     fn repeating_pixels_changes_none() {
         let px: Vec<u8> = (0..16 * 16u32).flat_map(|i| [i as u8, (i / 16) as u8, 7, 255]).collect();

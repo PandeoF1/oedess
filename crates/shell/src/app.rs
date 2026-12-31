@@ -1062,8 +1062,10 @@ impl App {
             self.p.icons.shrink(&self.p.gfx);
             // A game needs this memory more than widgets it hides. Not for any large window: they would be late when it goes.
             for w in self.screens.iter_mut().filter(|s| s.fullscreen && s.widgets_covered).filter_map(|s| s.widgets.as_mut()) {
-                if let Err(e) = w.nap() {
-                    crate::log(&format!("the widgets keep their memory: {e}"));
+                match w.nap() {
+                    Ok(true) => crate::log("the widgets gave their pictures back"),
+                    Ok(false) => {}
+                    Err(e) => crate::log(&format!("the widgets keep their memory: {e}")),
                 }
             }
             self.p.gfx.trim();
