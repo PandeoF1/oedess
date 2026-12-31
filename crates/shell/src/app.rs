@@ -1060,6 +1060,12 @@ impl App {
                 self.loader.rest();
             }
             self.p.icons.shrink(&self.p.gfx);
+            // A game needs this memory more than widgets it hides. Not for any large window: they would be late when it goes.
+            for w in self.screens.iter_mut().filter(|s| s.fullscreen && s.widgets_covered).filter_map(|s| s.widgets.as_mut()) {
+                if let Err(e) = w.nap() {
+                    crate::log(&format!("the widgets keep their memory: {e}"));
+                }
+            }
             self.p.gfx.trim();
         }
         Ok(())
@@ -2397,6 +2403,9 @@ impl App {
             if s.fullscreen != full {
                 s.fullscreen = full;
                 s.called = false;
+                if full {
+                    self.trim_at = Some(Instant::now() + Duration::from_secs(5));
+                }
                 s.show_fixtures();
             }
             let solid = (self.cfg.bar.solid && s.is_topped(&self.theme, &rects)) as u8 as f32;

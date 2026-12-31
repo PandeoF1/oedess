@@ -727,7 +727,21 @@ public class Game : Form {
     Check 'and stays once there is room' ([Win]::Catches($dock) -gt 40)
     Check 'without flickering either' ([Win]::Restless($notepad.MainWindowHandle, $dock, 2000) -eq 0)
 
-    # A game
+    # A game, over widgets
+    function Card {
+        # Coarse enough for a clock or a cloud on it not to matter.
+        $r = $script:card; $bmp = New-Object System.Drawing.Bitmap ([int]$r.Width), ([int]$r.Height)
+        $g = [System.Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen([int]$r.X, [int]$r.Y, 0, 0, $bmp.Size); $g.Dispose()
+        foreach ($i in 0..399) { $c = $bmp.GetPixel([int](($i % 20 + 0.5) * $bmp.Width / 20), [int](([Math]::Floor($i / 20) + 0.5) * $bmp.Height / 20)); [int]$c.R + $c.G + $c.B }
+        $bmp.Dispose()
+    }
+    function Apart($a, $b) { $sum = 0; foreach ($i in 0..399) { $sum += [Math]::Abs($a[$i] - $b[$i]) }; $sum / 400 }
+    [void][Win]::ShowWindow($notepad.MainWindowHandle, 6); Start-Sleep 1
+    Edit-Config '(\[widgets\]\s*enabled = )false' '${1}true'
+    Check 'widgets are there before the game' (Until 6 { $null -ne ($script:one = Find '^(Desktop|Bureau)$' 'RAM') })
+    Start-Sleep 2
+    $script:card = if ($script:one) { $script:one.Current.BoundingRectangle } else { New-Object System.Windows.Rect 100, 100, 200, 200 }
+    $with = Card
     $game = @'
 Add-Type -AssemblyName System.Windows.Forms
 $f = New-Object Windows.Forms.Form -Property @{ Text = 'Game - Level 1'; Width = 800; Height = 500; Left = 1000; Top = 300; StartPosition = 'Manual'; BackColor = 'DarkGreen' }
@@ -740,7 +754,7 @@ $f.Add_Shown({ $f.Activate() })
     Check 'the game has started' ($h -ne [IntPtr]::Zero)
     [void][Win]::ShowWindow($h, 9); Start-Sleep 1 # it starts minimised, like the console it comes from
     # Some games claim to be above everything, like us.
-    Click 1890 900 # the desktop
+    Click 700 900 # the desktop, where there is no widget
     [Win]::Topmost($h); Click 1400 600
     Shot '23-on-top'
     Check 'the bar and the dock stay above a window that wants to be on top' ([Win]::Above($dock, $h) -and [Win]::Above($bar, $h))
@@ -755,9 +769,20 @@ $f.Add_Shown({ $f.Activate() })
     Check 'the Windows key brings everything over the game' ([Win]::IsWindowVisible($bar) -and [Win]::IsWindowVisible($dock) -and (Surfaces '^(Launcher|Lanceur)$').Count -eq 1)
     [Win]::Tap(0x5B); Start-Sleep 2
     Check 'and sends it away' (-not [Win]::IsWindowVisible($bar) -and -not [Win]::IsWindowVisible($dock))
+    # Two pictures as large as the monitor: 16 MB here.
+    $script:p.Refresh(); $before = $script:p.PrivateMemorySize64 / 1MB
+    $given = Until 12 { $script:p.Refresh(); $before - $script:p.PrivateMemorySize64 / 1MB -gt 10 }
+    Check ("the widgets give their memory back meanwhile ({0:N1} MB, then {1:N1})" -f $before, ($script:p.PrivateMemorySize64 / 1MB)) $given
     $g | Stop-Process -Force -ErrorAction SilentlyContinue
     Start-Sleep 2
     Check 'the bar is back after the game' ([Win]::IsWindowVisible($bar))
+    Shot '26-after-the-game'
+    $after = Card
+    Edit-Config '(\[widgets\]\s*enabled = )true' '${1}false'; Start-Sleep 2
+    $none = Card
+    $far, $near = (Apart $with $none), (Apart $with $after)
+    Check ("and the widgets as well ({0:N1} from what they were, {1:N1} without them)" -f $near, $far) ($far -gt 4 -and $near -lt $far / 2)
+    [void][Win]::ShowWindow($notepad.MainWindowHandle, 9); Start-Sleep 1
 }
 
 if (Want 'settings') {

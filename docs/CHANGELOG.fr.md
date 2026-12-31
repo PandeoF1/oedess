@@ -21,6 +21,7 @@ Les dates sont celles du travail. Ce qui peut être téléchargé se trouve sur 
 
 - La pochette de ce qui joue est redemandée quand elle n'est pas arrivée, au lieu de rester vide jusqu'au morceau suivant.
 - Autres lecteurs : leur bouton lecture et pause fonctionne. Il échangeait les lecteurs à la place.
+- Un jeu en plein écran récupère la mémoire des widgets qu'il cache : 30 Mo sur un écran de 2560 × 1440.
 - Le titre dans la pastille de la musique n'est plus coupé quand la barre est haute.
 
 ## 0.7.0 - 2026-12-30

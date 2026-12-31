@@ -21,6 +21,7 @@ The dates are those of the work. What can be downloaded is on the [releases page
 
 - The cover of what plays is asked for again when it did not come, instead of staying empty until the next track.
 - Other players: their own play and pause button works. It exchanged the players instead.
+- A full-screen game gets back the memory of the widgets it hides: 30 MB on a 2560 × 1440 monitor.
 - The title in the drop of the music is no longer cut off when the bar is tall.
 
 ## 0.7.0 - 2026-12-30

@@ -604,6 +604,8 @@ pub struct Surface {
     shown: bool,
     /// See `Level::Bare`.
     bare: bool,
+    /// See `nap`.
+    napping: bool,
     /// See `Level::Window`.
     ordinary: bool,
     /// See `Level::Desktop`.
@@ -703,6 +705,7 @@ impl Surface {
                 bare,
                 ordinary,
                 desk,
+                napping: false,
                 kept: None,
                 keep: false,
                 under: None,
@@ -759,8 +762,20 @@ impl Surface {
             }
         }
         (self.rtv, self.under, self.kept) = (None, None, None);
-        (self.swap, self.bare, self.dirty, self.moving) = (swap, !on, on, false);
+        (self.swap, self.bare, self.dirty, self.moving, self.napping) = (swap, !on, on, false, false);
         self.bind()
+    }
+
+    /// Nobody can see it for a while: gives back its pictures, which are as large as the monitor for the widgets. The next frame
+    /// takes them again.
+    pub fn nap(&mut self) -> Result<()> {
+        if self.bare || self.napping {
+            return Ok(());
+        }
+        (self.rtv, self.under, self.kept) = (None, None, None);
+        unsafe { self.swap.ResizeBuffers(0, 8, 8, DXGI_FORMAT_UNKNOWN, DXGI_SWAP_CHAIN_FLAG(0))? };
+        (self.napping, self.dirty) = (true, true);
+        Ok(())
     }
 
     /// Moves and resizes, in pixels. Does nothing when already there.
@@ -772,7 +787,9 @@ impl Surface {
         unsafe {
             if px != self.px && !self.bare {
                 (self.rtv, self.under) = (None, None);
-                self.swap.ResizeBuffers(0, px.0, px.1, DXGI_FORMAT_UNKNOWN, DXGI_SWAP_CHAIN_FLAG(0))?;
+                if !self.napping {
+                    self.swap.ResizeBuffers(0, px.0, px.1, DXGI_FORMAT_UNKNOWN, DXGI_SWAP_CHAIN_FLAG(0))?;
+                }
                 self.content.SetSize(Vector2 { X: px.0 as f32, Y: px.1 as f32 })?;
             }
             SetWindowPos(self.hwnd, None, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE)?;
@@ -819,6 +836,7 @@ impl Surface {
     pub fn revive(&mut self, gfx: &Gfx) -> Result<()> {
         (self.rtv, self.under, self.ground) = (None, None, None);
         self.swap = swap_chain(gfx, self.px.0, self.px.1)?;
+        self.napping = false;
         (self.dirty, self.stale) = (true, true);
         self.bind()
     }
@@ -936,6 +954,9 @@ impl Surface {
         self.dirty = false;
         if self.bare {
             return Ok(());
+        }
+        if std::mem::take(&mut self.napping) {
+            unsafe { self.swap.ResizeBuffers(0, self.px.0, self.px.1, DXGI_FORMAT_UNKNOWN, DXGI_SWAP_CHAIN_FLAG(0))? };
         }
         let _t = crate::trace::span(|| format!("paint {}x{}", self.px.0, self.px.1));
         let fading = if env.still {
