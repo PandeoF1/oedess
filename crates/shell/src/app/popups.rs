@@ -138,7 +138,7 @@ impl App {
             return;
         };
         let drop = |n: &Node| n.action == Some(Action::Panel(PanelKind::Media));
-        let on = at.is_some_and(|(x, y)| bar.nodes.iter().any(|n| drop(n) && n.rect.contains(x, y)));
+        let on = at.is_some_and(|(x, y)| bar.nodes.iter().find(|n| n.rect.contains(x, y)).is_some_and(drop));
         // Long enough for those who only cross it.
         let on = on && matches!(self.gesture, Gesture::None);
         self.pass_at = if on { self.pass_at.or(Some(now + Duration::from_millis(200))) } else { None };

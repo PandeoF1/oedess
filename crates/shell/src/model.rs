@@ -565,6 +565,8 @@ pub struct Bar {
     pub merged: bool,
     /// What the drop with the music is made of, when it is in the middle of the bar: its panel opens out of it.
     pub island: Option<Isle>,
+    /// The timer is in that drop, rather than beside the dock.
+    pub counts: bool,
     pub has_window: bool,
     /// Titles of the application's own menus; empty when it has none that can be read.
     pub menus: Vec<String>,

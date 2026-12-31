@@ -5,13 +5,16 @@ use oedess_core::config::Island;
 use oedess_core::geom::Rect;
 use oedess_core::style::Optics;
 use oedess_core::text::S;
+use oedess_core::timer;
 
 use super::Reveal;
+use super::bar::{count_width, counting};
+use super::panel::gauge;
 use crate::gfx::GlassSpec;
 use crate::gfx::atlas::{TextStyle, Weight};
 use crate::gfx::draw::{Align, IconDraw};
 use crate::gfx::glyphs::Glyph;
-use crate::model::{Action, Isle, MediaOp, Model, Playing, Swap};
+use crate::model::{Action, Isle, MediaOp, Model, Playing, Swap, Tick, Ticking};
 use crate::sys::suite;
 use crate::ui::{BODY, CAPTION, Node, OnSlide, Range, Role, STRONG, Ui, id};
 
@@ -59,7 +62,8 @@ fn others(ui: &mut Ui, a: Rect, main: Rect, m: &Model, k: f32) {
         let r = Rect::new(a.x - 6.0, a.y + 14.0 + i as f32 * OTHER, a.w + 12.0, OTHER - 2.0);
         let nid = id(("other", &p.track.source));
         let label = format!("{}, {}", p.track.title, p.track.artist);
-        let touch = ui.button(nid, r, &label, Action::ShowPlayer(p.track.source.clone()));
+        // Not under its own button, which would never be the one that is clicked.
+        let touch = ui.button(nid, Rect { w: r.w - 44.0, ..r }, &label, Action::ShowPlayer(p.track.source.clone()));
         ui.wash(r, 11.0, touch, t.text);
         // The one that was on display comes down from there.
         let k = if m.swap.as_ref().is_some_and(|s| s.left == p.track.source) { k } else { 1.0 };
@@ -277,8 +281,35 @@ fn island_lines(p: &Playing) -> (f32, f32) {
 
 pub fn island_height(m: &Model) -> f32 {
     let Some(p) = &m.playing else { return 2.0 * EDGE + FACE };
+    above_count(p, m) + if counting(m).is_some() { COUNT } else { 0.0 }
+}
+
+/// The timer, below all the rest.
+const COUNT: f32 = 58.0;
+
+fn above_count(p: &Playing, m: &Model) -> f32 {
     let n = rest(m).len().min(MOST) as f32;
     island_lines(p).1 + if n > 0.0 { 14.0 + n * OTHER + 10.0 } else { 8.0 }
+}
+
+/// How long is left, and the three buttons of the timer.
+fn count(ui: &mut Ui, a: Rect, c: &Ticking) {
+    let t = ui.t;
+    ui.d.hairline(Rect::new(a.x, a.y, a.w, 0.0), t.hairline);
+    let r = Rect::new(a.x, a.y + 10.0, a.w, 34.0);
+    let ink = if c.runs { t.text } else { t.text_dim };
+    ui.d.glyph(Glyph::Timer, Rect::new(r.x + 2.0, r.y + 8.0, 18.0, 18.0), ink);
+    let left = timer::show(c.left);
+    ui.d.text(&left, STRONG, Rect::new(r.x + 30.0, r.y, 62.0, r.h), Align::Left, ink);
+    ui.label(id("left"), Rect { w: 92.0, ..r }, format!("{} {left}", ui.tr(S::Timer)));
+    gauge(ui, Rect::new(r.x + 94.0, r.y + 15.0, r.w - 94.0 - 124.0, 4.0), c.left as f32 / c.total.max(1) as f32, t.accent);
+    let (g, s) = if c.runs { (Glyph::Pause, S::TimerPause) } else { (Glyph::Play, S::TimerResume) };
+    let buttons = [(g, s, Tick::Toggle), (Glyph::Plus, S::TimerMinute, Tick::Minute), (Glyph::Close, S::TimerStop, Tick::Stop)];
+    for (i, (g, s, op)) in buttons.into_iter().enumerate() {
+        let b = Rect::new(r.right() - 110.0 + i as f32 * 38.0, r.y, 34.0, 34.0);
+        let label = ui.tr(s);
+        ui.icon_button(id(("tick", i)), b, g, 17.0, label, Action::Timer(op));
+    }
 }
 
 /// Bright enough to stand out on black, whatever the cover.
@@ -348,7 +379,8 @@ pub fn island(ui: &mut Ui, reveal: &mut Reveal, a: Rect, isle: Isle, p: &Playing
     let small = Rect::new(from.x + 8.0, from.y + 4.0, from.h - 8.0, from.h - 8.0);
     let big = Rect::new(a.x + EDGE, a.y + EDGE, FACE, FACE);
     let face = small.toward(&big, k);
-    let bars = Rect::new(from.right() - 31.0, from.y + 6.0, 20.0, from.h - 12.0);
+    let kept = counting(m).map_or(0.0, |_| count_width(ui, m));
+    let bars = Rect::new(from.right() - kept - 31.0, from.y + 6.0, 20.0, from.h - 12.0);
     let bars = bars.toward(&Rect::new(a.right() - EDGE - 32.0, a.y + EDGE + 13.0, 30.0, 26.0), k);
     if isle.sound {
         let ink = |look| if look == Island::Glass { t.text } else { vivid(p, t.accent) };
@@ -406,6 +438,11 @@ pub fn island(ui: &mut Ui, reveal: &mut Reveal, a: Rect, isle: Isle, p: &Playing
     if !rest(m).is_empty() {
         ui.d.opacity = whole * ((open - 0.9) / 0.1).max(0.0);
         others(ui, below, big, m, shown);
+    }
+    if let Some(c) = counting(m) {
+        let top = a.y + above_count(p, m);
+        ui.d.opacity = line(top + 44.0);
+        count(ui, Rect::new(a.x + EDGE, top, a.w - 2.0 * EDGE, COUNT), c);
     }
     ui.d.opacity = whole;
     let came = m.swap.as_ref().and_then(|s| s.from).map_or(face, |i| self::small(below, i.min(MOST - 1)));

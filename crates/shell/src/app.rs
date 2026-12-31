@@ -1430,6 +1430,7 @@ impl App {
     fn configure(&mut self, wallpaper: bool) -> Result<()> {
         self.resolve_theme();
         self.model.bar.island = self.cfg.bar.center.contains(&Module::Media).then(|| Isle::of(&self.cfg.bar));
+        self.model.bar.counts = self.cfg.bar.enabled && self.model.bar.island.is_some();
         self.lang = Lang::pick(&self.cfg.language, &look::language());
         if suite::language() != self.lang {
             suite::speak(self.lang);

@@ -502,26 +502,27 @@ if (Want 'launcher') {
 }
 
 if (Want 'goings') {
-    # A timer from the launcher: it counts beside the dock, opens from there, and says when time is up
+    # A timer from the launcher: it counts in the middle of the bar, opens from there, and says when time is up
     function Search($text) {
-        $e = Find 'Menu Bar|Barre des menus' '^(Search|Rechercher)$'
+        $e = Find $bar '^(Search|Rechercher)$'
         if ($e) { $x, $y = Middle $e; Click $x $y; Start-Sleep 1 }
         Send $text
     }
+    $bar = 'Menu Bar|Barre des menus'
     $counts = '^(Timer|Minuteur) \d'
     Search 'timer 25'
     Shot '17-timer-asked'
     Send '{ENTER}'
-    Check 'a timer starts from the launcher' (Until 4 { $null -ne (Find '^Dock$' $counts) })
-    $one = (Find '^Dock$' $counts).Current.Name; Start-Sleep 2; $e = Find '^Dock$' $counts
+    Check 'a timer starts from the launcher' (Until 4 { $null -ne (Find $bar $counts) })
+    $one = (Find $bar $counts).Current.Name; Start-Sleep 2; $e = Find $bar $counts
     Shot '17-timer'
-    Check "and counts beside the dock ($one, then $($e.Current.Name))" ($e -and $e.Current.Name -ne $one)
+    Check "and counts in the bar ($one, then $($e.Current.Name))" ($e -and $e.Current.Name -ne $one)
     if ($e) { $x, $y = Middle $e; Click $x $y; Start-Sleep 1 }
     Shot '17-timer-open'
     $e = Find '^(Timer|Minuteur)$' '^(Stop the timer|Arr.ter le minuteur)$'
     Check 'a click on it opens it' ($null -ne $e)
     if ($e) { $x, $y = Middle $e; Click $x $y }
-    Check 'and it can be stopped' (Until 4 { $null -eq (Find '^Dock$' $counts) })
+    Check 'and it can be stopped' (Until 4 { $null -eq (Find $bar $counts) })
     Send '{ESC}'
     Search 'timer 3s'; Send '{ENTER}'
     Check 'it says when time is up' (Until 10 { $null -ne (Find '^Notifications$' '(Time is up|C.est l.heure)') })

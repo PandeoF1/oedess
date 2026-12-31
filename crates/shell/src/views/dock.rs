@@ -400,8 +400,9 @@ impl DockView {
             (call.text, call.part) = (lasted, 0.0);
             call.actions = (Action::Panel(PanelKind::Call), Action::Call(CallOp::Mute(!c.muted)));
         }
-        count.there.target = m.timer.is_some() as u8 as f32;
-        if let Some(c) = &m.timer {
+        let here = m.timer.as_ref().filter(|_| !m.bar.counts);
+        count.there.target = here.is_some() as u8 as f32;
+        if let Some(c) = here {
             count.text = timer::show(c.left);
             let state = if c.runs { String::new() } else { format!(", {}", ui.tr(S::TimerRests)) };
             count.label = format!("{} {}{state}", ui.tr(S::Timer), count.text);
@@ -997,8 +998,12 @@ mod tests {
             // It can be clicked.
             let (x, y) = timer.center();
             assert!(h.v.catch_area(size, Visibility::Smart, false).iter().any(|r| r.contains(x, y)), "{edge:?}");
-            h.model.timer = None;
+            // In the bar: not here as well.
+            h.model.bar.counts = true;
             h.frames(120);
+            assert!(place(&h, Action::Panel(PanelKind::Timer)).is_none());
+            h.model.timer = None;
+            h.frames(1);
             assert!(place(&h, Action::Panel(PanelKind::Timer)).is_none() && end(h.v.rest_glass(size)) == end(bare));
         }
     }

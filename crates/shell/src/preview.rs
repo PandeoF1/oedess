@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use oedess_core::calendar::Date;
 use oedess_core::color::Color;
 use oedess_core::config::{
-    Appearance, City, Config, Edge, Engine, GlassMode, IconLook, Island, LOOKS, Mirror, Set, Shape, Spot, Style, Wide, Widget,
+    Appearance, City, Config, Edge, Engine, GlassMode, IconLook, Island, LOOKS, Mirror, Module, Set, Shape, Spot, Style, Wide, Widget,
 };
 use oedess_core::geom::Rect;
 use oedess_core::listing::Item;
@@ -271,7 +271,12 @@ fn draw(a: &Args) -> Result<()> {
     if a.scene == "found" {
         (model.launcher.query, model.launcher.found) = ("no".into(), [1, 2, 9].map(Hit::Program).into());
     }
-    if a.scene == "going" || a.scene == "timer" && a.query == "going" {
+    model.bar.counts = a.config.bar.enabled && a.config.bar.center.contains(&Module::Media);
+    if a.query == "alone" {
+        model.playing = None;
+        model.others.clear();
+    }
+    if a.scene == "going" || matches!(a.query.as_str(), "going" | "alone") {
         model.timer = Some(Ticking { left: 7 * 60 + 24, total: 600, runs: true });
     }
     if matches!(a.scene.as_str(), "call" | "going") {
@@ -1110,6 +1115,7 @@ fn demo(p: &mut Painter, lang: Lang) -> Result<Model> {
             on_top: true,
             merged: false,
             island: None,
+            counts: false,
             app: "Terminal".into(),
             has_window: true,
             menus: Vec::new(),

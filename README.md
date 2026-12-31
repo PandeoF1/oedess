@@ -33,7 +33,7 @@
 - **Music**: your Spotify account in a window lit by the cover that plays, with nine styles, one of which follows the settings of oedess. It needs Spotify Premium. See [Music](#music).
 - **Desktop**: that of Windows, ours, or without icons. On ours, files and widgets go where you put them, and each widget has a look of its own.
 - **Notifications**: bubbles of glass below the bar instead of those of Windows, and a bell that lists those that wait. [Picture](docs/img/en/bubbles.jpg).
-- **Beside the dock**: the time a timer has left, and the call that goes on, with its microphone and its volume. [Picture](docs/img/en/going.jpg).
+- **What goes on**: the time a timer has left, in the same drop as the music, and beside the dock the call you are in, with its microphone and its volume. [Picture](docs/img/en/going.jpg).
 - **Panels**: control centre with the buttons [you choose](docs/img/en/arrange.jpg), calendar, network, Bluetooth, battery, processor, memory, graphics card, controllers, volume, music.
 - **Task manager** made of glass.
 - **Shutting down** is asked over the whole screen, with what is still open. Or with a second click, or not at all. [Picture](docs/img/en/leaving.jpg).

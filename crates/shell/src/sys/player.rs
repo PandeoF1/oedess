@@ -106,7 +106,12 @@ struct Watched {
     track: Option<Track>,
     /// The track its cover was sent for.
     cover: String,
+    /// When to ask again for a cover that did not come, and how often that was done.
+    again: Option<(Instant, usize)>,
 }
+
+/// Seconds between two attempts. A cover may come from the web, which is slow at times, and some tracks have none.
+const AGAIN: [u64; 4] = [1, 3, 10, 30];
 
 impl Watched {
     fn new(session: Session, source: String, bell: &Sender<Note>) -> Result<Self> {
@@ -129,7 +134,7 @@ impl Watched {
                 Ok(())
             }))?,
         ];
-        Ok(Self { session, source, events, playing: false, started: 0, track: None, cover: String::new() })
+        Ok(Self { session, source, events, playing: false, started: 0, track: None, cover: String::new(), again: None })
     }
 }
 
@@ -216,14 +221,26 @@ fn listen(rx: &Receiver<Note>, bell: Sender<Note>, send: impl Fn(News) -> bool) 
         all.sort_by_key(|w| (w.source != lead, !w.playing, std::cmp::Reverse(w.started)));
 
         let tracks: Vec<Track> = all.iter().filter_map(|w| w.track.clone()).collect();
-        if first || tracks != told {
+        let now = Instant::now();
+        let due = |w: &Watched| w.again.is_some_and(|a| a.0 <= now);
+        if first || tracks != told || all.iter().any(due) {
             first = false;
             let mut news = Vec::new();
             for w in &mut all {
                 let Some(t) = &w.track else { continue };
                 let which = format!("{}\n{}", t.artist, t.title);
-                let new = (which != w.cover).then(|| picture(&w.session).ok());
+                let (other, late) = (which != w.cover, due(w));
+                let new = (other || late).then(|| picture(&w.session));
+                if let Some(new) = &new {
+                    let n = if other { 0 } else { w.again.map_or(0, |a| a.1 + 1) };
+                    w.again = AGAIN.get(n).filter(|_| new.is_err()).map(|s| (Instant::now() + Duration::from_secs(*s), n));
+                    if let Some(e) = new.as_ref().err().filter(|e| other && e.code().is_err()) {
+                        crate::log(&format!("the cover of what plays: {e}"));
+                    }
+                }
                 w.cover = which;
+                // The one before goes at once with its track, not with an attempt that failed.
+                let new = new.map(Result::ok).filter(|px| other || px.is_some());
                 news.push((t.clone(), new));
             }
             told = tracks;
@@ -232,7 +249,8 @@ fn listen(rx: &Receiver<Note>, bell: Sender<Note>, send: impl Fn(News) -> bool) 
             }
         }
         // Players announce one change in several notes, and the cover comes last.
-        let mut wait = Duration::from_secs(600);
+        let again = all.iter().filter_map(|w| w.again).map(|a| a.0).min();
+        let mut wait = again.map_or(Duration::from_secs(600), |t| t.saturating_duration_since(Instant::now()));
         let mut heard = false;
         let until = Instant::now() + Duration::from_millis(250);
         loop {

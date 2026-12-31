@@ -55,7 +55,9 @@ impl App {
 
     /// Whether what counts the seconds can be seen.
     fn counted(&self) -> bool {
-        matches!(self.panel(), Some(PanelKind::Timer | PanelKind::Call)) || self.screens.iter().any(Screen::dock_seen)
+        let bar = self.model.bar.counts && self.screens.iter().any(|s| s.bar.is_some() && !s.fullscreen);
+        let panel = matches!(self.panel(), Some(PanelKind::Timer | PanelKind::Call | PanelKind::Media));
+        bar || panel || self.screens.iter().any(Screen::dock_seen)
     }
 
     pub(super) fn goings_next(&self) -> Option<Instant> {
@@ -95,8 +97,16 @@ impl App {
         let shown = self.goings.timer.map(|t| Ticking { left: t.left(ms), total: t.total, runs: t.runs() });
         let lasted = self.model.call.as_ref().map(Call::lasted);
         if shown != self.model.timer || lasted != self.lasted {
+            let came = shown.is_some() != self.model.timer.is_some();
             (self.model.timer, self.lasted) = (shown, lasted);
             self.redraw_dock();
+            if self.model.bar.counts {
+                self.redraw_bar();
+            }
+            if self.panel() == Some(PanelKind::Media) {
+                // It has a line of its own there.
+                if came { self.fit_popup()? } else { self.redraw_popup() }
+            }
             if matches!(self.panel(), Some(PanelKind::Timer | PanelKind::Call)) {
                 self.redraw_popup();
             }
