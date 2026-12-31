@@ -922,7 +922,7 @@ impl Default for Glass {
             mode: GlassMode::Live,
             screenshots: true,
             mirror: Mirror::Control,
-            hollow: 0.5,
+            hollow: 0.0,
             all: own(),
             dock: own(),
             bar: own(),
@@ -1041,7 +1041,7 @@ impl Config {
         clamp(&mut c.dock.magnification, 1.0, 2.2);
         clamp(&mut c.bar.height, 22.0, 48.0);
         let within = |v: f32, lo: f32, hi: f32, or: f32| if v.is_finite() { v.clamp(lo, hi) } else { or };
-        c.glass.hollow = within(c.glass.hollow, 0.0, 1.0, 0.5);
+        c.glass.hollow = within(c.glass.hollow, 0.0, 1.0, 0.0);
         let mut seen = Vec::new();
         c.control.tiles.retain(|t| {
             !seen.contains(t) && {

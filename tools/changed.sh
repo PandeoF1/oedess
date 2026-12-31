@@ -23,7 +23,7 @@ edited() {
 while read -r f; do
     [ -n "$f" ] || continue
     case $f in
-        *.md | docs/* | *.example.toml | .github/* | .git* | .dockerignore | tools/changed.sh | tools/plan.sh | tools/logo.mjs | tools/site.mjs | tools/pictures.ps1 | rustfmt.toml) ;;
+        *.md | docs/* | *.example.toml | .github/* | .git* | .dockerignore | tools/changed.sh | tools/plan.sh | tools/logo.mjs | tools/site.mjs | tools/film/* | tools/pictures.ps1 | rustfmt.toml) ;;
         tools/smoke.ps1) want $(edited) ;;
         tools/icons.ps1) want icons ;;
         tools/installer.ps1 | installer/* | assets/* | crates/shell/build.rs) want installer ;;

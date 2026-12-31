@@ -14,7 +14,7 @@ The dates are those of the work. What can be downloaded is on the [releases page
 - **Control centre**: its round buttons are yours to choose and to put in order, with the pencil. New ones: Do not disturb, record the screen, timer, lock, settings, task manager, snow.
 - **Calls**: while a program such as Discord uses the microphone and plays sound, a card beside the dock says for how long. It mutes the microphone, sets the volume of the call and goes back to it. Windows does the muting: the program itself does not show it. Can be turned off in Settings, Notifications.
 - **Pebbles**, a look for the icons of the dock: each one in a drop of glass.
-- The round buttons of the control centre are hollowed out. Settings, Glass says how much, down to not at all.
+- The round buttons of the control centre can be hollowed out, in Settings, Glass.
 
 ## 0.7.0 - 2026-12-30
 

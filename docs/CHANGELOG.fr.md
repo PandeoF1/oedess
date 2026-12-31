@@ -14,7 +14,7 @@ Les dates sont celles du travail. Ce qui peut être téléchargé se trouve sur 
 - **Centre de contrôle** : ses boutons ronds se choisissent et se rangent, avec le crayon. Nouveaux : ne pas déranger, enregistrer l'écran, minuteur, verrouiller, réglages, gestionnaire des tâches, neige.
 - **Appels** : tant qu'un programme comme Discord utilise le micro et joue du son, une carte à côté du dock dit depuis combien de temps. Elle coupe le micro, règle le volume de l'appel et y ramène. C'est Windows qui coupe : le programme lui-même ne l'affiche pas. Se désactive dans Réglages, Notifications.
 - **Pastilles**, une apparence pour les icônes du dock : chacune dans une goutte de verre.
-- Les boutons ronds du centre de contrôle sont creusés. Réglages, Verre dit de combien, jusqu'à pas du tout.
+- Les boutons ronds du centre de contrôle peuvent être creusés, dans Réglages, Verre.
 
 ## 0.7.0 - 2026-12-30
 
