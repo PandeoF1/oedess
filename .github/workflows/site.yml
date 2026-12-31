@@ -25,6 +25,6 @@ jobs:
           test "$(grep -c "data-version=\"$version\"" page.html)" = 2
           # Every picture the page asks for, in both languages.
           grep -oE 'data-(img|crop|style)="[a-z]+"' page.html | cut -d'"' -f2 | sort -u > names
-          { echo logo.svg; echo favicon.ico; for l in en fr; do sed "s|.*|img/$l/&.jpg|" names; done; } > files
+          { echo logo.svg; echo favicon.ico; echo img/film.mp4; echo img/film.jpg; for l in en fr; do sed "s|.*|img/$l/&.jpg|" names; done; } > files
           while read -r f; do curl -fs -o /dev/null "localhost:8080/$f" || { echo "::error::$f is missing"; exit 1; }; done < files
           test "$(curl -s -o /dev/null -w '%{http_code}' localhost:8080/nothing)" = 404
