@@ -59,7 +59,7 @@ use crate::model::*;
 use crate::paint::Painter;
 use crate::screen::{Place, Screen, Sheet, contains, leads_on, overlap, places};
 use crate::sys::apps::{self, Pin, Win, Windows};
-use crate::sys::audio::{Audio, Voice};
+use crate::sys::audio::{Audio, Voice, swell};
 use crate::sys::desktop::{self, Places};
 use crate::sys::files::{self, Work};
 use crate::sys::finder::Finder;
@@ -2134,10 +2134,10 @@ impl App {
         if peak == 0.0 && now >= self.voice_at {
             self.find_voice();
         }
-        self.loud = peak.max(self.loud * 0.992).max(0.01);
+        let height = swell(peak, &mut self.loud);
         let [a, b, _] = self.model.pulse.unwrap_or_default();
         // Up at once, down gently.
-        let new = [(peak / self.loud).powf(2.2).max(a * 0.72), a, b];
+        let new = [height.max(a * 0.72), a, b];
         let step = |p: &[f32; 3]| p.map(|v| (v * 11.0) as i32);
         if self.model.pulse.as_ref().map(step) != Some(step(&new)) {
             self.redraw_bar();
