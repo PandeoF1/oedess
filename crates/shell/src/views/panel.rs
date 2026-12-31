@@ -4,7 +4,7 @@ use oedess_core::style::Theme;
 use oedess_core::text::{Lang, S, bytes, gigabytes, percent};
 
 use super::bar::speaker;
-use super::{MARGIN, Reveal, about, calendar, control, displays, launcher, network, notices, player};
+use super::{MARGIN, Reveal, about, calendar, control, displays, goings, launcher, network, notices, player};
 use crate::gfx::draw::{Align, IconDraw};
 use crate::gfx::glyphs::Glyph;
 use crate::model::{Action, Charge, Model, Pad, PanelKind, Phone, Process, SAMPLES, SystemOp};
@@ -78,6 +78,7 @@ pub fn size(kind: PanelKind, m: &Model) -> (f32, f32) {
         PanelKind::About => about::SIZE,
         PanelKind::Displays => displays::SIZE,
         PanelKind::Notices => notices::panel_size(m),
+        PanelKind::Timer | PanelKind::Bluetooth | PanelKind::Call => goings::size(kind, m),
     };
     (w + 2.0 * MARGIN, h + 2.0 * PAD + 2.0 * MARGIN)
 }
@@ -114,6 +115,7 @@ pub fn draw(ui: &mut Ui, reveal: &mut Reveal, size: (f32, f32), kind: PanelKind,
         PanelKind::About => about::draw(ui, area, m),
         PanelKind::Displays => displays::draw(ui, area, m),
         PanelKind::Notices => notices::list(ui, area, m),
+        PanelKind::Timer | PanelKind::Bluetooth | PanelKind::Call => goings::draw(ui, area, kind, m),
     }
 }
 
@@ -415,7 +417,9 @@ fn phone_row(p: &Phone) -> f32 {
 /// In words: `Pixel 9, 80 %`.
 pub(super) fn phone_said(p: &Phone, l: Lang) -> String {
     let name = if p.name.is_empty() { S::Phone.get(l) } else { &p.name };
-    p.battery.map_or(name.to_owned(), |b| format!("{name}, {}", whole(b, l)))
+    let level = p.battery.map_or(String::new(), |b| format!(", {}", whole(b, l)));
+    let state = if p.charging { format!(", {}", S::Charging.get(l)) } else { String::new() };
+    format!("{name}{level}{state}")
 }
 
 fn whole(v: u8, l: Lang) -> String {
@@ -441,11 +445,15 @@ fn phones(ui: &mut Ui, a: Rect, m: &Model) {
         let name = if p.name.is_empty() { ui.tr(S::Phone) } else { &p.name };
         ui.label(id(("phone", i)), Rect { h: 40.0, ..r }, phone_said(p, l));
         let right = r.right() - 12.0;
-        let end = if p.battery.is_some() { 52.0 } else { 0.0 };
+        let end = if p.battery.is_some() { 52.0 } else { 0.0 } + if p.charging { 18.0 } else { 0.0 };
         ui.d.text(name, BODY_MEDIUM, Rect::new(r.x + 42.0, r.y + 7.0, right - r.x - 42.0 - end, 18.0), Align::Left, t.text);
+        if p.charging {
+            let said = p.battery.map_or(0.0, |b| ui.d.measure(&whole(b, l), BODY, 50.0) + 3.0);
+            ui.d.glyph(Glyph::Bolt, Rect::new(right - said - 15.0, r.y + 8.5, 15.0, 15.0), Color::hex(0x35c759));
+        }
         if let Some(b) = p.battery {
             ui.d.text(&whole(b, l), BODY, Rect::new(right - 50.0, r.y + 7.0, 50.0, 18.0), Align::Right, t.text);
-            let c = Color::hex(if b <= LOW { 0xff5147 } else { 0x35c759 });
+            let c = Color::hex(if b <= LOW && !p.charging { 0xff5147 } else { 0x35c759 });
             gauge(ui, Rect::new(r.x + 42.0, r.y + 31.0, right - r.x - 42.0, 5.0), b as f32 / 100.0, c);
         }
         let Some((used, whole)) = p.room else {

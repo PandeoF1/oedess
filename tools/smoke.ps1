@@ -1,6 +1,6 @@
 # Runs oedess on a real desktop, uses it like a person would, and measures what it costs.
 # Needs an interactive session (GitHub's Windows runners have one).
-# -Parts: 'all', or some of pictures, panels, tray, launcher, menus, edges, windows, settings, snow, live, taskbar, screens,
+# -Parts: 'all', or some of pictures, panels, tray, launcher, goings, menus, edges, windows, settings, snow, live, taskbar, screens,
 # figures. Starting, showing up and leaving are always checked. `tools/changed.sh` says which parts a change calls for.
 param([string]$Exe = 'target/release/oedess.exe', [string]$Out = 'shots', [string]$Parts = 'all')
 
@@ -501,6 +501,70 @@ if (Want 'launcher') {
     Start-Sleep 1
 }
 
+if (Want 'goings') {
+    # A timer from the launcher: it counts in the middle of the bar, opens from there, and says when time is up
+    function Search($text) {
+        $e = Find $bar '^(Search|Rechercher)$'
+        if ($e) { $x, $y = Middle $e; Click $x $y; Start-Sleep 1 }
+        Send $text
+    }
+    $bar = 'Menu Bar|Barre des menus'
+    $counts = '^(Timer|Minuteur) \d'
+    Search 'timer 25'
+    Shot '17-timer-asked'
+    Send '{ENTER}'
+    Check 'a timer starts from the launcher' (Until 4 { $null -ne (Find $bar $counts) })
+    $one = (Find $bar $counts).Current.Name; Start-Sleep 2; $e = Find $bar $counts
+    Shot '17-timer'
+    Check "and counts in the bar ($one, then $($e.Current.Name))" ($e -and $e.Current.Name -ne $one)
+    if ($e) { $x, $y = Middle $e; Click $x $y; Start-Sleep 1 }
+    Shot '17-timer-open'
+    $e = Find '^(Timer|Minuteur)$' '^(Stop the timer|Arr.ter le minuteur)$'
+    Check 'a click on it opens it' ($null -ne $e)
+    if ($e) { $x, $y = Middle $e; Click $x $y }
+    Check 'and it can be stopped' (Until 4 { $null -eq (Find $bar $counts) })
+    Send '{ESC}'
+    Search 'timer 3s'; Send '{ENTER}'
+    Check 'it says when time is up' (Until 10 { $null -ne (Find '^Notifications$' '(Time is up|C.est l.heure)') })
+    Shot '17-timer-ends'
+    $e = Find '^Notifications$' '(Time is up|C.est l.heure)'
+    if ($e) { $x, $y = Middle $e; Click $x $y }
+
+    # Answers of other kinds, and the rest of the word
+    Search 'notep'
+    Shot '17-search'
+    Check 'the launcher offers to look on the web' ($null -ne (Find '^(Launcher|Lanceur)$' '(Search|Chercher).*notep.*Google'))
+    Send '{TAB}'
+    Check 'Tab writes the rest of the name' ($null -ne (Find '^(Launcher|Lanceur)$' ': Notepad'))
+    $e = Find '^(Launcher|Lanceur)$' '^(Files|Fichiers)$'
+    if ($e) { $x, $y = Middle $e; Click $x $y; Start-Sleep 1 }
+    Shot '17-search-files'
+    Check 'one can look among the files only' ($e -and $null -eq (Find '^(Launcher|Lanceur)$' '^Notepad$'))
+    Send '{ESC}'; Send '{ESC}'
+
+    # The buttons of the control centre are for the user to choose
+    $e = Find 'Menu Bar|Barre des menus' 'Control Center|Centre de contr'
+    if ($e) { $x, $y = Middle $e; Click $x $y; Start-Sleep 1 }
+    $c = '^(Control Center|Centre de contr.le)$'
+    $e = Find $c '^(Change the buttons|Changer les boutons)$'
+    if ($e) { $x, $y = Middle $e; Click $x $y; Start-Sleep 1 }
+    Shot '17-buttons'
+    $e = Find $c '^(Take out|Retirer) ?: .*(Lock|Verrouiller)'
+    if ($e) { $x, $y = Middle $e; Click $x $y; Start-Sleep 1 }
+    $kept = { if ((Get-Content $config -Raw) -match '(?m)^tiles = \[(.*)\]') { $Matches[1] } }
+    Check 'a button can be taken out of the control centre' ($e -and (& $kept) -and (& $kept) -notmatch 'lock')
+    $a, $b = (Find $c '^(Take out|Retirer) ?: .*(Dark|sombre)'), (Find $c '^(Take out|Retirer) ?: .*(Timer|Minuteur)')
+    if ($a -and $b) { $x, $y = Middle $a; $tox, $toy = Middle $b; Carry $x $y $tox $toy '17-button-carried' }
+    Write-Host "        $(& $kept)"
+    Check 'and another carried to its place' ((& $kept) -match 'dark-mode"$')
+    $e = Find $c '^(Add|Ajouter) ?: .*(Lock|Verrouiller)'
+    if ($e) { $x, $y = Middle $e; Click $x $y; Start-Sleep 1 }
+    Check 'what was taken out can come back' ((& $kept) -match 'lock"$')
+    Send '{ESC}'
+    Check 'and all of it still answers' ([Win]::Answers())
+    Weigh 'the timer and the search'
+}
+
 if (Want 'menus') {
     # An application with a menu bar of its own: its real menus take the place of the generic ones
     $mark = "$Out\menu-clicked.txt"
@@ -663,7 +727,22 @@ public class Game : Form {
     Check 'and stays once there is room' ([Win]::Catches($dock) -gt 40)
     Check 'without flickering either' ([Win]::Restless($notepad.MainWindowHandle, $dock, 2000) -eq 0)
 
-    # A game
+    # A game, over widgets
+    function Card {
+        # Coarse enough for a clock or a cloud on it not to matter.
+        $r = $script:card; $bmp = New-Object System.Drawing.Bitmap ([int]$r.Width), ([int]$r.Height)
+        $g = [System.Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen([int]$r.X, [int]$r.Y, 0, 0, $bmp.Size); $g.Dispose()
+        foreach ($i in 0..399) { $c = $bmp.GetPixel([int](($i % 20 + 0.5) * $bmp.Width / 20), [int](([Math]::Floor($i / 20) + 0.5) * $bmp.Height / 20)); [int]$c.R + $c.G + $c.B }
+        $bmp.Dispose()
+    }
+    function Apart($a, $b) { $sum = 0; foreach ($i in 0..399) { $sum += [Math]::Abs($a[$i] - $b[$i]) }; $sum / 400 }
+    [void][Win]::ShowWindow($notepad.MainWindowHandle, 6); Start-Sleep 1
+    Edit-Config '(\[widgets\]\s*enabled = )false' '${1}true'
+    Check 'widgets are there before the game' (Until 6 { $null -ne ($script:one = Find '^(Desktop|Bureau)$' 'New York') }) # One that no window covers.
+    Start-Sleep 4
+    $script:p.Refresh(); $held = $script:p.PrivateMemorySize64 / 1MB
+    $script:card = if ($script:one) { $script:one.Current.BoundingRectangle } else { New-Object System.Windows.Rect 100, 100, 200, 200 }
+    $with = Card
     $game = @'
 Add-Type -AssemblyName System.Windows.Forms
 $f = New-Object Windows.Forms.Form -Property @{ Text = 'Game - Level 1'; Width = 800; Height = 500; Left = 1000; Top = 300; StartPosition = 'Manual'; BackColor = 'DarkGreen' }
@@ -676,7 +755,7 @@ $f.Add_Shown({ $f.Activate() })
     Check 'the game has started' ($h -ne [IntPtr]::Zero)
     [void][Win]::ShowWindow($h, 9); Start-Sleep 1 # it starts minimised, like the console it comes from
     # Some games claim to be above everything, like us.
-    Click 1890 900 # the desktop
+    Click 700 900 # the desktop, where there is no widget
     [Win]::Topmost($h); Click 1400 600
     Shot '23-on-top'
     Check 'the bar and the dock stay above a window that wants to be on top' ([Win]::Above($dock, $h) -and [Win]::Above($bar, $h))
@@ -691,9 +770,20 @@ $f.Add_Shown({ $f.Activate() })
     Check 'the Windows key brings everything over the game' ([Win]::IsWindowVisible($bar) -and [Win]::IsWindowVisible($dock) -and (Surfaces '^(Launcher|Lanceur)$').Count -eq 1)
     [Win]::Tap(0x5B); Start-Sleep 2
     Check 'and sends it away' (-not [Win]::IsWindowVisible($bar) -and -not [Win]::IsWindowVisible($dock))
+    # Without a graphics card, the pictures of a window hardly count as ours: the figures are there to be read.
+    $given = Until 12 { [bool](Select-String 'the widgets gave their pictures back' "$env:LOCALAPPDATA\oedess\oedess.log" -Quiet) }
+    $script:p.Refresh()
+    Check ("the widgets give their memory back meanwhile ({0:N1} MB, then {1:N1})" -f $held, ($script:p.PrivateMemorySize64 / 1MB)) $given
     $g | Stop-Process -Force -ErrorAction SilentlyContinue
     Start-Sleep 2
     Check 'the bar is back after the game' ([Win]::IsWindowVisible($bar))
+    Shot '26-after-the-game'
+    $after = Card
+    Edit-Config '(\[widgets\]\s*enabled = )true' '${1}false'; Start-Sleep 2
+    $none = Card
+    $far, $near = (Apart $with $none), (Apart $with $after)
+    Check ("and the widgets as well ({0:N1} from what they were, {1:N1} without them)" -f $near, $far) ($far -gt 4 -and $near -lt $far / 2)
+    [void][Win]::ShowWindow($notepad.MainWindowHandle, 9); Start-Sleep 1
 }
 
 if (Want 'settings') {

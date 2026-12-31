@@ -4,6 +4,28 @@ Ce qui change pour ceux qui utilisent oedess, version par version. [In English](
 
 Les dates sont celles du travail. Ce qui peut être téléchargé se trouve sur la [page des versions](https://github.com/PandeoF1/oedess/releases).
 
+## 0.8.0 - 2026-12-31
+
+### Ajouté
+
+- **Minuteur** : depuis le centre de contrôle ou le lanceur (`minuteur 10`, `minuteur 1h30`). Le temps restant s'affiche dans la pastille de la musique, à côté du titre, et dans son panneau, qui permet de le mettre en pause, d'ajouter une minute ou de l'arrêter. Sans cette pastille, il est à côté du dock. Il survit à un redémarrage d'oedess.
+- **Bluetooth** : un panneau avec les appareils déjà associés et leur batterie. Un clic connecte ou déconnecte un casque ou une enceinte. Il s'ouvre depuis le centre de contrôle.
+- **Lanceur** : il trouve aussi les fichiers, par l'index de Windows, et propose de chercher sur le web. Tout, Applis, Fichiers, Actions et Web trient les réponses, et Tab écrit la fin du nom. Le moteur de recherche se choisit ; rien ne lui est envoyé avant que vous le demandiez.
+- **Centre de contrôle** : ses boutons ronds se choisissent et se rangent, avec le crayon. Nouveaux : ne pas déranger, enregistrer l'écran, minuteur, verrouiller, réglages, gestionnaire des tâches, neige.
+- **Appels** : tant qu'un programme comme Discord utilise le micro et joue du son, une carte à côté du dock dit depuis combien de temps. Elle coupe le micro, règle le volume de l'appel et y ramène. C'est Windows qui coupe : le programme lui-même ne l'affiche pas. Se désactive dans Réglages, Notifications.
+- **Pastilles**, une apparence pour les icônes du dock : chacune dans une goutte de verre.
+- Les boutons ronds du centre de contrôle peuvent être creusés, dans Réglages, Verre.
+- Un téléphone en charge le montre : un éclair vert dans la barre et dans son panneau.
+
+### Corrigé
+
+- La pochette de ce qui joue est redemandée quand elle n'est pas arrivée, au lieu de rester vide jusqu'au morceau suivant.
+- Autres lecteurs : leur bouton lecture et pause fonctionne. Il échangeait les lecteurs à la place.
+- Un jeu en plein écran récupère la mémoire des widgets qu'il cache : 30 Mo sur un écran de 2560 × 1440.
+- **Les icônes en verre clair ou teinté** sont mieux dessinées : les photos et les dessins le restent, en nuances de gris, au lieu de tourner à la photocopie, et les autres ont plus de contraste.
+- Les barres qui suivent le son bougent de nouveau avec notre musique pendant qu'un autre programme s'entend, et à faible volume.
+- Le titre dans la pastille de la musique n'est plus coupé quand la barre est haute.
+
 ## 0.7.0 - 2026-12-30
 
 ### Ajouté

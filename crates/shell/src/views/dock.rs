@@ -5,15 +5,16 @@ use oedess_core::config::{Edge, IconLook, Visibility};
 use oedess_core::dock::{self, Layout, Wave};
 use oedess_core::geom::Rect;
 use oedess_core::motion::{Spring, launch_bounce};
-use oedess_core::style::Theme;
+use oedess_core::style::{Optics, Theme};
 use oedess_core::text::S;
+use oedess_core::timer;
 
 use crate::gfx::GlassSpec;
 use crate::gfx::draw::{Align, IconDraw};
 use crate::gfx::glyphs::Glyph;
 use crate::gfx::icons::IconId;
-use crate::model::{Action, DockItem, ItemKind, PanelKind};
-use crate::ui::{BODY_MEDIUM, Node, Role, Ui, id};
+use crate::model::{Action, CallOp, DockItem, ItemKind, Model, PanelKind, Tick};
+use crate::ui::{BODY_MEDIUM, CAPTION_BOLD, Node, Role, STRONG, Ui, id};
 
 const LABEL_H: f32 = 28.0;
 const LABEL_GAP: f32 = 12.0;
@@ -22,9 +23,12 @@ const LABEL_W: f32 = 230.0;
 /// Space between the dock and the drop that holds the trash.
 const SPLIT: f32 = 9.0;
 const SEPARATOR: f32 = 1.0;
-/// How far beyond the glass an icon must be let go of to leave the dock.
 /// How far beyond its ends the edge of the screen still calls the dock.
 const AIM: f32 = 180.0;
+/// Between the dock and the drops beside it, and how thick these are.
+const ASIDE: f32 = 10.0;
+const DROP: f32 = 44.0;
+/// How far beyond the glass an icon must be let go of to leave the dock.
 const PULL: f32 = 70.0;
 
 struct Slot {
@@ -38,6 +42,39 @@ struct Slot {
     rest_x: f32,
     /// Its middle as it was last drawn, wave included.
     seen: f32,
+}
+
+/// A drop of glass beside the dock, for what goes on meanwhile. It stays as it was on its way out.
+struct Aside {
+    there: Spring,
+    glyph: Glyph,
+    text: String,
+    label: String,
+    ink: Color,
+    /// How full it is.
+    part: f32,
+    actions: (Action, Action),
+    /// Its length along the edge, then where it is: now, and when nobody touches the dock.
+    len: f32,
+    now: Rect,
+    rest: (f32, f32),
+}
+
+impl Aside {
+    fn new() -> Self {
+        Self {
+            there: Spring::new(0.0, 0.42, 0.78),
+            glyph: Glyph::Timer,
+            text: String::new(),
+            label: String::new(),
+            ink: Color::WHITE,
+            part: 0.0,
+            actions: (Action::Cancel, Action::Cancel),
+            len: 0.0,
+            now: Rect::default(),
+            rest: (0.0, 0.0),
+        }
+    }
 }
 
 /// The dock is laid out along the edge of the screen it sits on, and up from that edge, wherever the edge is.
@@ -91,6 +128,8 @@ pub struct DockView {
     rest: (f32, f32, f32),
     /// Middle of the separator between what is pinned and what is only open.
     rule: f32,
+    /// The call before the dock, the timer after it.
+    aside: [Aside; 2],
 }
 
 pub struct Drag {
@@ -133,6 +172,7 @@ impl Default for DockView {
             span: (0.0, 0.0, 0.0),
             rest: (0.0, 0.0, 0.0),
             rule: f32::MAX,
+            aside: [Aside::new(), Aside::new()],
         }
     }
 }
@@ -293,7 +333,7 @@ impl DockView {
     }
 
     /// What the window keeps for itself; clicks beyond go to whatever is behind.
-    pub fn catch_area(&self, surface: (f32, f32), v: Visibility, moving: bool) -> [Rect; 2] {
+    pub fn catch_area(&self, surface: (f32, f32), v: Visibility, moving: bool) -> Vec<Rect> {
         let f = self.frame(surface);
         let (from, to, top) = self.span;
         let hot = self.hot_area(surface, false);
@@ -302,7 +342,7 @@ impl DockView {
         let edge = f.rect((from - AIM).max(0.0), to - from + 2.0 * AIM, 0.0, 2.0);
         if self.shown.target == 0.0 {
             // What is left of it on its way out.
-            return [f.rect(from, to - from, 0.0, (top + 10.0).max(2.0)), edge];
+            return vec![f.rect(from, to - from, 0.0, (top + 10.0).max(2.0)), edge];
         }
         let own = if self.hovering() || moving || self.drag.is_some() {
             f.rect(from - 60.0, to - from + 120.0, 0.0, 4096.0)
@@ -312,7 +352,8 @@ impl DockView {
         } else {
             hot.inset(-10.0)
         };
-        [own, if v == Visibility::Always { own } else { edge }]
+        let asides = self.aside.iter().filter(|a| a.there.target > 0.0).map(|a| a.now.inset(-14.0));
+        asides.chain([own, if v == Visibility::Always { own } else { edge }]).collect()
     }
 
     /// Area that must react to the mouse, in surface coordinates.
@@ -333,17 +374,121 @@ impl DockView {
         self.frame(surface).rect(from, to - from, 0.0, top)
     }
 
+    /// The same with what lies beside it: all the glass there is.
+    pub fn rest_glass(&self, surface: (f32, f32)) -> Rect {
+        let (from, to, top) = self.rest;
+        let asides = || self.aside.iter().filter(|a| a.there.target > 0.0 && a.len > 0.0);
+        let (from, to) = (asides().fold(from, |v, a| v.min(a.rest.0)), asides().fold(to, |v, a| v.max(a.rest.1)));
+        self.frame(surface).rect(from, to - from, 0.0, top)
+    }
+
     pub fn hovering(&self) -> bool {
         self.hover.target > 0.0
     }
 
-    pub fn draw(&mut self, ui: &mut Ui, surface: (f32, f32), room: f32, labels: bool) {
+    /// What there is to say beside the dock.
+    fn tell(&mut self, ui: &mut Ui, m: &Model) {
+        let t = ui.t;
+        let flat = self.edge == Edge::Bottom;
+        let [call, count] = &mut self.aside;
+        call.there.target = m.call.is_some() as u8 as f32;
+        if let Some(c) = &m.call {
+            let lasted = timer::show(c.lasted());
+            let state = if c.muted { ui.tr(S::MicIsOff) } else { ui.tr(S::OnCall) };
+            call.label = format!("{}, {state}, {lasted}", c.app);
+            (call.glyph, call.ink) = if c.muted { (Glyph::MicMuted, Color::hex(0xff5147)) } else { (Glyph::Handset, Color::hex(0x35c759)) };
+            (call.text, call.part) = (lasted, 0.0);
+            call.actions = (Action::Panel(PanelKind::Call), Action::Call(CallOp::Mute(!c.muted)));
+        }
+        let here = m.timer.as_ref().filter(|_| !m.bar.counts);
+        count.there.target = here.is_some() as u8 as f32;
+        if let Some(c) = here {
+            count.text = timer::show(c.left);
+            let state = if c.runs { String::new() } else { format!(", {}", ui.tr(S::TimerRests)) };
+            count.label = format!("{} {}{state}", ui.tr(S::Timer), count.text);
+            (count.glyph, count.ink) = if c.runs { (Glyph::Timer, t.text) } else { (Glyph::Pause, t.text_dim) };
+            count.part = c.left as f32 / c.total.max(1) as f32;
+            count.actions = (Action::Panel(PanelKind::Timer), Action::Timer(Tick::Toggle));
+        }
+        for a in self.aside.iter_mut().filter(|a| a.there.target > 0.0) {
+            // As wide whatever the figures: it would tremble once a second.
+            let wide: String = a.text.chars().map(|c| if c.is_ascii_digit() { '0' } else { c }).collect();
+            a.len = if flat { 48.0 + ui.d.measure(&wide, STRONG, 200.0).ceil() } else { 50.0 };
+        }
+    }
+
+    /// `base`: from the edge of the screen to the glass; `bar_h`: how thick it is.
+    fn draw_aside(&mut self, ui: &mut Ui, f: Frame, base: f32, bar_h: f32) {
+        let t = ui.t;
+        let flat = f.edge == Edge::Bottom;
+        let thick = if flat { bar_h.min(DROP) } else { bar_h.min(58.0) };
+        for (i, a) in self.aside.iter_mut().enumerate() {
+            let before = i == 0;
+            let beside = |(from, to, _): (f32, f32, f32)| if before { from - ASIDE - a.len } else { to + ASIDE };
+            a.rest = (beside(self.rest), beside(self.rest) + a.len);
+            let v = a.there.value;
+            if v < 0.01 {
+                continue;
+            }
+            // It comes out of the dock.
+            let along = beside(self.span) + (1.0 - v) * if before { 1.0 } else { -1.0 } * (a.len * 0.5 + ASIDE);
+            let full = f.rect(along, a.len, base + (bar_h - thick) * 0.5, thick);
+            a.now = full;
+            let nid = id(("aside", i));
+            let touch = ui.node(Node {
+                id: nid,
+                rect: full,
+                role: Role::Button,
+                label: a.label.clone(),
+                action: Some(a.actions.0.clone()),
+                alt: Some(a.actions.1.clone()),
+                checked: None,
+                range: None,
+            });
+            let r = full.inset((1.0 - v.min(1.0)) * thick * 0.25 + if touch.press { 1.0 } else { 0.0 });
+            let radius = if flat { r.h * 0.5 } else { r.w * 0.36 };
+            let was = ui.d.opacity;
+            ui.d.opacity *= v.clamp(0.0, 1.0);
+            super::control::lens(ui, r, radius, 1.0, 0.0);
+            if a.part > 0.0 {
+                // What is left of it, as if it drained away.
+                let clip = ui.d.clip;
+                let left = Rect { w: r.w * a.part.min(1.0), ..r };
+                ui.d.clip = Some(left);
+                ui.d.fill(r.inset(1.5), radius - 1.5, t.accent.alpha(0.42));
+                ui.d.clip = clip;
+            }
+            ui.wash(r, radius, touch, t.text);
+            if flat {
+                let (_, cy) = r.center();
+                ui.d.glyph(a.glyph, Rect::new(r.x + 13.0, cy - 9.0, 18.0, 18.0), a.ink);
+                ui.d.text(&a.text, STRONG, Rect::new(r.x + 37.0, r.y, r.w - 40.0, r.h), Align::Left, t.text);
+            } else {
+                let (cx, _) = r.center();
+                ui.d.glyph(a.glyph, Rect::new(cx - 9.0, r.y + 7.0, 18.0, 18.0), a.ink);
+                ui.d.text(&a.text, CAPTION_BOLD, Rect::new(r.x, r.bottom() - 23.0, r.w, 16.0), Align::Center, t.text);
+            }
+            ui.d.opacity = was;
+            ui.focus_ring(nid, r, radius);
+        }
+    }
+
+    pub fn draw(&mut self, ui: &mut Ui, surface: (f32, f32), room: f32, labels: bool, m: &Model) {
         let t = ui.t;
         let dt = ui.dt;
         self.edge = t.dock_edge;
         let f = self.frame(surface);
         let (w, h) = surface;
-        let icon = self.icon(t, self.slots.len(), room);
+        self.tell(ui, m);
+        for a in &mut self.aside {
+            if ui.still {
+                a.there.jump(a.there.target);
+            }
+            ui.moving |= a.there.step(dt);
+        }
+        // The dock is in the middle: what one side needs is missing on the other one as well.
+        let beside = self.aside.iter().filter(|a| a.there.target > 0.0).fold(0.0f32, |v, a| v.max(a.len + ASIDE));
+        let icon = self.icon(t, self.slots.len(), room - 2.0 * beside);
         let bar_h = icon + 2.0 * t.dock_pad;
 
         // Motion ---------------------------------------------------------------------------------------------------------
@@ -476,6 +621,8 @@ impl DockView {
                 ui.d.stroke(r, radius, 2.0, t.text);
             }
         }
+
+        self.draw_aside(ui, f, base, bar_h);
 
         // Icons ----------------------------------------------------------------------------------------------------------
         let hit = if over && self.drag.is_none() { dock::hit(&self.layout, self.cursor) } else { None };
@@ -627,7 +774,10 @@ pub fn draw_icon(ui: &mut Ui, icon: Option<IconId>, glyph: Glyph, r: Rect) {
     let radius = r.w * t.icon_radius;
     let info = icon.and_then(|i| ui.d.icons.info(i));
     let (Some(id), Some(info)) = (icon, info) else {
-        let ink = if matches!(t.icon_look, IconLook::Mono | IconLook::Tinted) {
+        let ink = if t.icon_look == IconLook::Lens {
+            drop_of(ui, r, radius);
+            return ui.d.glyph(glyph, r.inset(r.w * 0.24), t.text);
+        } else if matches!(t.icon_look, IconLook::Mono | IconLook::Tinted) {
             pane(ui, r, radius)
         } else {
             tile(ui, r, radius, t.dark);
@@ -652,6 +802,12 @@ pub fn draw_icon(ui: &mut Ui, icon: Option<IconId>, glyph: Glyph, r: Rect) {
             ui.d.icon(IconDraw { id, rect: r.inset(r.w * 0.15), radius: 0.0, glyph: 0.0, ink: Color::WHITE, opacity: 1.0 });
             sheen(ui, r, radius);
         }
+        IconLook::Lens => {
+            drop_of(ui, r, radius);
+            // One that fills its square is a picture of its own: smaller, it would be a stamp on a stone.
+            let (inner, round) = if info.full_bleed { (r.inset(r.w * 0.13), radius * 0.74) } else { (r.inset(r.w * 0.16), 0.0) };
+            ui.d.icon(IconDraw { id, rect: inner, radius: round, glyph: 0.0, ink: Color::WHITE, opacity: 1.0 });
+        }
         IconLook::Mono | IconLook::Tinted => {
             let ink = pane(ui, r, radius);
             sheen(ui, r, radius);
@@ -659,6 +815,25 @@ pub fn draw_icon(ui: &mut Ui, icon: Option<IconId>, glyph: Glyph, r: Rect) {
             glyph(ink, ui, inner);
         }
     }
+}
+
+/// A pebble of real glass, that bends what is behind the dock.
+fn drop_of(ui: &mut Ui, r: Rect, radius: f32) {
+    let t = ui.t;
+    // Nothing to ask of the system for so small a piece: what it lies on has done so.
+    let asked = ui.d.panes.len();
+    ui.d.glass(GlassSpec {
+        rect: r,
+        second: None,
+        radius,
+        reach: 0.0,
+        optics: Optics { bezel: r.w * 0.30, refraction: t.dock.refraction.max(0.7), hollow: t.hollow * 0.5, ..t.dock },
+        picture: ui.picture,
+        calm: 0.35,
+        shadow: t.shadow * 0.45,
+        opacity: 1.0,
+    });
+    ui.d.panes.truncate(asked);
 }
 
 /// A small pane of clear or tinted glass, for the monochrome looks. Returns the colour to draw on it.
@@ -705,6 +880,7 @@ mod tests {
         v: DockView,
         input: Input,
         nodes: Vec<Node>,
+        model: Model,
     }
 
     const ROOM: f32 = 1920.0;
@@ -733,7 +909,14 @@ mod tests {
             let mut v = DockView::default();
             v.sync(&items, true);
             let theme = Theme::resolve(&c, &System::default());
-            let mut me = Self { p: Painter::new("Segoe UI", 1.0).unwrap(), theme, v, input: Input::default(), nodes: Vec::new() };
+            let mut me = Self {
+                p: Painter::new("Segoe UI", 1.0).unwrap(),
+                theme,
+                v,
+                input: Input::default(),
+                nodes: Vec::new(),
+                model: Model::default(),
+            };
             me.frames(2);
             me
         }
@@ -759,7 +942,7 @@ mod tests {
                     lamp: false,
                     picture: 0.0,
                 };
-                self.nodes = self.p.paint(&target, env, |ui| self.v.draw(ui, size, ROOM, true)).unwrap().nodes;
+                self.nodes = self.p.paint(&target, env, |ui| self.v.draw(ui, size, ROOM, true, &self.model)).unwrap().nodes;
             }
         }
 
@@ -794,6 +977,34 @@ mod tests {
             let l = self.v.landing().unwrap();
             self.v.drag = None;
             (l.order, l.pinned)
+        }
+    }
+
+    #[test]
+    fn what_goes_on_lies_beside_the_dock() {
+        for edge in [Edge::Bottom, Edge::Left, Edge::Right] {
+            let mut h = Hand::new(edge, &["A", "B", "c."]);
+            let size = h.size();
+            let bare = h.v.rest_glass(size);
+            h.model.timer = Some(crate::model::Ticking { left: 296, total: 600, runs: true });
+            h.frames(90);
+            let place = |h: &Hand, a: Action| h.nodes.iter().find(|n| n.action.as_ref() == Some(&a)).map(|n| n.rect);
+            let timer = place(&h, Action::Panel(PanelKind::Timer)).unwrap();
+            let end = |r: Rect| if edge == Edge::Bottom { (r.x, r.right()) } else { (r.y, r.bottom()) };
+            assert!(end(timer).0 > end(bare).1 && end(timer).1 <= if edge == Edge::Bottom { size.0 } else { size.1 }, "{edge:?}");
+            // Where a window is in the way of the dock does not change, what its glass covers does.
+            assert_eq!(end(h.v.rest_area(size)), end(bare));
+            assert!(end(h.v.rest_glass(size)).1 >= end(timer).1 - 0.5);
+            // It can be clicked.
+            let (x, y) = timer.center();
+            assert!(h.v.catch_area(size, Visibility::Smart, false).iter().any(|r| r.contains(x, y)), "{edge:?}");
+            // In the bar: not here as well.
+            h.model.bar.counts = true;
+            h.frames(120);
+            assert!(place(&h, Action::Panel(PanelKind::Timer)).is_none());
+            h.model.timer = None;
+            h.frames(1);
+            assert!(place(&h, Action::Panel(PanelKind::Timer)).is_none() && end(h.v.rest_glass(size)) == end(bare));
         }
     }
 

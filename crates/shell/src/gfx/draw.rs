@@ -270,20 +270,27 @@ impl<'a> Draw<'a> {
             c1: [g.picture, g.calm, g.opacity * self.opacity, o.light as u8 as f32 + o.sweep.clamp(0.0, 1.0) * 0.96],
             // How frosted in steps of 0.5 %, then the dispersion.
             p: [g.radius * s, o.bezel * s, o.refraction, (o.frost * 200.0).round() + o.dispersion.clamp(0.0, 1.0) * 0.96],
-            q: [o.rim, o.saturation, g.reach * s, GLASS],
+            // One body has no neck: below 0, how hollow it is.
+            q: [o.rim, o.saturation, if g.second.is_some() { g.reach * s } else { -o.hollow }, GLASS],
         };
         self.push(Pass::Glass, i);
     }
 
     pub fn icon(&mut self, d: IconDraw) {
         let Some(info) = self.icons.info(d.id) else { return };
-        let e = info.edge;
+        // See the shader: a symbol is told from its ground by its colour, the others by their light and shade.
+        let (e, (low, high)) = (info.edge, info.levels);
+        let own = match (info.full_bleed, info.picture) {
+            (true, false) => [e.r, e.g, e.b, 1.0],
+            (true, true) => [low, high, 0.0, 2.0],
+            _ => [low, high, 0.0, 0.0],
+        };
         let i = Inst {
             rect: self.px(d.rect),
             aux: info.crop,
             c0: d.ink.alpha(d.opacity * self.opacity).array(),
-            c1: [e.r, e.g, e.b, if info.full_bleed { 1.0 } else { 0.0 }],
-            p: [d.radius * self.scale, d.glyph, 0.0, 0.0],
+            c1: own,
+            p: [d.radius * self.scale, d.glyph, 0.0, info.reach],
             // Where it is, in which array, and how many of its pixels go into one of the screen.
             q: [d.id.place() as f32, d.id.shelf() as f32, self.icons.side(d.id) as f32 / (d.rect.w * self.scale).max(1.0), ICON],
         };

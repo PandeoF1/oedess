@@ -130,7 +130,7 @@ impl App {
         if due(self.updates.away) {
             self.updates.away = Some(now + MINUTE);
             // Nor in the middle of a film.
-            let busy = self.popup.is_some() || self.settings.is_some() || self.screens.iter().any(|s| s.fullscreen);
+            let busy = self.going() || self.popup.is_some() || self.settings.is_some() || self.screens.iter().any(|s| s.fullscreen);
             if !busy && update::idle() >= AWAY {
                 self.install_update();
             }

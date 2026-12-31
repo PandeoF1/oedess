@@ -23,7 +23,7 @@ edited() {
 while read -r f; do
     [ -n "$f" ] || continue
     case $f in
-        *.md | docs/* | *.example.toml | .github/* | .git* | .dockerignore | tools/changed.sh | tools/plan.sh | tools/logo.mjs | tools/site.mjs | tools/pictures.ps1 | rustfmt.toml) ;;
+        *.md | docs/* | *.example.toml | .github/* | .git* | .dockerignore | tools/changed.sh | tools/plan.sh | tools/logo.mjs | tools/site.mjs | tools/film/* | tools/pictures.ps1 | rustfmt.toml) ;;
         tools/smoke.ps1) want $(edited) ;;
         tools/icons.ps1) want icons ;;
         tools/installer.ps1 | installer/* | assets/* | crates/shell/build.rs) want installer ;;
@@ -37,7 +37,7 @@ while read -r f; do
         crates/core/src/icon.rs) want pictures icons ;;
 
         */views/bar.rs) want pictures panels tray ;;
-        */views/launcher.rs) want pictures launcher ;;
+        */views/launcher.rs) want pictures launcher goings ;;
         */views/menu.rs) want pictures menus ;;
         */views/power.rs) want pictures launcher ;;
         */views/snow.rs | */gfx/snow*.hlsl) want pictures snow ;;
@@ -46,6 +46,8 @@ while read -r f; do
         */app/desk.rs | */sys/desktop.rs) want edges screens ;;
         */views/settings.rs) want pictures settings ;;
         */views/widgets.rs) want pictures edges ;;
+        */views/goings.rs) want pictures goings ;;
+        */views/control.rs) want pictures panels goings ;;
         */views/*.rs) want pictures panels ;;
         */src/preview.rs) want pictures ;;
         */src/gfx/* | */src/paint.rs | */src/ui.rs) want pictures panels settings live ;;
@@ -59,9 +61,10 @@ while read -r f; do
         */sys/update.rs | */app/update.rs) want installer ;;
         */app/power.rs) want launcher ;;
         */app/snow.rs | crates/core/src/snow/*) want snow ;;
+        */app/goings.rs | */sys/bluetooth.rs | */sys/call.rs | */sys/finder.rs | */sys/quiet.rs | crates/core/src/timer.rs) want goings ;;
         */sys/about.rs | */sys/audio.rs | */sys/net.rs | */sys/stats.rs) want panels ;;
 
-        */app/popups.rs | */app/actions.rs) want panels menus launcher tray ;;
+        */app/popups.rs | */app/actions.rs) want panels menus launcher goings tray ;;
         */src/app.rs | */app/events.rs | */src/screen.rs | */src/window.rs) want windows edges screens taskbar live ;;
         *) want all ;;
     esac

@@ -285,6 +285,23 @@ impl App {
             self.fetch(at);
             return Ok(());
         }
+        if let Gesture::Tile { surface } = self.gesture {
+            if surface == h {
+                self.carry_tile(h, at);
+            }
+            return Ok(());
+        }
+        if self.model.arranging
+            && let Some((_, id)) = gesture.filter(|(from, _)| (at.0 - from.0).hypot(at.1 - from.1) > 7.0)
+            && let Some(p) = self.popup.as_mut().filter(|p| p.surface.hwnd.0 as isize == h)
+            && let Some(Action::Tiles(TileOp::Take(t))) = p.surface.nodes.iter().find(|n| n.id == id).and_then(|n| n.action.clone())
+        {
+            p.surface.input.pressed = None;
+            self.gesture = Gesture::Tile { surface: h };
+            self.model.held = Some(t);
+            self.carry_tile(h, at);
+            return Ok(());
+        }
         if self.panel() == Some(PanelKind::Tray)
             && let Some((_, id)) = gesture.filter(|(from, _)| (at.0 - from.0).hypot(at.1 - from.1) > 7.0)
             && let Some(p) = self.popup.as_ref().filter(|p| p.surface.hwnd.0 as isize == h)
@@ -432,6 +449,11 @@ impl App {
         if matches!(gesture, Gesture::Fetch { .. }) {
             self.gesture = gesture;
             self.end_fetch(true);
+            return Ok(());
+        }
+        if let Gesture::Tile { .. } = gesture {
+            self.model.held = None;
+            self.save_tiles();
             return Ok(());
         }
         if let Gesture::Pull { program, .. } = gesture {
@@ -827,6 +849,7 @@ impl App {
                     self.model.traffic.push(c.down as f32);
                     self.model.connection = c;
                 }
+                Answer::Devices(on, list) => (self.model.control.bluetooth, self.model.devices) = (on, list),
             }
         }
         self.fit_popup()
@@ -979,6 +1002,8 @@ impl App {
                 self.layout_at = Some(Instant::now() + Duration::from_millis(250));
             }
             WM_HELPER => self.hear()?,
+            WM_FOUND => self.files_found(),
+            WM_MIC => self.mic_changed(),
             WM_AUDIO => {
                 if let Some(a) = &mut self.audio {
                     if wp != 0 {

@@ -5,8 +5,8 @@ use crate::sys::discord::{self, Wait};
 use crate::sys::steam;
 use oedess_core::color::Color;
 use oedess_core::config::{
-    Appearance, City, Config, Confirm, DeskIcons, Edge, GlassMode, Ground, IconLook, Island, Knob, Mirror, Module, Motion, Place, Screens,
-    Shape, Spot, Style, Upgrade, Visibility, Wide, Widget, WidgetLook,
+    Appearance, City, Config, Confirm, DeskIcons, Edge, Engine, GlassMode, Ground, IconLook, Island, Knob, Mirror, Module, Motion, Place,
+    Screens, Shape, Spot, Style, Upgrade, Visibility, Wide, Widget, WidgetLook,
 };
 use oedess_core::field::Field;
 use oedess_core::firefox::State;
@@ -508,8 +508,9 @@ fn icon_look(ui: &mut Ui, p: &mut Page, g: Rect, i: usize) {
         look(S::IconNatural, IconLook::Natural),
         look(S::IconMono, IconLook::Mono),
         look(S::IconTinted, IconLook::Tinted),
+        look(S::IconLens, IconLook::Lens),
     ];
-    p.choice(ui, g, i, S::Icons, "icons", 350.0, all);
+    p.choice(ui, g, i, S::Icons, "icons", 390.0, all);
 }
 
 fn miniature(ui: &mut Ui, r: Rect, style: Style, c: &Config) {
@@ -629,7 +630,9 @@ fn glass(ui: &mut Ui, p: &mut Page, c: &Config, spot: Spot) {
                     GlassMode::Solid => S::SolidHint,
                 },
             );
-            let g = p.group(ui, 1);
+            let g = p.group(ui, 2);
+            let on = |v: f32| Action::Set("glass.hollow", Setting::Number(v));
+            p.slide(ui, g, 1, S::Hollow, unit(c.glass.hollow), pct(c.glass.hollow), on);
             let who = [(S::Off, Mirror::Off), (S::ControlCenter, Mirror::Control), (S::Everywhere, Mirror::All)];
             let who = who.map(|(s, v)| (s, c.glass.mirror == v, text("glass.mirror", v.key()))).to_vec();
             p.choice(ui, g, 0, S::PointerMirror, "mirror", 372.0, who);
@@ -909,7 +912,8 @@ fn bar(ui: &mut Ui, p: &mut Page, c: &Config, m: &Model) {
 
 fn notices(ui: &mut Ui, p: &mut Page, c: &Config, denied: bool) {
     let n = &c.notifications;
-    let g = p.group(ui, 1 + n.bubbles as usize);
+    let g = p.group(ui, 2 + n.bubbles as usize);
+    p.switch(ui, g, 1 + n.bubbles as usize, S::CallCard, n.calls, Action::Set("notifications.calls", Setting::Flag(!n.calls)));
     p.switch(ui, g, 0, S::GlassNotices, n.bubbles, Action::Set("notifications.bubbles", Setting::Flag(!n.bubbles)));
     if n.bubbles {
         p.switch(ui, g, 1, S::NoticesInGames, n.games, Action::Set("notifications.games", Setting::Flag(!n.games)));
@@ -1155,11 +1159,17 @@ fn launcher(ui: &mut Ui, p: &mut Page, c: &Config) {
         (S::PowerButtons, l.buttons, "launcher.buttons"),
         (S::FindActions, l.commands, "launcher.commands"),
         (S::FindSums, l.sums, "launcher.sums"),
+        (S::FindFiles, l.files, "launcher.files"),
     ];
     let g = p.group(ui, rows.len());
     for (i, (s, on, path)) in rows.into_iter().enumerate() {
         p.switch(ui, g, i, s, on, Action::Set(path, Setting::Flag(!on)));
     }
+    let title = ui.tr(S::WebEngine);
+    let none = ui.tr(S::NoEngine);
+    let engines =
+        Engine::ALL.iter().map(|e| (if *e == Engine::None { none } else { e.name() }, l.web == *e, text("launcher.web", e.key())));
+    p.pills(ui, title, engines.collect());
     // How one leaves, from there or from the menu.
     let w = &c.power;
     let asks = w.confirm != Confirm::Never;

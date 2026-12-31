@@ -32,6 +32,8 @@ pub struct Optics {
     pub light: Light,
     /// How far a gleam has crossed the glass, 0..=1. Nothing shows at either end.
     pub sweep: f32,
+    /// How hollow its middle is, 0..=1: it makes things smaller there, as the edge makes them larger.
+    pub hollow: f32,
 }
 
 /// How the menu bar sits on the screen.
@@ -60,6 +62,8 @@ pub struct Theme {
     pub shadow: f32,
     /// The glass that reflects the pointer.
     pub mirror: Mirror,
+    /// Of small buttons. See `Optics`.
+    pub hollow: f32,
     pub panel: Optics,
     pub window: Optics,
     pub dock: Optics,
@@ -164,6 +168,7 @@ impl Theme {
                 rim: if sys.high_contrast { 0.0 } else { rim * twice(own.shine, all.shine) },
                 light: if sys.high_contrast || solid { Light::Plain } else { light },
                 sweep: 1.0,
+                hollow: 0.0,
             }
         };
 
@@ -202,6 +207,7 @@ impl Theme {
 
         Self {
             dark,
+            hollow: if solid { 0.0 } else { c.glass.hollow },
             high_contrast: sys.high_contrast,
             text: ink.alpha(if sys.high_contrast { 1.0 } else { 0.96 }),
             text_dim: ink.alpha(if sys.high_contrast {

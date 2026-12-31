@@ -4,6 +4,7 @@ mod actions;
 mod desk;
 mod displays;
 mod events;
+mod goings;
 mod notices;
 mod panes;
 mod popups;
@@ -21,8 +22,8 @@ use std::time::{Duration, Instant};
 
 use oedess_core::calendar::Date;
 use oedess_core::config::{
-    self, Appearance, City, Config, Confirm, DeskIcons, Edge, Glass, GlassMode, Island, Knob, Module, Motion, Screens, Spot, Upgrade,
-    Visibility, Widget,
+    self, Appearance, City, Config, Confirm, DeskIcons, Edge, Glass, GlassMode, Island, Knob, Module, Motion, Screens, Spot, Switch,
+    Upgrade, Visibility, Widget,
 };
 use oedess_core::field::{Field, Go};
 use oedess_core::geom::Rect;
@@ -33,11 +34,13 @@ use oedess_core::search;
 use oedess_core::style::{BarShape, System, Theme};
 use oedess_core::sum;
 use oedess_core::text::{Lang, S};
+use oedess_core::timer::{self, Timer};
 use panes::Ground;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::Storage::FileSystem::*;
+use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};
 use windows::Win32::System::Threading::INFINITE;
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -56,9 +59,10 @@ use crate::model::*;
 use crate::paint::Painter;
 use crate::screen::{Place, Screen, Sheet, contains, leads_on, overlap, places};
 use crate::sys::apps::{self, Pin, Win, Windows};
-use crate::sys::audio::{Audio, Voice};
+use crate::sys::audio::{Audio, Voice, swell};
 use crate::sys::desktop::{self, Places};
 use crate::sys::files::{self, Work};
+use crate::sys::finder::Finder;
 use crate::sys::gpu::Gpu;
 use crate::sys::helper::{Answer, Ask, Helper, Topic};
 use crate::sys::pictures::{Done, Job, Loader, Source};
@@ -68,8 +72,8 @@ use crate::sys::tray::Tray;
 use crate::sys::weather::{self, Forecast};
 use crate::sys::winkey::{self, PHANTOM, WinKey};
 use crate::sys::{
-    about, agenda, caption, clipboard, commands, config_dir, discord, firefox, heat, helper, look, menus, net, outlook, pads, phone,
-    pictures, prism, stats, steam, suite, taskbar, thermometer, wallpaper,
+    about, agenda, bluetooth, caption, clipboard, commands, config_dir, discord, firefox, heat, helper, look, menus, net, outlook, pads,
+    phone, pictures, prism, stats, steam, suite, taskbar, thermometer, wallpaper,
 };
 use crate::trace;
 use crate::ui::{Id, Input, Node, Role, Ui};
@@ -175,6 +179,10 @@ enum Gesture {
         held: Option<(i32, i32)>,
         moved: Instant,
     },
+    /// Moving a round button of the control centre. See `Model::held`.
+    Tile {
+        surface: isize,
+    },
     /// Moving the settings window: pointer and window positions at the start.
     Move {
         from: POINT,
@@ -255,6 +263,11 @@ pub struct App {
     audio: Option<Audio>,
     tray: Option<Tray>,
     helper: Option<Helper>,
+    /// Looks for files while something is written in the launcher.
+    finder: Option<Finder>,
+    goings: goings::Goings,
+    /// How long the call is said to have lasted.
+    lasted: Option<u32>,
     /// Pictures already asked for while the launcher is open.
     asked: std::collections::HashSet<String>,
     /// Months between today and the calendar page on display.
@@ -347,7 +360,7 @@ pub struct App {
     films_at: Option<Instant>,
     /// Our windows are left out of captures.
     hidden: bool,
-    seen: Vec<bool>,
+    seen: Vec<(bool, Option<RECT>)>,
     /// When a notification icon was last clicked.
     tray_click: Option<Instant>,
     /// Windows that have come to the front, the last one first.
@@ -511,7 +524,7 @@ impl App {
             text_scale,
             screens: Vec::new(),
             at: 0,
-            model: Model { autostart: look::autostart(), config_error, ..Default::default() },
+            model: Model { autostart: look::autostart(), config_error, aim: 20, ..Default::default() },
             windows: Windows::default(),
             wins: Vec::new(),
             front: 0,
@@ -546,6 +559,9 @@ impl App {
             audio: Audio::new(ctl, WM_AUDIO).ok(),
             tray: None,
             helper: None,
+            finder: None,
+            goings: Default::default(),
+            lasted: None,
             asked: Default::default(),
             month: 0,
             wheel: 0.0,
@@ -756,6 +772,7 @@ impl App {
             }
             if self.quit {
                 self.save_recents();
+                self.end_goings();
                 break;
             }
             let more = self.frame()?;
@@ -799,6 +816,7 @@ impl App {
             self.save_at,
             self.recents_at,
             self.leave_next(),
+            self.goings_next(),
             self.updates.next,
             self.updates.away,
             self.updates.arrived,
@@ -947,6 +965,7 @@ impl App {
         self.pane_timers();
         self.notice_timers()?;
         self.leave_timer()?;
+        self.goings_timers()?;
         self.update_timers()?;
         // One question at a time.
         if due(self.phone_at) {
@@ -979,7 +998,8 @@ impl App {
             s.stop_live();
         }
         // The dock came or went, a menu has finished fading: what is under our glass is no longer the same.
-        let seen: Vec<bool> = self.screens.iter().map(Screen::dock_seen).chain(self.closing.iter().map(|_| true)).collect();
+        let docks = self.screens.iter().map(|s| (s.dock_seen(), s.dock_glass()));
+        let seen: Vec<_> = docks.chain(self.closing.iter().map(|_| (true, None))).collect();
         if seen != self.seen {
             self.seen = seen;
             self.covered();
@@ -1040,6 +1060,14 @@ impl App {
                 self.loader.rest();
             }
             self.p.icons.shrink(&self.p.gfx);
+            // A game needs this memory more than widgets it hides. Not for any large window: they would be late when it goes.
+            for w in self.screens.iter_mut().filter(|s| s.fullscreen && s.widgets_covered).filter_map(|s| s.widgets.as_mut()) {
+                match w.nap() {
+                    Ok(true) => crate::log("the widgets gave their pictures back"),
+                    Ok(false) => {}
+                    Err(e) => crate::log(&format!("the widgets keep their memory: {e}")),
+                }
+            }
             self.p.gfx.trim();
         }
         Ok(())
@@ -1101,7 +1129,7 @@ impl App {
             let (wallpaper, live) = (s.wallpaper.as_deref(), s.live_picture.as_ref());
             let pick = |s: &Surface| live.filter(|_| s.live).or(wallpaper);
             let screen = s.at.rect;
-            let (alone, on, dock) = (s.alone(), Ground { at: screen, wall: wallpaper }, s.dock_rect());
+            let (alone, on, dock) = (s.alone(), Ground { at: screen, wall: wallpaper }, s.dock_glass());
             let (room, zone, height) = (s.dock_room(theme), s.zone(cfg.bar.ultrawide), s.size().1);
             let fill = &mut s.bar_solid;
             if let Some(s) = s.bar.as_mut().filter(|s| s.shown() && (s.dirty || s.moving)) {
@@ -1141,7 +1169,7 @@ impl App {
                 };
                 let size = s.size();
                 let labels = cfg.dock.labels && open.is_none();
-                s.paint(&mut self.p, part, env(theme, lang, pace, picture), |ui| view.draw(ui, size, room, labels))?;
+                s.paint(&mut self.p, part, env(theme, lang, pace, picture), |ui| view.draw(ui, size, room, labels, model))?;
                 moving |= s.moving;
                 // Only the visible dock may catch the mouse; the rest of the surface is empty space over other windows.
                 s.clip_all(&view.catch_area(size, cfg.dock.visibility, s.moving));
@@ -1410,6 +1438,7 @@ impl App {
     fn configure(&mut self, wallpaper: bool) -> Result<()> {
         self.resolve_theme();
         self.model.bar.island = self.cfg.bar.center.contains(&Module::Media).then(|| Isle::of(&self.cfg.bar));
+        self.model.bar.counts = self.cfg.bar.enabled && self.model.bar.island.is_some();
         self.lang = Lang::pick(&self.cfg.language, &look::language());
         if suite::language() != self.lang {
             suite::speak(self.lang);
@@ -1423,6 +1452,9 @@ impl App {
             self.model.steam = steam::present(self.shade());
         }
         self.watch_updates();
+        self.watch_goings();
+        self.model.tiles.clone_from(&self.cfg.control.tiles);
+        (self.model.launcher.finds, self.model.launcher.web) = (self.cfg.launcher.files, self.cfg.launcher.web);
         self.model.looks.clone_from(&self.cfg.widgets.looks);
         (self.model.launcher.buttons, self.model.launcher.commands) = (self.cfg.launcher.buttons, self.cfg.launcher.commands);
         self.read_calendar();
@@ -1701,9 +1733,11 @@ impl App {
             self.forget_recents();
         }
         self.model.disable = self.cfg.displays.disable;
+        self.model.tiles.clone_from(&self.cfg.control.tiles);
         // A slider moves these sixty times a second, and nothing has to be put anywhere else for them.
         let rest = |c: &Config| Config {
             snow: Default::default(),
+            control: Default::default(),
             power: Default::default(),
             updates: Default::default(),
             glass: Glass { mode: c.glass.mode, screenshots: c.glass.screenshots, ..Default::default() },
@@ -1973,7 +2007,11 @@ impl App {
     }
 
     fn phones_came(&mut self) -> Result<()> {
-        let Some(phones) = self.phones.as_ref().and_then(|r| r.try_recv().ok()) else { return Ok(()) };
+        let Some(mut phones) = self.phones.as_ref().and_then(|r| r.try_recv().ok()) else { return Ok(()) };
+        for p in &mut phones {
+            let before = self.model.bar.phones.iter().find(|b| b.id == p.id).map(|b| (b.battery, b.charging));
+            p.charging = oedess_core::phone::charges(p.battery, before);
+        }
         self.phones = None;
         // Its battery. Without a phone there is nothing to ask until Windows says that something was plugged in.
         if !phones.is_empty() && self.phone_at.is_none() {
@@ -2098,10 +2136,10 @@ impl App {
         if peak == 0.0 && now >= self.voice_at {
             self.find_voice();
         }
-        self.loud = peak.max(self.loud * 0.992).max(0.01);
+        let height = swell(peak, &mut self.loud);
         let [a, b, _] = self.model.pulse.unwrap_or_default();
         // Up at once, down gently.
-        let new = [(peak / self.loud).powf(2.2).max(a * 0.72), a, b];
+        let new = [height.max(a * 0.72), a, b];
         let step = |p: &[f32; 3]| p.map(|v| (v * 11.0) as i32);
         if self.model.pulse.as_ref().map(step) != Some(step(&new)) {
             self.redraw_bar();
@@ -2367,6 +2405,9 @@ impl App {
             if s.fullscreen != full {
                 s.fullscreen = full;
                 s.called = false;
+                if full {
+                    self.trim_at = Some(Instant::now() + Duration::from_secs(5));
+                }
                 s.show_fixtures();
             }
             let solid = (self.cfg.bar.solid && s.is_topped(&self.theme, &rects)) as u8 as f32;
@@ -2456,6 +2497,9 @@ impl App {
         }
         for n in self.model.notices.iter_mut().filter(|n| n.target == key) {
             n.icon = Some(id);
+        }
+        if let Some(c) = self.model.call.as_mut().filter(|c| c.key == key) {
+            c.icon = Some(id);
         }
         if let Some(b) = &mut self.bubbles {
             b.list.iter_mut().filter(|b| b.notice.target == key).for_each(|b| b.notice.icon = Some(id));
@@ -2550,7 +2594,7 @@ impl App {
             // The surface is much larger than the dock it holds. Where the dock rests, not where it is on its way in: it would
             // arrive over a window with the picture of the wallpaper.
             let seen = s.dock_seen();
-            if let (Some(r), Some(d)) = (s.dock_rect(), &mut s.dock) {
+            if let (Some(r), Some(d)) = (s.dock_glass(), &mut s.dock) {
                 // As far as the names of the icons go.
                 mine.extend(judge(d, r, ready, 84.0, alone && seen).filter(|_| seen));
             }

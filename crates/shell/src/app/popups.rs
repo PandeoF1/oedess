@@ -87,6 +87,9 @@ impl App {
                 PanelKind::Displays => S::ScreensLabel,
                 PanelKind::About => S::ThisPc,
                 PanelKind::Notices => S::Notices,
+                PanelKind::Timer => S::Timer,
+                PanelKind::Bluetooth => S::Bluetooth,
+                PanelKind::Call => S::OnCall,
             }
             .get(self.lang),
         };
@@ -135,7 +138,7 @@ impl App {
             return;
         };
         let drop = |n: &Node| n.action == Some(Action::Panel(PanelKind::Media));
-        let on = at.is_some_and(|(x, y)| bar.nodes.iter().any(|n| drop(n) && n.rect.contains(x, y)));
+        let on = at.is_some_and(|(x, y)| bar.nodes.iter().find(|n| n.rect.contains(x, y)).is_some_and(drop));
         // Long enough for those who only cross it.
         let on = on && matches!(self.gesture, Gesture::None);
         self.pass_at = if on { self.pass_at.or(Some(now + Duration::from_millis(200))) } else { None };
@@ -188,6 +191,8 @@ impl App {
         }
         let detail = matches!(p.content, Content::Panel(PanelKind::Cpu | PanelKind::Memory | PanelKind::Gpu));
         self.helper = None;
+        self.finder = None;
+        (self.model.arranging, self.model.held) = (false, None);
         self.model.pulled = None;
         if self.month != 0 || self.day.is_some() {
             (self.month, self.day) = (0, None);
@@ -293,10 +298,13 @@ impl App {
                 _ => Anchor::Below(Rect { y: 0.0, ..at }),
             };
         }
-        if let (Some(r), Some(d)) = (find(&s.dock, &|n| n.alt.as_ref() == Some(a)), &s.dock) {
+        if let (Some(r), Some(d)) = (find(&s.dock, &|n| n.alt.as_ref() == Some(a) || n.action.as_ref() == Some(a)), &s.dock) {
             let (left, top) = ((d.pos.0 - s.at.rect.left) as f32 / d.scale, (d.pos.1 - s.at.rect.top) as f32 / d.scale);
             let glass = s.dock_view.drop.map_or(s.dock_view.glass, |x| x.union(&s.dock_view.glass));
             return Anchor::Dock(r.translate(left, top), glass.translate(left, top));
+        }
+        if matches!(a, Action::Panel(PanelKind::Timer | PanelKind::Bluetooth | PanelKind::Call)) {
+            return Anchor::Middle;
         }
         let first = Rect::new(s.zone(self.cfg.bar.ultrawide).0 + 12.0, 0.0, 0.0, 0.0);
         Anchor::Below(find(&s.bar, &|n| n.action.as_ref() == Some(a)).unwrap_or(first))
@@ -319,6 +327,7 @@ impl App {
         let l = &mut self.model.launcher;
         l.query.clear();
         l.selected = false;
+        l.only = Only::All;
         self.search();
         // What was installed since last time will slip in when the new list arrives.
         self.load(vec![Job::Programs(self.cfg.plugins.prism)]);
@@ -338,8 +347,42 @@ impl App {
         found.sort_by_key(|(s, _)| -s);
         l.found = found.into_iter().map(|f| f.1).collect();
         l.sum = if self.cfg.launcher.sums { sum::solve(&l.query) } else { None };
+        l.timer = if l.commands { timer::asked(&q) } else { None };
+        // The program list may also arrive once it is closed.
+        l.looking =
+            l.finds && q.trim().chars().count() > 1 && matches!(&self.popup, Some(p) if p.source == Action::Panel(PanelKind::Launcher));
+        if l.looking {
+            let q = l.query.clone();
+            let (ctl, lang) = (self.ctl, self.lang);
+            self.finder.get_or_insert_with(|| Finder::start(ctl, WM_FOUND, lang)).ask(&q);
+        } else {
+            self.show_files(Vec::new());
+        }
         self.fill_home();
         self.load_program_icons();
+    }
+
+    /// The index has answered.
+    pub(super) fn files_found(&mut self) {
+        let Some((q, files)) = self.finder.as_ref().and_then(|f| f.answers.try_iter().last()) else { return };
+        // To what was typed before: the next answer is on its way.
+        if q == self.model.launcher.query {
+            self.model.launcher.looking = false;
+            self.show_files(files);
+            self.load_program_icons();
+        }
+    }
+
+    /// Their pictures leave with them: one types a lot of words that are only the beginning of another.
+    fn show_files(&mut self, files: Vec<Found>) {
+        let l = &mut self.model.launcher;
+        let old = std::mem::replace(&mut l.files, files);
+        for f in old.iter().filter(|o| !l.files.iter().any(|n| n.path == o.path)) {
+            self.asked.remove(&f.path);
+            if let Some(id) = l.icons.remove(&f.path) {
+                self.p.icons.remove(id);
+            }
+        }
     }
 
     /// The first page of the launcher: favorites, then what was opened last and is not one of them.
@@ -412,9 +455,12 @@ impl App {
     pub(super) fn load_program_icons(&mut self) {
         let l = &self.model.launcher;
         let page = launcher::shown(l).into_iter();
-        let page = page.filter_map(|h| if let Hit::Program(i) = h { l.programs.get(i) } else { None });
-        let missing: Vec<Job> =
-            page.map(|p| &p.target).filter(|t| self.asked.insert((*t).clone())).map(|t| Job::ProgramIcon(t.clone())).collect();
+        let page = page.filter_map(|h| match h {
+            Hit::Program(i) => l.programs.get(i).map(|p| &p.target),
+            Hit::File(i) => l.files.get(i).map(|f| &f.path),
+            _ => None,
+        });
+        let missing: Vec<Job> = page.filter(|t| self.asked.insert((*t).clone())).map(|t| Job::ProgramIcon(t.clone())).collect();
         self.load(missing);
         self.redraw_popup();
     }
@@ -503,6 +549,15 @@ impl App {
                 self.turn_page(if vk == VK_NEXT { 1 } else { -1 });
                 return Ok(true);
             }
+            // The rest of the word. Once it is there, the key goes on to what follows.
+            VK_TAB if on.is_none() || on == Some(launcher::query()) => {
+                let Some((whole, _)) = launcher::rest(&self.model.launcher, self.lang).filter(|r| r.0 != self.model.launcher.query) else {
+                    return Ok(false);
+                };
+                self.model.launcher.query = whole;
+                self.search();
+                return Ok(true);
+            }
             VK_ESCAPE if !self.model.launcher.query.is_empty() => {
                 self.model.launcher.query.clear();
                 self.search();
@@ -513,7 +568,13 @@ impl App {
                 // From the list rather than from the screen, which a fast typist is ahead of.
                 let l = &self.model.launcher;
                 let first = || launcher::shown(l).first().and_then(|h| launcher::action(*h, &self.model));
-                if let Some(a) = if l.sum.is_some() { Some(Action::CopySum) } else { first() } {
+                let a = match (l.sum, l.timer) {
+                    (Some(_), _) => Some(Action::CopySum),
+                    (_, Some(s)) => Some(Action::Timer(Tick::Start(s))),
+                    // The files are about to say whether there is any need to go that far.
+                    _ => first().filter(|a| *a != Action::SearchWeb || !l.looking),
+                };
+                if let Some(a) = a {
                     self.act(a)?;
                 }
                 return Ok(true);

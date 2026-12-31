@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use oedess_core::calendar::Date;
 use oedess_core::color::Color;
 use oedess_core::config::{
-    Appearance, City, Config, Edge, GlassMode, IconLook, Island, LOOKS, Mirror, Set, Shape, Spot, Style, Wide, Widget,
+    Appearance, City, Config, Edge, Engine, GlassMode, IconLook, Island, LOOKS, Mirror, Module, Set, Shape, Spot, Style, Wide, Widget,
 };
 use oedess_core::geom::Rect;
 use oedess_core::listing::Item;
@@ -47,10 +47,13 @@ use crate::views::settings::SettingsView;
 use crate::views::switcher::{self, Switcher};
 use crate::views::tasks::{self, TasksView};
 use crate::views::terminal::{self, TerminalView};
-use crate::views::{Reveal, menu, panel, power, settings};
+use crate::views::{Reveal, launcher, menu, panel, power, settings};
 
 /// Scenes that open one panel under its place in the menu bar.
-const PANELS: [(&str, PanelKind); 12] = [
+const PANELS: [(&str, PanelKind); 15] = [
+    ("timer", PanelKind::Timer),
+    ("bluetooth", PanelKind::Bluetooth),
+    ("call", PanelKind::Call),
     ("notices", PanelKind::Notices),
     ("volume", PanelKind::Volume),
     ("gpu", PanelKind::Gpu),
@@ -140,6 +143,7 @@ fn parse(args: &[String]) -> std::result::Result<Args, String> {
             "--swapped" => a.swapped = Some(number()? as u64),
             "--island" => a.config.bar.island = *Island::ALL.iter().find(|s| s.key() == v).ok_or("black, glass or cover")?,
             "--island-open" => a.config.bar.island_open = *Island::ALL.iter().find(|s| s.key() == v).ok_or("black, glass or cover")?,
+            "--hollow" => a.config.glass.hollow = number()?,
             "--edge-width" => a.config.glass.all.edge = Some(number()?),
             "--shine" => a.config.glass.all.shine = Some(number()?),
             "--vivid" => a.config.glass.all.vivid = Some(number()?),
@@ -267,6 +271,42 @@ fn draw(a: &Args) -> Result<()> {
     if a.scene == "found" {
         (model.launcher.query, model.launcher.found) = ("no".into(), [1, 2, 9].map(Hit::Program).into());
     }
+    model.bar.counts = a.config.bar.enabled && a.config.bar.center.contains(&Module::Media);
+    if a.query == "alone" {
+        model.playing = None;
+        model.others.clear();
+    }
+    if a.scene == "going" || matches!(a.query.as_str(), "going" | "alone") {
+        model.timer = Some(Ticking { left: 7 * 60 + 24, total: 600, runs: true });
+    }
+    if matches!(a.scene.as_str(), "call" | "going") {
+        let since = std::time::Instant::now().checked_sub(std::time::Duration::from_secs(754)).unwrap_or_else(std::time::Instant::now);
+        let icon = model.dock.get(4).and_then(|i| i.icon);
+        model.call = Some(Call { app: "Discord".into(), key: String::new(), icon, since, muted: a.topped, volume: Some(0.8) });
+    }
+    if a.scene == "arrange" {
+        model.arranging = true;
+    }
+    if a.scene == "search" {
+        let q = if a.query.is_empty() { "no" } else { &a.query };
+        let fr = a.lang == Lang::Fr;
+        let file = |en: (&str, &str, &str), other: (&str, &str, &str)| {
+            let (name, folder, size) = if fr { other } else { en };
+            Found { path: name.into(), name: name.into(), folder: false, about: format!("{folder} · {size}") }
+        };
+        let l = &mut model.launcher;
+        let f = oedess_core::search::fold(q);
+        l.found = (0..l.programs.len()).filter(|i| launcher::score(&l.programs[*i], &f).is_some()).map(Hit::Program).collect();
+        l.found.extend(Tool::ALL.into_iter().filter(|t| t.score(&f, a.lang).is_some()).map(Hit::Tool));
+        l.query = q.into();
+        l.timer = oedess_core::timer::asked(&f);
+        l.files = vec![
+            file(("Notes of the meeting.docx", "Documents", "48 KB"), ("Notes de réunion.docx", "Documents", "48 Ko")),
+            file(("notes.md", "Projects", "2 KB"), ("notes.md", "Projets", "2 Ko")),
+            file(("November photos.zip", "Downloads", "214 MB"), ("Novembre, photos.zip", "Téléchargements", "214 Mo")),
+        ];
+        l.only = if a.tab == Tab::Glass { Only::Files } else { Only::All };
+    }
     if a.scene == "locked" {
         model.bar.phones.iter_mut().for_each(|p| (p.room, p.battery) = (None, Some(12)));
         model.bar.phone_link = false;
@@ -337,7 +377,7 @@ fn draw(a: &Args) -> Result<()> {
     if a.scene == "snow" {
         demo_terminal(&mut shot, a, cell)?;
         // The dock stands in front of it all, and holds some too.
-        shot.rehearse(at, &Input::default(), |ui| dock.draw(ui, size, room, true))?;
+        shot.rehearse(at, &Input::default(), |ui| dock.draw(ui, size, room, true, &model))?;
         let glass = dock.rest_area(size).translate(at.x, at.y);
         let world = demo_snow(a.size, a.scale, glass, a.opening);
         let high = crate::views::snow::Heights::of(&world);
@@ -347,7 +387,7 @@ fn draw(a: &Args) -> Result<()> {
         let sky = Rect::new(0.0, 0.0, a.size.0, a.size.1);
         shot.surface(sky, Input::default(), |ui| crate::views::snow::draw(&mut ui.d, &world, &high, (0.0, 0.0), px))?;
     }
-    shot.settle(at, Input { pointer, ..Default::default() }, |ui| dock.draw(ui, size, room, true))?;
+    shot.settle(at, Input { pointer, ..Default::default() }, |ui| dock.draw(ui, size, room, true, &model))?;
 
     // Popups
     if a.scene == "music" && a.config.bar.island_open != Island::Glass {
@@ -395,13 +435,16 @@ fn draw(a: &Args) -> Result<()> {
             let r = Rect::new(a.size.0 - s.0 + crate::views::MARGIN - 8.0, below - crate::views::MARGIN, s.0, s.1);
             shot.settle(r, Input { pointer: a.over, ..Default::default() }, |ui| notices::draw(ui, &mut all))?;
         }
+        "arrange" => {
+            popup(&mut shot, PanelKind::Control, anchor(&Action::Panel(PanelKind::Control)))?;
+        }
         s if PANELS.iter().any(|p| p.0 == s) => {
             let kind = PANELS.iter().find(|p| p.0 == s).unwrap().1;
             {
                 popup(&mut shot, kind, anchor(&Action::Panel(kind)))?;
             }
         }
-        s @ ("launcher" | "found" | "sum" | "actions" | "about") => {
+        s @ ("launcher" | "search" | "found" | "sum" | "actions" | "about") => {
             let kind = if s == "about" { PanelKind::About } else { PanelKind::Launcher };
             // Over the first favorite, whose star shows.
             let input = Input { pointer: a.over.or((s == "launcher").then_some((100.0, 150.0))), ..Default::default() };
@@ -1072,6 +1115,7 @@ fn demo(p: &mut Painter, lang: Lang) -> Result<Model> {
             on_top: true,
             merged: false,
             island: None,
+            counts: false,
             app: "Terminal".into(),
             has_window: true,
             menus: Vec::new(),
@@ -1085,7 +1129,13 @@ fn demo(p: &mut Painter, lang: Lang) -> Result<Model> {
                 Pad { name: "Xbox Series X|S".into(), seat: Some(1), charge: Charge::Level(3), radio: Some(1) },
                 Pad { name: "DualSense".into(), seat: None, charge: Charge::Unknown, radio: None },
             ],
-            phones: vec![Phone { id: "phone".into(), name: "Pixel 9".into(), battery: Some(64), room: Some((143 << 30, 238 << 30)) }],
+            phones: vec![Phone {
+                id: "phone".into(),
+                name: "Pixel 9".into(),
+                battery: Some(64),
+                charging: true,
+                room: Some((143 << 30, 238 << 30)),
+            }],
             phone_link: true,
             tray: tray.to_vec(),
             tray_room: 12,
@@ -1094,10 +1144,25 @@ fn demo(p: &mut Painter, lang: Lang) -> Result<Model> {
         stats,
         control: Control {
             wifi: Some(true),
-            bluetooth: Some(false),
+            bluetooth: Some(true),
             brightness: Some(0.72),
+            focus: Some(false),
             media: Some(Media { title: "Clair de lune".into(), artist: "Claude Debussy".into(), playing: true }),
         },
+        tiles: Config::default().control.tiles,
+        arranging: false,
+        held: None,
+        devices: [
+            ("Studio headphones", DeviceKind::Headphones, true, Some(82)),
+            ("Xbox Wireless Controller", DeviceKind::Pad, true, Some(66)),
+            ("Kitchen speaker", DeviceKind::Speaker, false, None),
+            ("MX Keys", DeviceKind::Keyboard, false, None),
+        ]
+        .map(|(n, kind, on, level)| Device { id: n.into(), radio: Some(1), name: say(n).into(), kind, on, level, waits: false })
+        .to_vec(),
+        timer: None,
+        aim: 20,
+        call: None,
         connection: Connection {
             name: say("Workshop").into(),
             adapter: "Wi-Fi 7 320MHz".into(),
@@ -1146,6 +1211,8 @@ fn demo(p: &mut Painter, lang: Lang) -> Result<Model> {
             programs,
             icons: program_icons,
             loaded: true,
+            finds: true,
+            web: Engine::Google,
             ..Default::default()
         },
         about: About {
@@ -1238,4 +1305,111 @@ fn demo(p: &mut Painter, lang: Lang) -> Result<Model> {
         autostart: true,
         config_error: None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use windows::Win32::Graphics::Direct3D11::*;
+
+    use super::*;
+
+    /// What the graphics card takes to draw `f`, in microseconds: the middle one of many.
+    fn weigh(p: &mut Painter, mut f: impl FnMut(&mut Painter)) -> f64 {
+        let query = |kind| {
+            let mut q = None;
+            unsafe { p.gfx.device.CreateQuery(&D3D11_QUERY_DESC { Query: kind, MiscFlags: 0 }, Some(&mut q)).unwrap() };
+            q.unwrap()
+        };
+        let (whole, from, to): (ID3D11Query, ID3D11Query, ID3D11Query) =
+            (query(D3D11_QUERY_TIMESTAMP_DISJOINT), query(D3D11_QUERY_TIMESTAMP), query(D3D11_QUERY_TIMESTAMP));
+        let c = p.gfx.ctx.clone();
+        fn read<T: Default>(c: &ID3D11DeviceContext, q: &ID3D11Query) -> T {
+            let mut v = T::default();
+            while unsafe { c.GetData(q, Some((&raw mut v).cast()), size_of::<T>() as u32, 0) }.is_err()
+                || unsafe { c.GetData(q, None, 0, 0) } != Ok(())
+            {
+                std::thread::yield_now();
+            }
+            v
+        }
+        let mut all: Vec<f64> = (0..400)
+            .filter_map(|_| unsafe {
+                c.Begin(&whole);
+                c.End(&from);
+                f(p);
+                c.End(&to);
+                c.End(&whole);
+                c.Flush();
+                std::thread::sleep(std::time::Duration::from_micros(300));
+                let (a, b): (u64, u64) = (read(&c, &from), read(&c, &to));
+                let d: D3D11_QUERY_DATA_TIMESTAMP_DISJOINT = read(&c, &whole);
+                (!d.Disjoint.as_bool() && b > a).then(|| (b - a) as f64 * 1e6 / d.Frequency as f64)
+            })
+            .collect();
+        all.sort_by(f64::total_cmp);
+        all[all.len() / 2]
+    }
+
+    /// `cargo test --profile quick what_the_glass_costs -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn what_the_glass_costs() {
+        let mut p = Painter::new("Segoe UI", 1.0).unwrap();
+        println!("{}", p.gfx.name);
+        let model = demo(&mut p, Lang::En).unwrap();
+        let (w, h) = (2560, 1440);
+        let dress = |look: IconLook, hollow: f32| {
+            let mut c = Config::default();
+            c.dock.icons = Some(look);
+            c.glass.hollow = hollow;
+            Theme::resolve(&c, &System::default())
+        };
+        let res = Backdrop::resolution((w, h));
+        let backdrop = Backdrop::from_image(&p.gfx, &wallpaper(res.0, res.1), dress(IconLook::Tile, 0.0).frost).unwrap();
+        let canvas = p.gfx.texture(w, h, None, true).unwrap();
+        let rtv = canvas.rtv.clone().unwrap();
+        for (what, look, hollow, dock) in [
+            ("dock, tiles", IconLook::Tile, 0.0, true),
+            ("dock, pebbles", IconLook::Lens, 0.0, true),
+            ("dock, hollow pebbles", IconLook::Lens, 0.5, true),
+            ("control centre", IconLook::Tile, 0.0, false),
+            ("control centre, hollow", IconLook::Tile, 0.5, false),
+            ("control centre, very hollow", IconLook::Tile, 1.0, false),
+        ] {
+            let theme = dress(look, hollow);
+            let mut view = DockView::default();
+            view.sync(&model.dock, true);
+            let size = if dock { view.size(&theme, model.dock.len(), w as f32) } else { panel::size(PanelKind::Control, &model) };
+            let took = weigh(&mut p, |p| {
+                let target = Target {
+                    rtv: &rtv,
+                    size,
+                    origin: (0.0, 0.0),
+                    scale: 1.0,
+                    clear: true,
+                    backdrop: [0.0, 0.0, 1.0 / w as f32, 1.0 / h as f32],
+                };
+                let env = Env {
+                    backdrop: Some(&backdrop),
+                    theme: &theme,
+                    lang: Lang::En,
+                    input: &Input::default(),
+                    fades: &mut Fades::default(),
+                    dt: 0.0,
+                    still: true,
+                    lamp: false,
+                    picture: 1.0,
+                };
+                p.paint(&target, env, |ui| {
+                    if dock {
+                        view.draw(ui, size, w as f32, true, &model)
+                    } else {
+                        panel::draw(ui, &mut Reveal::done(), size, PanelKind::Control, &model)
+                    }
+                })
+                .unwrap();
+            });
+            println!("{what}: {took:.0} µs");
+        }
+    }
 }

@@ -110,6 +110,21 @@ pub fn cloaked(h: HWND) -> bool {
     unsafe { DwmGetWindowAttribute(h, DWMWA_CLOAKED, (&mut c as *mut u32).cast(), 4).is_ok() && c != 0 }
 }
 
+/// The process that started this one.
+pub fn parent_of(pid: u32) -> Option<u32> {
+    use windows::Win32::System::Diagnostics::ToolHelp::*;
+    unsafe {
+        let all = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).ok()?;
+        let mut p = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let mut more = Process32FirstW(all, &mut p).is_ok();
+        while more && p.th32ProcessID != pid {
+            more = Process32NextW(all, &mut p).is_ok();
+        }
+        let _ = windows::Win32::Foundation::CloseHandle(all);
+        more.then_some(p.th32ParentProcessID)
+    }
+}
+
 pub fn exe_of(pid: u32) -> Option<PathBuf> {
     unsafe {
         let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;

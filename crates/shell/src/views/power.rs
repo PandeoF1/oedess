@@ -74,6 +74,7 @@ pub fn draw(ui: &mut Ui, reveal: &mut Reveal, (w, h): (f32, f32), l: &Leaving) {
     // All of the screen, out of focus. Its edges are far outside: there is nothing to see of them.
     let solid = t.panel.tint.a >= 1.0;
     let fog = Optics {
+        hollow: 0.0,
         bezel: 0.5,
         refraction: 0.0,
         dispersion: 0.0,

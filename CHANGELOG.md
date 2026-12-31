@@ -4,6 +4,28 @@ What changed for the people who use oedess, version by version. [En français](d
 
 The dates are those of the work. What can be downloaded is on the [releases page](https://github.com/PandeoF1/oedess/releases).
 
+## 0.8.0 - 2026-12-31
+
+### Added
+
+- **Timer**: from the control centre or the launcher (`timer 10`, `timer 1h30`). What is left shows in the drop of the music, next to the title, and in its panel, which pauses it, adds a minute or stops it. Without that drop, it is beside the dock. It outlives a restart of oedess.
+- **Bluetooth**: a panel with the devices already paired and their battery. A click connects or disconnects headphones and speakers. It opens from the control centre.
+- **Launcher**: it finds files too, through the index of Windows, and offers to search the web. All, Apps, Files, Actions and Web narrow the answers down, and Tab writes the rest of the name. The search engine is a choice; nothing goes to it before you ask.
+- **Control centre**: its round buttons are yours to choose and to put in order, with the pencil. New ones: Do not disturb, record the screen, timer, lock, settings, task manager, snow.
+- **Calls**: while a program such as Discord uses the microphone and plays sound, a card beside the dock says for how long. It mutes the microphone, sets the volume of the call and goes back to it. Windows does the muting: the program itself does not show it. Can be turned off in Settings, Notifications.
+- **Pebbles**, a look for the icons of the dock: each one in a drop of glass.
+- A phone that charges shows it: a green bolt in the bar and in its panel.
+- The round buttons of the control centre can be hollowed out, in Settings, Glass.
+
+### Fixed
+
+- The cover of what plays is asked for again when it did not come, instead of staying empty until the next track.
+- Other players: their own play and pause button works. It exchanged the players instead.
+- A full-screen game gets back the memory of the widgets it hides: 30 MB on a 2560 × 1440 monitor.
+- **Icons in clear or tinted glass** are drawn better: photographs and drawings stay what they are, in shades of gray, instead of turning into a photocopy, and the others have more contrast.
+- The bars that follow the sound move again with our own music while another program is heard, and at a low volume.
+- The title in the drop of the music is no longer cut off when the bar is tall.
+
 ## 0.7.0 - 2026-12-30
 
 ### Added

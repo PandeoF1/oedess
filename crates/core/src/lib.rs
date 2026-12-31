@@ -35,6 +35,7 @@ pub mod style;
 pub mod sum;
 pub mod text;
 pub mod tiling;
+pub mod timer;
 pub mod tray;
 pub mod update;
 pub mod vt;

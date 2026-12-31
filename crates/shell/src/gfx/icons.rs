@@ -92,7 +92,16 @@ impl Shelf {
             }
         };
         // A cover is all of a square.
-        let whole = IconShape { full_bleed: true, crop: [0.0, 0.0, 1.0, 1.0], edge: Color::BLACK, lightness: 0.5, outline: (0.0, 0.0) };
+        let whole = IconShape {
+            full_bleed: true,
+            crop: [0.0, 0.0, 1.0, 1.0],
+            edge: Color::BLACK,
+            lightness: 0.5,
+            outline: (0.0, 0.0),
+            levels: (0.0, 1.0),
+            reach: 1.0,
+            picture: true,
+        };
         let shape = if self.side == SIDE { icon::analyze(px, SIDE) } else { whole };
         let side_of = |mip: u32| self.side >> mip;
         let (tex, _) = self.array.as_ref().unwrap();

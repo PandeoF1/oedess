@@ -349,6 +349,14 @@ impl Screen {
         (r.w > 0.0).then_some(RECT { left, top, right: left + r.w as i32, bottom: top + r.h as i32 })
     }
 
+    /// The same with the drops beside it: whatever its glass covers.
+    pub fn dock_glass(&self) -> Option<RECT> {
+        let d = self.dock.as_ref()?;
+        let r = self.dock_view.rest_glass(d.size()).scale(d.scale);
+        let (left, top) = (d.pos.0 + r.x as i32, d.pos.1 + r.y as i32);
+        (r.w > 0.0).then_some(RECT { left, top, right: left + r.w as i32, bottom: top + r.h as i32 })
+    }
+
     /// Whether any of the dock is in sight, or about to be.
     pub fn dock_seen(&self) -> bool {
         let v = &self.dock_view.shown;

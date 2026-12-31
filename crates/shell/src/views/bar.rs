@@ -4,12 +4,14 @@ use oedess_core::geom::Rect;
 use oedess_core::style::BarShape;
 use oedess_core::style::Optics;
 use oedess_core::text::{S, percent};
+use oedess_core::timer;
 
 use crate::gfx::GlassSpec;
 use crate::gfx::atlas::{TextStyle, Weight};
 use crate::gfx::draw::{Align, IconDraw};
 use crate::gfx::glyphs::Glyph;
-use crate::model::{Action, Charge, Isle, Link, MenuKind, Model, PanelKind, Playing, TrayIcon, WindowOp};
+use crate::gfx::icons::IconId;
+use crate::model::{Action, Charge, Isle, Link, MenuKind, Model, PanelKind, Playing, Tick, Ticking, TrayIcon, WindowOp};
 use crate::ui::{BODY, BODY_MEDIUM, Id, Node, Role, STRONG, Touch, Ui, id};
 
 const PAD: f32 = 8.0;
@@ -195,13 +197,12 @@ impl BarView<'_> {
             Module::Memory => one(GLYPH + 5.0 + LEVEL_W),
             Module::Gpu if m.stats.card.is_none() => vec![],
             Module::Cpu | Module::Gpu => one(GLYPH + 5.0 + LEVEL_W + self.heat(k, m).map_or(0.0, |h| 5.0 + heat_width(ui, h))),
-            Module::Media if self.center.contains(&k) => m.playing.as_ref().map_or(vec![], |p| {
-                let mut wide = |p: &Playing| ui.d.measure(&p.track.title, BODY_MEDIUM, 220.0);
-                let title = wide(p);
-                let old = m.others.iter().find(|o| m.swap.as_ref().is_some_and(|s| s.left == o.track.source)).map_or(title, &mut wide);
-                let title = (old + (title - old) * super::player::swapped(ui, m)).ceil();
-                vec![Piece { what: What::Module(k), width: around(m, title) + if super::player::rest(m).is_empty() { 0.0 } else { DROP } }]
-            }),
+            Module::Media if self.center.contains(&k) => {
+                let music = m.playing.as_ref().map(|p| self.music(ui, p, m));
+                let count = counting(m).map(|_| count_width(ui, m));
+                let one = |width| vec![Piece { what: What::Module(k), width }];
+                if music.is_none() && count.is_none() { vec![] } else { one(music.unwrap_or(0.0) + count.unwrap_or(0.0)) }
+            }
             Module::Media => m.playing.as_ref().map_or(vec![], |p| one(18.0 + 7.0 + ui.d.measure(&p.track.title, BODY, 150.0).ceil())),
             Module::Pads if m.bar.pads.is_empty() => vec![],
             Module::Pads => one(GLYPH + 2.0 + if m.bar.pads.len() > 1 { 10.0 } else { 0.0 }),
@@ -223,6 +224,15 @@ impl BarView<'_> {
         }
     }
 
+    /// How wide the drop is for what plays, with the player next to it.
+    fn music(&self, ui: &mut Ui, p: &Playing, m: &Model) -> f32 {
+        let mut wide = |p: &Playing| ui.d.measure(&p.track.title, BODY_MEDIUM, 220.0);
+        let title = wide(p);
+        let old = m.others.iter().find(|o| m.swap.as_ref().is_some_and(|s| s.left == o.track.source)).map_or(title, &mut wide);
+        let title = (old + (title - old) * super::player::swapped(ui, m)).ceil();
+        around(m, title) + (self.height - 30.0).max(0.0) + if super::player::rest(m).is_empty() { 0.0 } else { DROP }
+    }
+
     fn piece(&self, ui: &mut Ui, what: What, r: Rect, m: &Model, ink: Color) {
         let (key, label, action) = match &what {
             What::App(t) => return app(ui, t, r, ink),
@@ -231,6 +241,13 @@ impl BarView<'_> {
             &What::Module(k) => (module_id(k), describe(ui, k, m), act(k)),
         };
         let island_here = matches!(what, What::Module(Module::Media)) && self.center.contains(&Module::Media);
+        if let (true, None, Some(c)) = (island_here, &m.playing, counting(m)) {
+            // Nothing plays: the drop is all for the timer.
+            let r = r.inset_xy(0.0, ui.t.island_inset());
+            let ink = drop_of(ui, r, m.bar.island.unwrap_or_default().shut, None, self.solid);
+            let touch = count_button(ui, r, c);
+            return count(ui, r, c, ink, touch);
+        }
         // Next to the pill, a drop for the player that is not on display.
         let (r, drop) = match super::player::rest(m).first() {
             Some(o) if island_here => {
@@ -238,6 +255,12 @@ impl BarView<'_> {
             }
             _ => (r, None),
         };
+        // Before the one it lies on: the first of two is the one that is clicked.
+        let timer = counting(m).filter(|_| island_here).map(|c| {
+            let (r, wide) = (r.inset_xy(0.0, ui.t.island_inset()), count_width(ui, m));
+            let r = Rect::new(r.right() - wide, r.y, wide, r.h);
+            (r, c, count_button(ui, r, c))
+        });
         let touch = ui.node(Node {
             id: key,
             rect: r,
@@ -257,7 +280,11 @@ impl BarView<'_> {
             }
             let isle = m.bar.island.unwrap_or_default();
             let look = isle.shut;
-            let home = island(ui, r, p, m.pulse, touch, k, isle, self.solid);
+            let kept = timer.as_ref().map_or(0.0, |t| t.0.w);
+            let (home, ink) = island(ui, r, p, m.pulse, touch, k, isle, self.solid, kept);
+            if let Some((r, c, touch)) = timer {
+                count(ui, r, c, ink, touch);
+            }
             if let Some((d, other)) = drop {
                 let there = other_player(ui, d, other, look, self.solid);
                 let left = m.swap.as_ref().is_some_and(|s| s.left == other.track.source);
@@ -367,7 +394,7 @@ impl BarView<'_> {
     }
 }
 
-/// Room around the title of the island: the cover, the bars and the gaps.
+/// Room around the title of the island: the cover, the bars and the gaps. The cover grows with a bar taller than 30.
 const ISLAND: f32 = 74.0;
 
 /// How wide the island is around a title.
@@ -375,6 +402,52 @@ fn around(m: &Model, title: f32) -> f32 {
     let i = m.bar.island.unwrap_or(Isle { title: true, sound: true, ..Default::default() });
     // The bars and the gap before them, then the title and its own.
     ISLAND - if i.sound { 0.0 } else { 28.0 } + if i.title { title } else { -8.0 }
+}
+
+/// The timer, when it is in the island.
+pub(super) fn counting(m: &Model) -> Option<&Ticking> {
+    m.timer.as_ref().filter(|_| m.bar.counts)
+}
+
+/// As wide whatever the figures: it would tremble once a second.
+pub(super) fn count_width(ui: &mut Ui, m: &Model) -> f32 {
+    let left = m.timer.map_or(0, |c| c.left);
+    let wide: String = timer::show(left).chars().map(|c| if c.is_ascii_digit() { '0' } else { c }).collect();
+    43.0 + ui.d.measure(&wide, BODY_MEDIUM, 100.0).ceil()
+}
+
+/// A click opens the timer, a right click pauses it.
+fn count_button(ui: &mut Ui, r: Rect, c: &Ticking) -> Touch {
+    let state = if c.runs { String::new() } else { format!(", {}", ui.tr(S::TimerRests)) };
+    let label = format!("{} {}{state}", ui.tr(S::Timer), timer::show(c.left));
+    ui.node(Node {
+        id: id("count"),
+        rect: r,
+        role: Role::Button,
+        label,
+        action: Some(Action::Panel(PanelKind::Timer)),
+        alt: Some(Action::Timer(Tick::Toggle)),
+        checked: None,
+        range: None,
+    })
+}
+
+/// What the timer has left, in a small pill of its own that drains away.
+fn count(ui: &mut Ui, r: Rect, c: &Ticking, ink: Color, touch: Touch) {
+    let t = ui.t;
+    let pill = r.inset(3.0);
+    let radius = pill.h * 0.5;
+    ui.d.fill(pill, radius, ink.alpha(ink.a * 0.12));
+    let clip = ui.d.clip;
+    ui.d.clip = Some(Rect { w: pill.w * (c.left as f32 / c.total.max(1) as f32).min(1.0), ..pill });
+    ui.d.fill(pill, radius, t.accent.alpha(if c.runs { 0.62 } else { 0.28 }));
+    ui.d.clip = clip;
+    ui.wash(pill, radius, touch, ink);
+    let ink = ink.alpha(if c.runs { 1.0 } else { 0.62 });
+    let g = if c.runs { Glyph::Timer } else { Glyph::Pause };
+    ui.d.glyph(g, Rect::new(pill.x + 7.0, r.y + (r.h - 14.0) * 0.5, 14.0, 14.0), ink);
+    ui.d.text(&timer::show(c.left), BODY_MEDIUM, Rect::new(pill.x + 26.0, r.y, pill.w - 26.0, r.h), Align::Left, ink);
+    ui.focus_ring(id("count"), pill, radius);
 }
 
 /// Room for the player next to it.
@@ -397,16 +470,16 @@ fn other_player(ui: &mut Ui, r: Rect, p: &Playing, look: Island, solid: f32) -> 
     let nid = id("other-player");
     let label = format!("{}, {}", p.track.title, p.track.artist);
     let touch = ui.button(nid, r, &label, Action::ShowPlayer(p.track.source.clone()));
-    let ink = drop_of(ui, disc, look, p, solid);
+    let ink = drop_of(ui, disc, look, p.cover, solid);
     ui.wash(disc, d * 0.5, touch, ink);
     ui.focus_ring(nid, disc, d * 0.5);
     disc.inset(if p.cover.is_some() { 4.0 } else { 6.0 })
 }
 
 /// The drop itself. Returns the colour of what is written on it.
-fn drop_of(ui: &mut Ui, r: Rect, look: Island, p: &Playing, solid: f32) -> Color {
+fn drop_of(ui: &mut Ui, r: Rect, look: Island, cover: Option<IconId>, solid: f32) -> Color {
     let t = ui.t;
-    match (look, p.cover) {
+    match (look, cover) {
         (Island::Glass, _) => {
             ui.d.glass(GlassSpec {
                 rect: r,
@@ -433,13 +506,26 @@ fn drop_of(ui: &mut Ui, r: Rect, look: Island, p: &Playing, solid: f32) -> Color
     Color::WHITE
 }
 
-/// What is playing, in the middle of the bar. Returns the place of its cover.
-fn island(ui: &mut Ui, r: Rect, p: &Playing, pulse: Option<[f32; 3]>, touch: Touch, k: f32, isle: Isle, solid: f32) -> Rect {
+/// What is playing, in the middle of the bar. `kept`: how much of its end is for the timer. Returns the place of its cover, and the
+/// colour of what is written there.
+#[allow(clippy::too_many_arguments)]
+fn island(
+    ui: &mut Ui,
+    r: Rect,
+    p: &Playing,
+    pulse: Option<[f32; 3]>,
+    touch: Touch,
+    k: f32,
+    isle: Isle,
+    solid: f32,
+    kept: f32,
+) -> (Rect, Color) {
     // What is on it stays as large whatever its height.
     let inner = r.inset_xy(0.0, 2.0);
     let (r, look) = (r.inset_xy(0.0, ui.t.island_inset()), isle.shut);
-    let ink = drop_of(ui, r, look, p, solid);
+    let ink = drop_of(ui, r, look, p.cover, solid);
     ui.wash(r, r.h * 0.5, touch, ink);
+    let (r, full) = (Rect { w: r.w - kept, ..r }, ink);
     let ink = ink.alpha(if p.track.playing { 1.0 } else { 0.62 });
     let s = inner.h - 8.0;
     let c = Rect::new(r.x + 8.0, inner.y + 4.0, s, s);
@@ -450,11 +536,11 @@ fn island(ui: &mut Ui, r: Rect, p: &Playing, pulse: Option<[f32; 3]>, touch: Tou
         ui.d.text(&p.track.title, BODY_MEDIUM, line, Align::Center, ink.alpha(ink.a * k * k));
     }
     if !isle.sound {
-        return c;
+        return (c, full);
     }
     let c1 = if look == Island::Glass { ink } else { super::player::vivid(p, ui.t.accent).alpha(ink.a) };
     super::player::waves(ui, bars, p, pulse, c1);
-    c
+    (c, full)
 }
 
 /// The notification icon of an application: a click goes to the application, and so does a right click.
@@ -606,8 +692,18 @@ fn phone(ui: &mut Ui, r: Rect, m: &Model, ink: Color) {
     // Much narrower than its square.
     let c = Rect::new(r.x + (PHONE - GLYPH) * 0.5, r.y + (r.h - GLYPH) * 0.5, GLYPH, GLYPH);
     ui.d.glyph(Glyph::Phone, c, ink);
+    let charging = m.bar.phones.iter().any(|p| p.charging);
+    if charging {
+        // On its screen.
+        let (x, y) = c.center();
+        ui.d.glyph(Glyph::Bolt, Rect::new(x - 6.0, y - 6.5, 12.0, 12.0), Color::hex(0x35c759));
+    }
     if let Some(level) = lowest(m) {
-        let full = if level <= super::panel::LOW { Color::hex(0xff5147) } else { ink };
+        let full = match level <= super::panel::LOW {
+            _ if charging => Color::hex(0x35c759),
+            true => Color::hex(0xff5147),
+            false => ink,
+        };
         tube(ui, Rect { w: PHONE, x: r.x, ..c }, level as f32 / 100.0, ink, full);
     }
 }
@@ -633,5 +729,81 @@ fn battery(ui: &mut Ui, r: Rect, m: &Model, ink: Color) {
     ui.d.fill(Rect { w: (inner.w * b.level.clamp(0.0, 1.0)).max(2.5), ..inner }, 2.2, c);
     if b.charging {
         ui.d.glyph(Glyph::Bolt, Rect::new(body.x + 6.0, body.y + 0.5, 11.0, 11.0), Color::WHITE);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gfx::draw::Target;
+    use crate::paint::{Env, Painter};
+    use crate::sys::player::Track;
+    use crate::ui::{Fades, Input};
+    use oedess_core::config::Config;
+    use oedess_core::style::{System, Theme};
+    use oedess_core::text::Lang;
+
+    #[test]
+    fn the_timer_and_the_music_share_the_drop() {
+        let c = Config::default();
+        let theme = Theme::resolve(&c, &System::default());
+        let mut p = Painter::new("Segoe UI", 1.0).unwrap();
+        let size = (1600.0, 60.0);
+        let rtv = p.gfx.texture(1600, 60, None, true).unwrap().rtv.unwrap();
+        let mut nodes = |m: &Model| {
+            let bar = BarView {
+                left: &c.bar.left,
+                center: &c.bar.center,
+                right: &c.bar.right,
+                height: theme.bar_height,
+                margin: theme.bar_margin,
+                zone: (0.0, size.0),
+                backdrop: 0.2,
+                solid: 0.0,
+                open: None,
+            };
+            let target = Target { rtv: &rtv, size, origin: (0.0, 0.0), scale: 1.0, clear: true, backdrop: [0.0; 4] };
+            let env = Env {
+                backdrop: None,
+                theme: &theme,
+                lang: Lang::En,
+                input: &Input::default(),
+                fades: &mut Fades::default(),
+                dt: 1.0 / 60.0,
+                still: true,
+                lamp: false,
+                picture: 0.0,
+            };
+            p.paint(&target, env, |ui| bar.draw(ui, size.0, m)).unwrap().nodes
+        };
+        // What a click there does, the way `App::pointer_down` finds out.
+        let at =
+            |all: &[Node], x: f32, y: f32| all.iter().find(|n| n.action.is_some() && n.rect.contains(x, y)).and_then(|n| n.action.clone());
+        let place = |all: &[Node], k| all.iter().find(|n| n.action == Some(Action::Panel(k))).map(|n| n.rect);
+
+        let mut m = Model::default();
+        m.bar.island = Some(Isle { title: true, sound: true, ..Default::default() });
+        m.bar.counts = true;
+        assert!(place(&nodes(&m), PanelKind::Media).is_none());
+        let track = Track { title: "A song".into(), playing: true, ..Default::default() };
+        m.playing = Some(Playing { track, cover: None, tone: None, since: std::time::Instant::now(), volume: None });
+        let alone = place(&nodes(&m), PanelKind::Media).unwrap();
+
+        m.timer = Some(Ticking { left: 444, total: 600, runs: true });
+        let all = nodes(&m);
+        let (music, timer) = (place(&all, PanelKind::Media).unwrap(), place(&all, PanelKind::Timer).unwrap());
+        assert!((music.w - alone.w - timer.w).abs() < 0.5 && (music.right() - timer.right()).abs() < 0.5);
+        assert_eq!(at(&all, timer.center().0, timer.center().1), Some(Action::Panel(PanelKind::Timer)));
+        assert_eq!(at(&all, music.x + 20.0, music.center().1), Some(Action::Panel(PanelKind::Media)));
+        // The same width a second later, whatever the figures.
+        m.timer = Some(Ticking { left: 431, total: 600, runs: true });
+        assert_eq!(place(&nodes(&m), PanelKind::Timer).unwrap().w, timer.w);
+
+        // Without music it has the drop to itself; beside the dock, it is not here.
+        m.playing = None;
+        let all = nodes(&m);
+        assert!(place(&all, PanelKind::Media).is_none() && (place(&all, PanelKind::Timer).unwrap().center().0 - 800.0).abs() < 1.0);
+        m.bar.counts = false;
+        assert!(place(&nodes(&m), PanelKind::Timer).is_none());
     }
 }

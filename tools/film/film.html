@@ -1,0 +1,253 @@
+<!doctype html><meta charset="utf-8"><title>The film of the site: see film.mjs</title>
+<style>body{margin:0;background:#111}canvas{width:100vw;display:block}</style><canvas id="c"></canvas>
+<script type="module">
+const W = 1920, H = 1080, SS = 1.5, END = 28, w = W * SS, h = H * SS;
+const c = document.getElementById('c'); c.width = W; c.height = H;
+const gl = c.getContext('webgl2', { preserveDrawingBuffer: true, antialias: false, alpha: false, powerPreference: 'high-performance' });
+gl.getExtension('EXT_color_buffer_float'); gl.getExtension('OES_texture_float_linear'); const aniso = gl.getExtension('EXT_texture_filter_anisotropic');
+
+// ---------------------------------------------------------------- programs
+const VS = `#version 300 es
+in vec2 p; out vec2 uv; out vec3 at; uniform mat4 vp, m; uniform vec4 box; uniform int flat_;
+void main(){ uv=p; if(flat_==1){ at=vec3(0); gl_Position=vec4(p*2.-1.,0,1);} else { vec4 q=m*vec4(mix(box.xy,box.zw,p),0,1); at=q.xyz; gl_Position=vp*q; } }`;
+const COMMON = `#version 300 es
+precision highp float; in vec2 uv; in vec3 at; out vec4 o;
+uniform sampler2D back; uniform mat4 vp; uniform vec3 eye; uniform vec2 px; uniform float fade;
+vec2 screen(vec3 q){ vec4 c=vp*vec4(q,1); return c.xy/c.w*.5+.5; }
+vec2 fold(vec2 u){ return 1.-abs(1.-mod(u,2.)); }
+// Two soft boxes and a horizon: what glass in a studio shows.
+vec3 env(vec3 d){
+  float up=d.y*.5+.5; vec3 c=mix(vec3(.01,.02,.045),vec3(.10,.17,.28),pow(up,2.));
+  vec2 a=vec2(atan(d.x,d.z),d.y);
+  c+=vec3(1.,.98,.95)*1.9*smoothstep(.42,.3,abs(a.x+.9))*smoothstep(.34,.24,abs(a.y-.5));
+  c+=vec3(.55,.8,1.)*1.1*smoothstep(.16,.08,abs(a.x-1.25))*smoothstep(.7,.5,abs(a.y-.1));
+  return c; }`;
+const FS = {
+  // A picture that lies in the scene.
+  plain: COMMON + `uniform sampler2D tex; uniform vec4 look; void main(){ vec4 t=texture(tex,vec2(uv.x,1.-uv.y)); o=vec4(t.rgb*look.rgb,t.a*look.a*fade); }`,
+  wall: COMMON + `uniform sampler2D tex; uniform float t; void main(){ vec2 u=uv; u+=.006*vec2(sin(u.y*7.+t*.5),cos(u.x*6.-t*.42));
+    vec3 k=textureLod(tex,vec2(u.x,1.-u.y),2.2).rgb; k=mix(vec3(dot(k,vec3(.3,.6,.1))),k,1.12); o=vec4(k*look_(),1); }`.replace('look_()', 'fade'),
+  glass: COMMON + `uniform sampler2D tex, dist; uniform mat3 rot; uniform vec2 css; uniform float bevel; uniform float frost;
+    void main(){
+      vec2 u=vec2(uv.x,1.-uv.y); vec4 t=texture(tex,u); vec2 e=2.6/css;
+      float d=texture(dist,u).r;
+      vec2 g=vec2(texture(dist,u+vec2(e.x,0)).r-texture(dist,u-vec2(e.x,0)).r, texture(dist,u-vec2(0,e.y)).r-texture(dist,u+vec2(0,e.y)).r);
+      g=g/max(length(g),1.);
+      float aa=max(fwidth(d),.5), in_=smoothstep(-aa*.6,aa*.6,d-.7), k=1.-clamp(d/bevel,0.,1.);
+      vec3 n=normalize(rot*normalize(vec3(-g*pow(k,1.6)*1.5,1.))), v=normalize(at-eye);
+      vec2 here=gl_FragCoord.xy*px; vec3 bg; float gap=1.5+1.2*k;
+      for(int i=0;i<3;i++){ vec3 r=refract(v,n,1./(1.42+.035*float(i)*(0.3+k))); vec2 s=screen(at+r*gap)-screen(at+v*gap);
+        bg[i]=textureLod(back,fold(here+s),frost*(1.-.5*k))[i]; }
+      bg=mix(vec3(dot(bg,vec3(.3,.59,.11))),bg,1.25);
+      vec3 q=reflect(v,n); float f=.03+.75*pow(1.-max(dot(-v,n),0.),3.);
+      vec3 inside=t.rgb+t.a*bg+env(q)*f*(.35+.65*k)*mix(.45,1.,t.a);
+      vec3 b0=textureLod(back,here,0.).rgb; float sh=1.-.34*pow(clamp(1.+d/24.,0.,1.),2.2)*step(-39.,d);
+      o=vec4(mix(b0,mix(d<-39.?t.rgb+b0*t.a:b0*sh,inside,in_),fade),1); }`,
+  ball: COMMON + `uniform vec4 ball; uniform float gap; 
+    void main(){
+      vec3 v=normalize(at-eye), oc=eye-ball.xyz; float b=dot(oc,v), q=b*b-dot(oc,oc)+ball.w*ball.w;
+      vec2 here=gl_FragCoord.xy*px; vec3 b0=textureLod(back,here,0.).rgb;
+      if(q<0.){ o=vec4(b0,1); return; }
+      float dd=-b-sqrt(q); vec3 p=eye+v*dd, n=normalize(p-ball.xyz); float face=max(dot(-v,n),0.);
+      vec3 c;
+      for(int i=0;i<3;i++){ float ior=1.40+.02*float(i); vec3 r=refract(v,n,1./ior); float l=-2.*dot(r,n)*ball.w; vec3 p2=p+r*l, n2=-normalize(p2-ball.xyz);
+        vec3 r2=refract(r,n2,ior); if(dot(r2,r2)<.1) r2=reflect(r,n2); r2.z=min(r2.z,-.12);
+        vec3 hit=p2+r2*((ball.z-gap-p2.z)/r2.z); c[i]=textureLod(back,fold(screen(hit)),.8)[i]; }
+      c=c*vec3(.93,.98,1.0)+vec3(0,.006,.012);
+      float f=.04+.96*pow(1.-face,4.5); vec3 m=reflect(v,n); c=mix(c,env(m),min(f,.85)); c+=env(m)*.10;
+      vec3 deep=refract(v,n,1./1.4); vec3 pb=p-2.*dot(deep,n)*ball.w*deep; c+=pow(max(dot(normalize(ball.xyz-pb),normalize(vec3(-.5,.75,.55))),0.),24.)*vec3(.5,.62,.7);
+      float edge=smoothstep(0.,.018,q/(ball.w*ball.w)); o=vec4(mix(b0,c,edge*fade),1); }`,
+  sum: `#version 300 es
+    precision highp float; in vec2 uv; out vec4 o; uniform sampler2D tex; uniform float part; void main(){ o=vec4(texture(tex,uv).rgb*part,1); }`,
+  last: `#version 300 es
+    precision highp float; in vec2 uv; out vec4 o; uniform sampler2D tex; uniform float fade;
+    void main(){ vec3 c=texture(tex,uv).rgb; vec3 g=vec3(0); for(int i=3;i<7;i++) g+=max(textureLod(tex,uv,float(i)).rgb-.82,0.); c+=g*.10;
+      vec2 q=uv-.5; c*=1.-.55*dot(q,q)*1.3; float n=fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233)))*43758.5453); o=vec4(c*fade+(n-.5)/255.,1); }`,
+};
+const make = fs => { const p = gl.createProgram(); for (const [k, s] of [[gl.VERTEX_SHADER, VS], [gl.FRAGMENT_SHADER, fs]]) { const x = gl.createShader(k); gl.shaderSource(x, s); gl.compileShader(x); if (!gl.getShaderParameter(x, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(x) + s.slice(0, 200)); gl.attachShader(p, x); }
+  gl.bindAttribLocation(p, 0, 'p'); gl.linkProgram(p); const u = {}; for (let i = 0; i < gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i++) { const a = gl.getActiveUniform(p, i); u[a.name] = [gl.getUniformLocation(p, a.name), a.type]; } return { p, u }; };
+const P = Object.fromEntries(Object.entries(FS).map(([k, v]) => [k, make(v)]));
+const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+function draw(prog, set) { gl.useProgram(prog.p); let unit = 0; for (const [k, v] of Object.entries(set)) { const u = prog.u[k]; if (!u) continue; const [l, t] = u;
+    if (t === gl.SAMPLER_2D) { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, v); gl.uniform1i(l, unit++); }
+    else if (t === gl.FLOAT) gl.uniform1f(l, v); else if (t === gl.INT) gl.uniform1i(l, v); else if (t === gl.FLOAT_VEC2) gl.uniform2fv(l, v); else if (t === gl.FLOAT_VEC3) gl.uniform3fv(l, v); else if (t === gl.FLOAT_VEC4) gl.uniform4fv(l, v);
+    else if (t === gl.FLOAT_MAT3) gl.uniformMatrix3fv(l, false, v); else gl.uniformMatrix4fv(l, false, v); }
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); }
+
+// ---------------------------------------------------------------- pictures
+const picture = async n => { const i = new Image(); i.src = 'a/' + n; await i.decode(); return i; };
+const pixels = (i, x = 0, y = 0, ww = i.width, hh = i.height) => { const k = new OffscreenCanvas(ww, hh).getContext('2d', { willReadFrequently: true }); k.drawImage(i, -x, -y); return k.getImageData(0, 0, ww, hh).data; };
+function texture(src, ww, hh, float) { const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+  if (float) gl.texImage2D(gl.TEXTURE_2D, 0, gl.R16F, ww, hh, 0, gl.RED, gl.FLOAT, src); else if (ww) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, ww, hh, 0, gl.RGBA, gl.UNSIGNED_BYTE, src); else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, src);
+  gl.generateMipmap(gl.TEXTURE_2D); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE); if (aniso && !float) gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, 8); return t; }
+// Exact distance to the edge, squared, row by row then column by column.
+function edt(f, ww, hh) { const n = Math.max(ww, hh), v = new Int32Array(n), z = new Float64Array(n + 1), g = new Float64Array(n);
+  const one = (o, s, len) => { for (let i = 0; i < len; i++) g[i] = f[o + i * s]; let k = 0; v[0] = 0; z[0] = -1e20; z[1] = 1e20;
+    for (let q = 1; q < len; q++) { let s_; do { const r = v[k]; s_ = (g[q] + q * q - g[r] - r * r) / (2 * q - 2 * r); } while (s_ <= z[k] && --k > -1); k++; v[k] = q; z[k] = s_; z[k + 1] = 1e20; }
+    k = 0; for (let q = 0; q < len; q++) { while (z[k + 1] < q) k++; f[o + q * s] = (q - v[k]) ** 2 + g[v[k]]; } };
+  for (let x = 0; x < ww; x++) one(x, ww, hh); for (let y = 0; y < hh; y++) one(y * ww, 1, ww); return f; }
+/** Cuts pieces of glass out of a scene that was drawn over black and over white. `rect` (in CSS pixels): this window, whatever touches it. */
+async function cut(name, scale, { rect, keep = () => true, key, radius = 8 } = {}) {
+  const [b, wh] = await Promise.all([picture(name + '-black.png'), picture(name + '-white.png')]); const ww = b.width, hh = b.height, B = pixels(b), A = pixels(wh), out = [];
+  const through = i => Math.min(1, Math.max(0, (A[i] - B[i] + A[i + 1] - B[i + 1] + A[i + 2] - B[i + 2]) / 765));
+  let boxes = [], label;
+  if (rect) boxes = [rect.map(x => Math.round(x * scale))];
+  else { label = new Int32Array(ww * hh); const stack = []; let id = 0;
+    for (let s = 0; s < ww * hh; s++) { if (label[s] || through(s * 4) > .84) continue; id++; let [x0, y0, x1, y1, area] = [ww, hh, 0, 0, 0]; stack.push(s); label[s] = id;
+      while (stack.length) { const i = stack.pop(), x = i % ww, y = i / ww | 0; area++; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+        for (const j of [x > 0 ? i - 1 : -1, x < ww - 1 ? i + 1 : -1, i - ww, i + ww]) if (j >= 0 && j < ww * hh && !label[j] && through(j * 4) <= .84) { label[j] = id; stack.push(j); } }
+      if (area > 900 * scale * scale) boxes.push([x0, y0, x1 + 1, y1 + 1, id]); } }
+  for (const [x0, y0, x1, y1, id] of boxes) { const css = [x0, y0, x1, y1].map(v => v / scale); if (!keep(css)) continue;
+    const pad = key ? 0 : Math.round(26 * scale), X = x0 - pad, Y = y0 - pad, cw = x1 - x0 + 2 * pad, ch = y1 - y0 + 2 * pad, px = new Uint8Array(cw * ch * 4);
+    const hw = Math.ceil(cw / 2), h2 = Math.ceil(ch / 2), a = new Float64Array(hw * h2), z = new Float64Array(hw * h2);
+    const inside = (x, y) => { if (x < 0 || y < 0 || x >= ww || y >= hh) return false; if (key) return false; if (!rect) return label[y * ww + x] === id; const r = radius * scale, dx = Math.max(x0 + r - x, x - x1 + r + 1, 0), dy = Math.max(y0 + r - y, y - y1 + r + 1, 0); return x >= x0 && x < x1 && y >= y0 && y < y1 && dx * dx + dy * dy <= r * r; };
+    for (let y = 0; y < ch; y++) for (let x = 0; x < cw; x++) { const sx = X + x, sy = Y + y, o = (y * cw + x) * 4, i = (sy * ww + sx) * 4; const there = sx >= 0 && sy >= 0 && sx < ww && sy < hh;
+      const ins = there && inside(sx, sy), other = there && !rect && !key && !ins && label[sy * ww + sx]; if (!there || other || (rect && !ins && !key)) { px[o + 3] = 255; continue; }
+      px[o] = B[i]; px[o + 1] = B[i + 1]; px[o + 2] = B[i + 2]; px[o + 3] = key ? 255 - Math.max(B[i], B[i + 1], B[i + 2]) : through(i) * 255; }
+    for (let y = 0; y < h2; y++) for (let x = 0; x < hw; x++) { const s = inside(X + x * 2, Y + y * 2), i = y * hw + x; a[i] = s ? 1e12 : 0; z[i] = s ? 0 : 1e12; }
+    edt(a, hw, h2); edt(z, hw, h2); const d = new Float32Array(hw * h2); for (let i = 0; i < d.length; i++) d[i] = Math.max(-40, Math.min(60, (Math.sqrt(a[i]) - Math.sqrt(z[i])) * 2 / scale));
+    for (let n = 0; n < 3; n++) { const q = d.slice(); for (let y = 1; y < h2 - 1; y++) for (let x = 1; x < hw - 1; x++) { const i = y * hw + x; d[i] = (q[i] * 4 + (q[i - 1] + q[i + 1] + q[i - hw] + q[i + hw]) * 2 + q[i - hw - 1] + q[i - hw + 1] + q[i + hw - 1] + q[i + hw + 1]) / 16; } }
+    if (key) d.fill(-40);
+    const p = pad / scale; out.push({ tex: texture(px, cw, ch), dist: texture(d, hw, h2, true), css: [cw / scale, ch / scale], at: [(css[0] + css[2]) / 2, (css[1] + css[3]) / 2], size: [css[2] - css[0], css[3] - css[1]], box: css }); }
+  return out; }
+function word(text, size = 330, weight = 600) { const k = new OffscreenCanvas(3000, 640), g = k.getContext('2d'); g.font = `${weight} ${size}px "Segoe UI Variable Display","Segoe UI"`; g.letterSpacing = '-0.03em'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = '#fff'; g.fillText(text, 1500, 330);
+  const d = g.getImageData(0, 0, 3000, 640).data; for (let i = 0; i < d.length; i += 4) d[i] = d[i + 1] = d[i + 2] = 255; return texture(new Uint8Array(d.buffer), 3000, 640); }
+
+// ---------------------------------------------------------------- space: 1 is 100 CSS pixels
+const mul = (a, b) => { const r = new Float32Array(16); for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) for (let k = 0; k < 4; k++) r[j * 4 + i] += a[k * 4 + i] * b[j * 4 + k]; return r; };
+const sub = (a, b) => a.map((x, i) => x - b[i]), dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], unit = a => { const l = Math.hypot(...a); return a.map(x => x / l); }, cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const view = (e, to, roll) => { const z = unit(sub(e, to)), x = unit(cross([Math.sin(roll), Math.cos(roll), 0], z)), y = cross(z, x); return new Float32Array([x[0], y[0], z[0], 0, x[1], y[1], z[1], 0, x[2], y[2], z[2], 0, -dot(x, e), -dot(y, e), -dot(z, e), 1]); };
+const lens = fov => { const f = 1 / Math.tan(fov / 2), n = .5, r = 80; return new Float32Array([f * H / W, 0, 0, 0, 0, f, 0, 0, 0, 0, (r + n) / (n - r), -1, 0, 0, 2 * r * n / (n - r), 0]); };
+const turn = ([ax, ay, az]) => { const [a, b, g] = [ax, ay, az].map(v => v * Math.PI / 180), [ca, sa, cb, sb, cg, sg] = [Math.cos(a), Math.sin(a), Math.cos(b), Math.sin(b), Math.cos(g), Math.sin(g)];
+  return [cb * cg, sa * sb * cg + ca * sg, -ca * sb * cg + sa * sg, -cb * sg, -sa * sb * sg + ca * cg, ca * sb * sg + sa * cg, sb, -sa * cb, ca * cb]; };
+const place = (p, r, s) => new Float32Array([r[0] * s, r[1] * s, r[2] * s, 0, r[3] * s, r[4] * s, r[5] * s, 0, r[6] * s, r[7] * s, r[8] * s, 0, ...p, 1]);
+
+// ---------------------------------------------------------------- time
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x)), mix = (a, b, k) => Array.isArray(a) ? a.map((x, i) => x + (b[i] - x) * k) : a + (b - a) * k;
+const inout = k => k * k * k * (k * (6 * k - 15) + 10), out = k => 1 - (1 - k) ** 4, into = k => k ** 3;
+const span = (t, a, b, e = inout) => e(clamp((t - a) / (b - a)));
+/** A curve through points, that never stops on the way. */
+function path(t, keys) { if (t <= keys[0][0]) return keys[0][1]; const n = keys.length; if (t >= keys[n - 1][0]) return keys[n - 1][1]; let i = 0; while (keys[i + 1][0] < t) i++;
+  const [t0, a] = keys[i], [t1, b] = keys[i + 1], k = (t - t0) / (t1 - t0), one = j => { const v = l => Array.isArray(l) ? l[j] : l, slope = q => q <= 0 || q >= n - 1 ? 0 : (v(keys[q + 1][1]) - v(keys[q - 1][1])) / (keys[q + 1][0] - keys[q - 1][0]), m0 = slope(i) * (t1 - t0), m1 = slope(i + 1) * (t1 - t0);
+    return (2 * k ** 3 - 3 * k * k + 1) * v(a) + (k ** 3 - 2 * k * k + k) * m0 + (-2 * k ** 3 + 3 * k * k) * v(b) + (k ** 3 - k * k) * m1; };
+  return Array.isArray(a) ? a.map((_, j) => one(j)) : one(0); }
+/** Lands past its place and comes back. */
+const spring = (t, a, d = .9) => { const k = Math.max(0, t - a) / d; return t <= a ? 0 : 1 - Math.exp(-5.2 * k) * Math.cos(5.6 * k); };
+
+const A = {}; window.A = A;
+async function load() {
+  const [desk, bar, control, wins] = await Promise.all([
+    cut('desk', 2, { keep: b => b[1] > 700 && b[2] - b[0] > 64 }), cut('desk', 2, { rect: [0, 0, 1600, 32], key: true }), cut('control', 2, { keep: b => b[1] > 34 && b[1] < 700 && b[0] > 600 }), null]);
+  Object.assign(A, { dock: desk, bar: bar[0], control });
+  const low = b => b[1] > 60 && b[3] < 860;
+  for (const n of ['s0', 's1', 's2', 's3', 's4']) A[n] = (await cut(n, 2, { keep: low })).sort((a, b) => b.size[0] - a.size[0])[0];
+  A.terminal = (await cut('terminal', 1.6, { rect: [200, 142.5, 1080, 662], radius: 7 }))[0];
+  A.files = (await cut('files', 1.6, { keep: b => b[1] > 34 && b[3] < 790 })).sort((a, b) => b.size[0] - a.size[0])[0];
+  A.songs = (await cut('songs', 1.6, { rect: [50.5, 50.5, 1229.5, 809.5], radius: 7 }))[0];
+  A.servers = (await cut('servers', 1.6, { rect: [50.5, 50.5, 1229.5, 809.5], radius: 7 }))[0];
+  for (const n of ['timer', 'call', 'bt', 'cal']) A[n] = (await cut(n, 2, { keep: b => b[1] > 30 && b[3] < 780 && b[2] - b[0] > 150 }))[0];
+  A.widgets = await cut('widgets', 1.25, { keep: b => b[1] > 34 && b[0] > 500 && b[3] < 810 && b[2] - b[0] > 120 });
+  A.wall = texture(await picture('wall.png'));
+  A.words = Object.fromEntries(['liquid glass', 'dock', 'control', 'search', 'windows', 'music', 'every day'].map(s => [s, word(s)]));
+  A.name = word('Œdess', 300, 600); A.line = word('A liquid glass desktop for Windows 11', 92, 400); A.url = word('oedess.pandeo.fr', 66, 400);
+  const g = new OffscreenCanvas(1024, 1024).getContext('2d'), l = new Image(); l.width = l.height = 1024; l.src = 'a/logo.svg'; await l.decode(); g.drawImage(l, 0, 0, 1024, 1024); A.logo = texture(new Uint8Array(g.getImageData(0, 0, 1024, 1024).data.buffer), 1024, 1024);
+}
+
+// ---------------------------------------------------------------- the film
+function scene(tt) {
+  const t = tt; const u = t < 18 ? t : t < 22 ? 18 + (t - 18) * .75 : t - 1; // the windows get one more second
+  const L = []; // what there is to draw
+  const glass = (a, p, r = [0, 0, 0], s = 1, o = 1, x = {}) => { if (a && o > .002 && s > .002) L.push({ kind: 'glass', a, p, r, s, o, ...x }); };
+  const text = (tex, p, s, o, r = [0, 0, 0], size = [30, 6.4], look = [1, 1, 1, 1]) => { if (o > .002) L.push({ kind: 'text', tex, p, s, o, r, size, look }); };
+  const sway = (i, k = 1) => [Math.sin(t * .9 + i * 1.7) * 1.6 * k, Math.cos(t * .75 + i * 2.3) * 2.4 * k, 0];
+
+  // 1. The ball reads what is written behind it.
+  const w1 = span(t, .2, 1.3, out) * (1 - span(t, 3.1, 3.7)); text(A.words['liquid glass'], [0, .1, -2.6], .92 + .02 * t, w1 * .95);
+
+  // 2. It falls, and the dock comes out of it.
+  const w2 = span(t, 4.3, 5.1, out) * (1 - span(t, 6.9, 7.5)); text(A.words.dock, [0, 1.35, -3.2], 1.25, w2 * .9);
+  A.dock.forEach((d, i) => { const k = spring(t, 3.85 + i * .1, 1.0), end = span(t, 7.0, 7.8, into); if (t < 3.85 || end >= 1) return;
+    const X = (d.at[0] - 800) / 100, r = mix([-78, 0, 0], [-6, 0, 0], span(t, 3.9, 5.6, out)), z = mix(3.2, .6, span(t, 3.9, 5.8)); glass(d, [X * clamp(k, 0, 1.2) * 1.18, -1.35 - end * 5, z], [r[0] + Math.sin(t) * 2, (1 - k) * 25 + Math.sin(t * .8) * 3, 0], 1.18 * clamp(k, 0, 1.3), 1); });
+  { const k = span(t, 4.7, 5.6, out) * (1 - span(t, 7.0, 7.6, into)); glass(A.bar, [0, 4.25 + (1 - k) * 2, -.6], [(1 - k) * 70, 0, 0], .93, k); }
+
+  // 3. The control centre, piece by piece.
+  const w3 = span(t, 7.7, 8.6, out) * (1 - span(t, 11.3, 11.9)); text(A.words.control, [-1.1, .1, -3.4], 1.12, w3 * .92);
+  { const all = A.control, cx = (Math.min(...all.map(a => a.box[0])) + Math.max(...all.map(a => a.box[2]))) / 2, cy = (Math.min(...all.map(a => a.box[1])) + Math.max(...all.map(a => a.box[3]))) / 2;
+    all.forEach((a, i) => { const x = (a.at[0] - cx) / 100, y = -(a.at[1] - cy) / 100, s0 = 7.45 + .07 * ((i * 7) % 13); if (t < s0) return; const k = spring(t, s0, 1.15), g = span(t, 11.2 + .03 * ((i * 5) % 13), 12.1, into), far = [Math.sin(i * 2.4) * 9, Math.cos(i * 1.9) * 6, 6 + (i % 4) * 1.5];
+      const f = 1 - k, open = 1 + .15 * span(t, 9.3, 10.1) * (1 - span(t, 10.3, 11.0)), dz = (open - 1) * 3 * Math.sin(i * 1.3), b = 1.5;
+      const p = [2.7 + x * b * open + far[0] * f - g * 0, y * b * open + far[1] * f, .3 + dz + far[2] * f * .55 + g * 0]; const q = sway(i, .8);
+      const Y = mix(-22, -9, span(t, 7.6, 11)); const c = Math.cos(Y * Math.PI / 180), s_ = Math.sin(Y * Math.PI / 180), lx = p[0] - 2.7; p[0] = 2.7 + lx * c + p[2] * 0; p[2] += -lx * s_;
+      p[1] += g * (7 + i * .3); glass(a, p, [q[0] + f * 60 * Math.sin(i), Y + q[1] + f * 90 * Math.cos(i * 3), f * 20], b, clamp(k * 3)); }); }
+
+  // 4. The launcher: written letter by letter.
+  const w4 = span(t, 12.1, 12.9, out) * (1 - span(t, 15.5, 16.1)); text(A.words.search, [0, 2.6, -3.6], 1.45, w4 * .92);
+  if (t > 11.8 && t < 16.6) { const n = t < 13.2 ? 's0' : t < 13.45 ? 's1' : t < 13.68 ? 's2' : t < 13.95 ? 's3' : 's4', k = spring(t, 11.85, 1.2), g = span(t, 15.6, 16.4, into); const r = mix([24, 38, -4], [2, -13, 0], clamp(k, 0, 1.1));
+    r[1] += span(t, 13, 16) * 18; glass(A[n], [g * -11, -.45 + (1 - k) * -5, .5 + g * 3], [r[0], r[1] - g * 50, r[2]], 1.02, clamp(k * 2.5)); }
+
+  // 5. Windows, one after the other.
+  const w5 = span(t, 16.2, 17, out) * (1 - span(t, 19.9, 20.4)); text(A.words.windows, [0, 3.0, -4.6], 1.35, w5 * .9); const w6 = span(t, 20.2, 20.8, out) * (1 - span(t, 21.3, 21.8)); text(A.words.music, [0, 3.0, -4.6], 1.5, w6 * .9);
+  ['terminal', 'files', 'servers', 'songs'].forEach((n, i) => { const a = A[n], s0 = 15.95 + i * .16; if (!a || t < s0 || t > 22.6) return; const spin = path(t, [[16, -.9], [17, 0], [17.6, .05], [18.2, 1], [18.8, 1.05], [19.4, 2], [20, 2.05], [20.6, 3], [22, 3.05]]), d = i - spin, k = spring(t, s0, 1.2), g = span(t, 21.4, 22.2, into);
+    const e = Math.tanh(d * 1.1); glass(a, [e * 5.6 + d * .7 + (1 - k) * 9, -.45 - Math.abs(e) * .1 - g * 9, .9 - Math.abs(d) * 2.1], [2 + sway(i, .5)[0], -e * 44 + sway(i, .6)[1], 0], (i > 1 ? .78 : .9), clamp(k * 3) * clamp(2.9 - Math.abs(d))); });
+
+  // 6. The small things.
+  const w7 = span(u, 20.9, 21.7, out) * (1 - span(u, 23.5, 24)); text(A.words['every day'], [0, 0, -4], 1.15, w7 * .92);
+  { const W_ = A.widgets, small = [[A.timer, -4.7, 1.9, 1.0, 1.2], [A.call, 4.6, 1.6, 1.3, 1.15], [A.bt, 3.3, -2.0, -.4, 1.1], [A.cal, -3.4, -2.2, -.8, 1.05], [W_[0], .1, 2.9, -1.8, 1.05], [W_[1], .3, -3.3, 1.2, .95], [W_[2], -7.1, -.2, -1.6, 1.0], [W_[3], 7.2, -.6, -1.8, 1.0]];
+    small.forEach(([a, x, y, z, s], i) => { const s0 = 20.75 + i * .09; if (!a || u < s0 || u > 24.8) return; const k = spring(u, s0, 1.2), g = span(u, 23.5 + i * .04, 24.5, into), q = sway(i + 3, 2.2), l = Math.hypot(x, y) || 1;
+      glass(a, [x * (1 + (1 - k) * 1.2 + g * 1.5), y * (1 + (1 - k) * 1.2 + g * 1.5) + Math.sin(t * 1.2 + i) * .1, z + (1 - k) * -5 + g * 5], [q[0] + y * 3, q[1] - x * 3.2 + (1 - k) * 60, 0], s, clamp(k * 2.5)); }); }
+
+  // 7. The name.
+  const e = span(u, 24.7, 25.6, out); text(A.logo, [0, 1.35 + (1 - e) * -.5, .2], .6 + .4 * e, span(u, 24.75, 25.3), [0, (1 - e) * 70, 0], [2.7, 2.7]); text(A.name, [0, -.85, 0], .62, span(u, 25.0, 25.8, out)); text(A.line, [0, -2.1, 0], .62, span(u, 25.25, 26.0, out) * .85); text(A.url, [0, -2.8, 0], .62, span(u, 25.5, 26.2, out) * .6);
+
+  const ball = path(u, [[0, [-9, 1.6, 2.2]], [1.1, [-3.6, .3, 2.6]], [2.4, [2.6, .2, 2.8]], [3.0, [2.2, 1.9, 2.6]], [3.4, [1.0, 1.7, 2.6]], [3.88, [0, -1.35, 3.2]], [4.35, [-3.4, 1.1, 1.8]], [5.6, [-4.7, 1.0, -.9]], [6.8, [4.4, .9, -.9]], [7.9, [7.5, 2.4, -1.4]], [8.8, [3.6, 2.4, -1.7]], [9.9, [2.4, -.6, -1.6]], [10.9, [-2.6, -1.2, 1.6]], [12.0, [-6.5, 1.0, 1.4]], [13.3, [-5.6, -2.0, 2.0]], [14.6, [3.4, -2.6, 3.0]], [15.7, [6.3, .6, 1.6]], [17.0, [5.8, 2.4, -2.0]], [18.6, [-3.4, 2.7, -2.4]], [20.2, [-6.2, 1.0, 1.0]], [21.4, [-3.0, .4, -1.6]], [22.6, [2.2, .3, 1.5]], [23.6, [1.2, .9, 2.4]], [24.6, [0, 1.35, 2.2]], [25.1, [0, 1.35, 1.6]], [27, [0, 1.35, 1.6]]]);
+  const size = path(u, [[0, 1.25], [3.4, 1.15], [3.88, .95], [4.3, .6], [6, .7], [9, .85], [12, .8], [14, .7], [17, .75], [20, .7], [22.5, .95], [24.4, 1.0], [24.9, .9], [25.2, .0], [27, 0]]);
+  if (size > .02) L.push({ kind: 'ball', p: ball, w: size });
+
+  const eye = path(u, [[0, [-1.6, .3, 13.2]], [3, [1.0, .2, 12.6]], [3.9, [.6, -.9, 12.0]], [5.6, [-2.2, .6, 12.6]], [7.4, [1.6, .5, 13.2]], [9.4, [-2.4, .7, 12.6]], [11.6, [2.0, -.2, 13.2]], [13.8, [-1.8, .9, 12.2]], [16, [1.4, .4, 13.6]], [18.6, [-1.2, .5, 13.2]], [20.6, [1.0, .3, 13.4]], [23, [-1.8, .6, 13.4]], [25, [0, .1, 13.6]], [27, [0, .1, 13.0]]]);
+  const look = path(u, [[0, [0, .1, 0]], [3.9, [0, -.4, 0]], [6.5, [0, .35, 0]], [9, [.4, 0, 0]], [12, [0, 0, 0]], [27, [0, -.15, 0]]]);
+  return { L, eye, look, roll: path(u, [[0, -.02], [6, .02], [12, -.015], [18, .015], [25, 0], [27, 0]]), dim: mix(.86, .40, Math.max(span(u, 24.4, 25.4), 0)) * span(t, 0, .7, out), fade: span(t, 0, .5) * (1 - span(t, END - .55, END - .05)) };
+}
+
+// ---------------------------------------------------------------- frames
+const target = (ww, hh, mips) => { const t = gl.createTexture(), levels = mips ? 8 : 1; gl.bindTexture(gl.TEXTURE_2D, t); gl.texStorage2D(gl.TEXTURE_2D, levels, gl.RGBA16F, ww, hh); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, mips ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE); const f = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0); return { t, f }; };
+const now = target(w, h), back = target(w, h, true), total = target(w, h, true), fov = 36 * Math.PI / 180;
+function shoot(t) {
+  const s = scene(t), vp = mul(lens(fov), view(s.eye, s.look, s.roll)), base = { vp, eye: s.eye, px: [1 / w, 1 / h], back: back.t, flat_: 0 };
+  gl.bindFramebuffer(gl.FRAMEBUFFER, now.f); gl.viewport(0, 0, w, h); gl.disable(gl.BLEND); gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT);
+  const I = turn([0, 0, 0]); draw(P.wall, { ...base, tex: A.wall, t, fade: s.dim, m: place([0, 0, -9], I, 1), box: [-21, -11.8, 21, 11.8] });
+  const far = o => { const d = sub(o.p, s.eye); return dot(d, unit(sub(s.look, s.eye))); };
+  for (const o of s.L.sort((a, b) => far(b) - far(a))) {
+    if (o.kind === 'text') { gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); const [a, b] = o.size; draw(P.plain, { ...base, tex: o.tex, look: o.look, fade: o.o, m: place(o.p, turn(o.r), o.s), box: [-a / 2, -b / 2, a / 2, b / 2] }); gl.disable(gl.BLEND); continue; }
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, now.f); gl.bindTexture(gl.TEXTURE_2D, back.t); gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 0, 0, w, h); gl.generateMipmap(gl.TEXTURE_2D); gl.bindFramebuffer(gl.FRAMEBUFFER, now.f);
+    if (o.kind === 'glass') { const r = turn(o.r), [a, b] = o.a.css.map(v => v / 200); draw(P.glass, { ...base, tex: o.a.tex, dist: o.a.dist, css: o.a.css, rot: new Float32Array(r), bevel: Math.min(15, Math.min(...o.a.size) * .3), frost: 3.0, fade: o.o, m: place(o.p, r, o.s), box: [-a, -b, a, b] }); }
+    else { const q = o.w * 1.12, d = sub(s.eye, o.p), yaw = Math.atan2(d[0], d[2]) * 180 / Math.PI, pitch = -Math.atan2(d[1], Math.hypot(d[0], d[2])) * 180 / Math.PI; draw(P.ball, { ...base, ball: [...o.p, o.w], gap: 3.4, fade: 1, m: place(o.p, turn([pitch, yaw, 0]), 1), box: [-q, -q, q, q] }); }
+  }
+  return s.fade; }
+function frame(t, parts = 8, fps = 60) { let fade = 1; for (let i = 0; i < parts; i++) { fade = shoot(t + (i / parts - .5) * .5 / fps); gl.bindFramebuffer(gl.FRAMEBUFFER, total.f); if (i) { gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); } draw(P.sum, { tex: now.t, part: 1 / parts, flat_: 1 }); gl.disable(gl.BLEND); }
+  gl.bindTexture(gl.TEXTURE_2D, total.t); gl.generateMipmap(gl.TEXTURE_2D); gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, W, H); draw(P.last, { tex: total.t, fade, flat_: 1 }); }
+
+// ---------------------------------------------------------------- MP4, for what little of it we need
+const u8 = (...a) => new Uint8Array(a), u16 = v => u8(v >> 8, v), u32 = v => u8(v >>> 24, v >>> 16, v >>> 8, v), str = s => new TextEncoder().encode(s), join = a => { const r = new Uint8Array(a.reduce((n, x) => n + x.length, 0)); let o = 0; for (const x of a) { r.set(x, o); o += x.length; } return r; };
+const atom = (n, ...b) => { const d = join(b); return join([u32(d.length + 8), str(n), d]); }, nil = n => new Uint8Array(n), unity = join([65536, 0, 0, 0, 65536, 0, 0, 0, 0x40000000].map(u32));
+function mp4(samples, avcC, fps) { const n = samples.length, dur = n * 1000, scale = fps * 1000, ftyp = atom('ftyp', str('isom'), u32(512), str('isomiso2avc1mp41'));
+  const moov = o => atom('moov', atom('mvhd', nil(12), u32(scale), u32(dur), u32(65536), u16(256), nil(10), unity, nil(24), u32(2)),
+    atom('trak', atom('tkhd', u32(3), nil(8), u32(1), nil(4), u32(dur), nil(16), unity, u32(W << 16), u32(H << 16)), atom('mdia', atom('mdhd', nil(12), u32(scale), u32(dur), u16(0x55c4), nil(2)), atom('hdlr', nil(8), str('vide'), nil(12), str('film'), nil(1)),
+      atom('minf', atom('vmhd', u32(1), nil(8)), atom('dinf', atom('dref', nil(4), u32(1), atom('url ', u32(1)))), atom('stbl',
+        atom('stsd', nil(4), u32(1), atom('avc1', nil(6), u16(1), nil(16), u16(W), u16(H), u32(0x480000), u32(0x480000), nil(4), u16(1), nil(32), u16(24), u16(0xffff), atom('avcC', avcC), atom('colr', str('nclx'), u16(1), u16(1), u16(1), u8(0)))),
+        atom('stts', nil(4), u32(1), u32(n), u32(1000)), atom('stss', nil(4), u32(samples.filter(s => s.key).length), ...samples.flatMap((s, i) => s.key ? [u32(i + 1)] : [])), atom('stsc', nil(4), u32(1), u32(1), u32(n), u32(1)), atom('stsz', nil(8), u32(n), ...samples.map(s => u32(s.d.length))), atom('stco', nil(4), u32(1), u32(o)))))));
+  const at = ftyp.length + moov(0).length + 8; return new Blob([ftyp, moov(at), join([u32(samples.reduce((a, s) => a + s.d.length, 8)), str('mdat')]), ...samples.map(s => s.d)]); }
+window.record = async (rate = 2.4e6, fps = 30, from = 0, to = END) => {
+  const out = []; let avcC, bad; const enc = new VideoEncoder({ error: e => { bad = e; }, output: (k, m) => { const d = new Uint8Array(k.byteLength); k.copyTo(d); out.push({ d, key: k.type === 'key' }); if (m?.decoderConfig?.description) avcC = new Uint8Array(m.decoderConfig.description.slice(0)); } });
+  enc.configure({ codec: 'avc1.64002a', width: W, height: H, framerate: fps, bitrate: rate, bitrateMode: 'variable', latencyMode: 'quality', avc: { format: 'avc' } });
+  const n = Math.round((to - from) * fps), t0 = performance.now();
+  for (let i = 0; i < n; i++) { if (bad) throw bad; frame(from + i / fps, 12, fps); const f = new VideoFrame(c, { timestamp: Math.round(i * 1e6 / fps), duration: Math.round(1e6 / fps) }); enc.encode(f, { keyFrame: i % (fps * 4) === 0 }); f.close(); while (enc.encodeQueueSize > 4) await new Promise(r => setTimeout(r, 1)); document.title = `${(i / n * 100) | 0} %`; }
+  await enc.flush(); await fetch('/film.mp4', { method: 'POST', body: mp4(out, avcC, fps) });
+  frame(9.4); await fetch('/film.jpg', { method: 'POST', body: await new Promise(r => c.toBlob(r, 'image/jpeg', .84)) });
+  return document.title = `done: ${n} pictures in ${((performance.now() - t0) / 1000).toFixed(1)} s`; };
+/** Several moments side by side, to look at. Of the film once it is made, if `made`. */
+window.look = async (ts, made) => { const k = new OffscreenCanvas(1920, 540 * Math.ceil(ts.length / 2)), g = k.getContext('2d'); let v;
+  if (made) { v = document.createElement('video'); v.muted = true; v.src = URL.createObjectURL(await (await fetch('/film.mp4')).blob()); await new Promise((r, j) => { v.onloadeddata = r; v.onerror = () => j(new Error(v.error.message)); }); }
+  for (const [i, t] of ts.entries()) { if (v) { v.currentTime = t; await new Promise(r => v.onseeked = r); await new Promise(r => setTimeout(r, 60)); } else frame(t); g.drawImage(v ?? c, (i % 2) * 960, (i >> 1) * 540, 960, 540); }
+  await fetch('/look.png', { method: 'POST', body: await k.convertToBlob({ type: 'image/png' }) }); return v?.duration; };
+await load(); window.ready = true; frame(1); if (location.search === '?record') await record();
+</script>
