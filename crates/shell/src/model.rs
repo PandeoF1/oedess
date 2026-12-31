@@ -604,6 +604,7 @@ pub struct Phone {
     pub name: String,
     /// Out of a hundred.
     pub battery: Option<u8>,
+    pub charging: bool,
     /// Used and whole. `None`: it is locked, or only charging.
     pub room: Option<(u64, u64)>,
 }

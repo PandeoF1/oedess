@@ -159,7 +159,8 @@ unsafe fn known(id: &str, device: &IPortableDevice) -> Option<Phone> {
             let (whole, free) = (number(&WPD_STORAGE_CAPACITY), number(&WPD_STORAGE_FREE_SPACE_IN_BYTES));
             room = (room.0 + whole.saturating_sub(free), room.1 + whole);
         }
-        Some(Phone { id: id.to_owned(), name: phone::name(&own, &maker, &model), battery, room: (room.1 > 0).then_some(room) })
+        let (name, charging) = (phone::name(&own, &maker, &model), phone::charges(battery, None));
+        Some(Phone { id: id.to_owned(), name, battery, charging, room: (room.1 > 0).then_some(room) })
     }
 }
 

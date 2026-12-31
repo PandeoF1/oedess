@@ -15,6 +15,7 @@ Les dates sont celles du travail. Ce qui peut être téléchargé se trouve sur 
 - **Appels** : tant qu'un programme comme Discord utilise le micro et joue du son, une carte à côté du dock dit depuis combien de temps. Elle coupe le micro, règle le volume de l'appel et y ramène. C'est Windows qui coupe : le programme lui-même ne l'affiche pas. Se désactive dans Réglages, Notifications.
 - **Pastilles**, une apparence pour les icônes du dock : chacune dans une goutte de verre.
 - Les boutons ronds du centre de contrôle peuvent être creusés, dans Réglages, Verre.
+- Un téléphone en charge le montre : un éclair vert dans la barre et dans son panneau.
 
 ### Corrigé
 

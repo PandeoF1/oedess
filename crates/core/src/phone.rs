@@ -34,6 +34,18 @@ pub fn name(own: &str, maker: &str, model: &str) -> String {
     }
 }
 
+/// Whether it takes in more than it uses. Phones answer that they run on their battery whatever the cable gives them: what they are
+/// asked is their level, out of a hundred. `before`: the level at the last look, and what was thought then.
+pub fn charges(level: Option<u8>, before: Option<(Option<u8>, bool)>) -> bool {
+    match (level, before) {
+        (Some(100), _) => false,
+        (Some(now), Some((Some(then), _))) if now != then => now > then,
+        (Some(_), Some((Some(_), thought))) => thought,
+        // At the end of a cable, until proven otherwise.
+        _ => true,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -42,6 +54,15 @@ mod tests {
     fn a_stick_is_no_phone() {
         assert!(is_drive(r"\\?\swd#wpdbusenum#_??_usbstor#disk&ven_kingston#{6ac27878-a6fa-4155-ba85-f98f491d4f33}"));
         assert!(!is_drive(r"\\?\usb#vid_18d1&pid_4ee1#1234#{6ac27878-a6fa-4155-ba85-f98f491d4f33}"));
+    }
+
+    #[test]
+    fn a_cable_charges_until_the_level_falls() {
+        assert!(charges(Some(51), None) && charges(None, None) && !charges(Some(100), None));
+        assert!(charges(Some(52), Some((Some(51), false))) && !charges(Some(50), Some((Some(51), true))));
+        // The same level says nothing new.
+        assert!(charges(Some(51), Some((Some(51), true))) && !charges(Some(51), Some((Some(51), false))));
+        assert!(!charges(Some(100), Some((Some(99), true))));
     }
 
     #[test]

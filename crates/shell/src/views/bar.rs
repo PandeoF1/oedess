@@ -692,8 +692,18 @@ fn phone(ui: &mut Ui, r: Rect, m: &Model, ink: Color) {
     // Much narrower than its square.
     let c = Rect::new(r.x + (PHONE - GLYPH) * 0.5, r.y + (r.h - GLYPH) * 0.5, GLYPH, GLYPH);
     ui.d.glyph(Glyph::Phone, c, ink);
+    let charging = m.bar.phones.iter().any(|p| p.charging);
+    if charging {
+        // On its screen.
+        let (x, y) = c.center();
+        ui.d.glyph(Glyph::Bolt, Rect::new(x - 6.0, y - 6.5, 12.0, 12.0), Color::hex(0x35c759));
+    }
     if let Some(level) = lowest(m) {
-        let full = if level <= super::panel::LOW { Color::hex(0xff5147) } else { ink };
+        let full = match level <= super::panel::LOW {
+            _ if charging => Color::hex(0x35c759),
+            true => Color::hex(0xff5147),
+            false => ink,
+        };
         tube(ui, Rect { w: PHONE, x: r.x, ..c }, level as f32 / 100.0, ink, full);
     }
 }

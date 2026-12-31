@@ -1999,7 +1999,11 @@ impl App {
     }
 
     fn phones_came(&mut self) -> Result<()> {
-        let Some(phones) = self.phones.as_ref().and_then(|r| r.try_recv().ok()) else { return Ok(()) };
+        let Some(mut phones) = self.phones.as_ref().and_then(|r| r.try_recv().ok()) else { return Ok(()) };
+        for p in &mut phones {
+            let before = self.model.bar.phones.iter().find(|b| b.id == p.id).map(|b| (b.battery, b.charging));
+            p.charging = oedess_core::phone::charges(p.battery, before);
+        }
         self.phones = None;
         // Its battery. Without a phone there is nothing to ask until Windows says that something was plugged in.
         if !phones.is_empty() && self.phone_at.is_none() {
