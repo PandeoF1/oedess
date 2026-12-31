@@ -4,7 +4,7 @@ What changed for the people who use oedess, version by version. [En français](d
 
 The dates are those of the work. What can be downloaded is on the [releases page](https://github.com/PandeoF1/oedess/releases).
 
-## Next
+## 0.8.0 - 2026-12-31
 
 ### Added
 
@@ -22,6 +22,7 @@ The dates are those of the work. What can be downloaded is on the [releases page
 - The cover of what plays is asked for again when it did not come, instead of staying empty until the next track.
 - Other players: their own play and pause button works. It exchanged the players instead.
 - A full-screen game gets back the memory of the widgets it hides: 30 MB on a 2560 × 1440 monitor.
+- **Icons in clear or tinted glass** are drawn better: photographs and drawings stay what they are, in shades of gray, instead of turning into a photocopy, and the others have more contrast.
 - The bars that follow the sound move again with our own music while another program is heard, and at a low volume.
 - The title in the drop of the music is no longer cut off when the bar is tall.
 
